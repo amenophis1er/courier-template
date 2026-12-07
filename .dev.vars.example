@@ -1,0 +1,12 @@
+# Secrets. Cloudflare's deploy button asks for the values listed here on its setup page; `wrangler dev` reads them
+# from a `.dev.vars` copy of this file. Never commit .dev.vars.
+
+# Encrypts the Cloudflare API token at rest. Any random string of 32+ characters: `openssl rand -base64 32`.
+# Keep it across deploys: changing it locks the stored Cloudflare token (reconnect it in Settings) and every app's
+# webhook signing secret (rotate them in each app's Webhooks tab and update the receivers).
+ENCRYPTION_KEY=
+
+# Two more secrets exist but are not asked for here, because their values only exist once the Cloudflare Access
+# application protecting the dashboard has been created: TEAM_DOMAIN (https://<team>.cloudflareaccess.com) and
+# POLICY_AUD (that application's audience tag). Courier's first page explains where to add them. For `wrangler dev`,
+# add both lines to .dev.vars.

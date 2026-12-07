@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Finish installing Courier</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #16191d; --meta: #656d78; --accent: #2457d6; --good: #1f8a4c; --bad: #c43d3d; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #191c21; --line: #2a2f37; --text: #e8eaed; --meta: #9aa3ad; --accent: #6f9bff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0; }
+  p { margin: 0; }
+  .lead { color: var(--meta); margin-bottom: 28px; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; margin-bottom: 14px; display: grid; grid-template-columns: 32px 1fr; gap: 6px 14px; }
+  .n { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--accent); color: var(--accent); display: grid; place-items: center; font-weight: 600; font-size: 13px; }
+  .step > div { grid-column: 2; }
+  .step h2 { grid-column: 2; grid-row: 1; align-self: center; }
+  .step .n { grid-column: 1; grid-row: 1; }
+  code, kbd { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--line) 55%, transparent); padding: 1px 6px; border-radius: 4px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 4px; }
+  .kv span:nth-child(odd) { color: var(--meta); }
+  ul { margin: 6px 0 0; padding-left: 18px; }
+  li { margin: 3px 0; }
+  a { color: var(--accent); }
+  .meta { color: var(--meta); font-size: 13px; }
+  .checks { margin-top: 10px; display: grid; gap: 4px; }
+  .checks div { display: flex; gap: 8px; align-items: baseline; }
+  .g { font-weight: 700; }
+  .ok .g { color: var(--good); } .no .g { color: var(--bad); }
+  .repair { font-size: 12px; white-space: pre-wrap; }
+  button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
+  button:hover { filter: brightness(1.08); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Finish installing Courier</h1>
+  <p class="lead">The Worker is deployed. Three steps protect the dashboard with Cloudflare Access; after that this address opens Courier.</p>
+
+  <section class="step">
+    <span class="n">1</span>
+    <h2>Create the Access application</h2>
+    <div>
+      <p>In <a href="https://one.dash.cloudflare.com/" target="_blank" rel="noopener">Zero Trust</a> go to Access → Applications → Add an application → Self-hosted, and enter:</p>
+      <div class="kv">
+        <span>Application name</span><span>Courier</span>
+        <span>Domain</span><span><code id="host">…</code> with path <code>app</code></span>
+        <span>Second domain</span><span><code id="host2">…</code> with path <code>app/*</code></span>
+        <span>Policy</span><span>Allow, with a rule for your own email address</span>
+      </div>
+      <p class="meta">Only <code>/app</code> is protected. The API (<code>/api/*</code>) stays open to your apps' keys, and the first person to sign in becomes the owner. If Zero Trust is new to the account, pick any team name on its free plan first.</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <span class="n">2</span>
+    <h2>Copy two values</h2>
+    <div>
+      <ul>
+        <li><b>Application Audience (AUD) tag</b>: on the application's Overview page after saving.</li>
+        <li><b>Team domain</b>: Zero Trust → Settings → Custom Pages, in the form <code>https://&lt;team&gt;.cloudflareaccess.com</code>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="step">
+    <span class="n">3</span>
+    <h2>Give them to the Worker as secrets</h2>
+    <div>
+      <p>Workers &amp; Pages → <code id="wname">courier</code> → Settings → Variables and Secrets → Add, type <b>Secret</b>:</p>
+      <div class="kv">
+        <span><code>POLICY_AUD</code></span><span>the AUD tag</span>
+        <span><code>TEAM_DOMAIN</code></span><span>the team domain, with <code>https://</code></span>
+      </div>
+      <p class="meta">Secrets take effect at once and survive later deploys. From a terminal, <code>wrangler secret put POLICY_AUD</code> does the same.</p>
+    </div>
+  </section>
+
+  <section class="step" id="pf">
+    <span class="n">✓</span>
+    <h2>Everything else the Worker needs</h2>
+    <div>
+      <p class="meta">Checked live. Anything missing here comes with the command that repairs it.</p>
+      <div class="checks" id="checks"></div>
+    </div>
+  </section>
+
+  <button type="button" id="again">I set the secrets, open Courier</button>
+  <p class="meta" id="note" style="margin-top: 10px"></p>
+</main>
+<script>
+  const el = (id) => document.getElementById(id);
+  // Three answers are possible from /app/install.json: JSON with checks (secrets not set yet: stay here), JSON
+  // access_required (secrets set, Access not in front yet), or a redirect to the Access login / a network error
+  // because of it (Access is on: go to /app/, which now gates everything).
+  async function state() {
+    try {
+      const r = await fetch("/app/install.json", { headers: { accept: "application/json" } });
+      if (r.redirected || !(r.headers.get("content-type") || "").includes("json")) return { kind: "protected" };
+      const d = await r.json();
+      if (d && Array.isArray(d.checks)) return { kind: "open", d };
+      if (d && d.name === "access_required") return { kind: "secrets_only" };
+      return { kind: "protected" };
+    } catch { return { kind: "protected" }; }
+  }
+  async function load() {
+    const st = await state();
+    if (st.kind === "protected") { location.replace("/app/"); return; }
+    if (st.kind === "secrets_only") { el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
+    const d = st.d;
+    el("host").textContent = d.host; el("host2").textContent = d.host; el("wname").textContent = d.worker_name;
+    const box = el("checks"); box.replaceChildren();
+    for (const c of d.checks) {
+      const row = document.createElement("div"); row.className = c.ok ? "ok" : "no";
+      row.innerHTML = `<span class="g">${c.ok ? "✓" : "✗"}</span><span>${c.item}${c.detail ? ` <span class="meta">(${c.detail})</span>` : ""}${c.repair ? `<div class="repair"><code>${c.repair.replace(/</g, "&lt;")}</code></div>` : ""}</span>`;
+      box.append(row);
+    }
+    el("note").textContent = `Courier ${d.version}`;
+  }
+  el("again").addEventListener("click", async () => {
+    el("note").textContent = "Checking…";
+    const st = await state();
+    if (st.kind === "open") { el("note").textContent = "The secrets are not set yet (or have not applied). Add POLICY_AUD and TEAM_DOMAIN under Variables and Secrets, then try again."; return; }
+    if (st.kind === "secrets_only") { el("note").textContent = "The secrets are set, but Cloudflare Access is not protecting /app yet. Check the application's domain and path in Zero Trust, then try again."; return; }
+    location.href = "/app/";
+  });
+  load();
+</script>
+</body>
+</html>

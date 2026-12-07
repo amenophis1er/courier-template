@@ -1,0 +1,69 @@
+// Domains list (04 §8.1). Live: GET /api/domains (id, name, sendable, removed_at). Per-domain detail columns
+// (zone, receiving, onboarding stage, events, apps granted) come from GET /api/domains/:id, fixture until it ships.
+import { html, q } from "../ui/html.js";
+import { icon } from "../ui/icons.js";
+import { get, del, isFixture } from "../api.js";
+import { chip } from "../ui/chip.js";
+import { table, kebab } from "../ui/table.js";
+import { menu } from "../ui/popover.js";
+import { relTime, absUtc, num } from "../ui/format.js";
+import { confirm } from "../ui/dialog.js";
+import { STAGE_NAMES } from "./add-domain.js";
+
+export const title = () => "Domains";
+
+export async function render(ctx) {
+  const add = html`<a class="btn btn-primary" href="/app/domains/add">Add domain</a>`;
+  const page = html`<div class="stack"><div class="page-head"><div class="col"><h1 class="page">Domains</h1><span class="meta">Sending domains verified through Cloudflare; receiving through Email Routing.</span></div><div class="page-actions">${add}</div></div></div>`;
+  const t = table({
+    columns: [{ label: "Domain" }, { label: "Zone", narrowHide: true }, { label: "Sending" }, { label: "Receiving" }, { label: "Onboarding", narrowHide: true }, { label: "Events last seen", narrowHide: true }, { label: "Apps granted", num: true, narrowHide: true }, { label: "", cls: "actions" }],
+    toolbar: { title: "Domains" },
+    empty: { text: "Add a domain you control in this Cloudflare account; Courier adds the records and verifies it.", action: html`<a class="btn btn-primary" href="/app/domains/add">Add domain</a>` },
+    renderRow: (d) => row(d, ctx, load),
+  });
+  page.append(t.el);
+  async function load() {
+    t.setLoading(4);
+    try {
+      const { data } = await get("/api/domains");
+      const list = data.domains.filter((d) => !d.removed_at);
+      // Enrich each row from the detail route (parallel; a failure leaves the row with its list fields only).
+      const rows = await Promise.all(list.map(async (d) => { try { const { data: det } = await get(`/api/domains/${d.id}`); return { ...d, ...det.domain, det }; } catch { return d; } }));
+      t.setCount(`${rows.length}`);
+      t.setRows(rows);
+    } catch (e) { t.setError(e, load); }
+  }
+  await load();
+  return page;
+}
+
+function row(d, ctx, reload) {
+  const href = `/app/domains/${d.id}`;
+  const sending = d.sending ?? (d.sendable ? "verified" : "pending");
+  const stage = d.stage ?? d.onboarding;
+  const tr = html`<tr>
+    <td><a class="rowlink" href="${href}">${d.name}</a></td>
+    <td class="mono narrow-hide">${d.zone ?? "—"}</td>
+    <td class="tall"><span class="col" style="gap: 2px; align-items: flex-start">${chip("sending", sending)}${sending === "pending" && d.pending_reason ? html`<span class="meta">${d.pending_reason}</span>` : ""}</span></td>
+    <td>${d.receiving ? chip("receiving", d.receiving) : html`<span class="meta">—</span>`}</td>
+    <td class="narrow-hide">${!stage || stage === "done" ? html`<span class="meta">done</span>` : html`<span class="row">${chip("onboarding", stage, { label: STAGE_NAMES[stage] ?? stage })}<a class="btn btn-sm btn-primary" href="${href}/add">Resume</a></span>`}</td>
+    <td class="narrow-hide">${d.events_last_seen ? html`<span class="meta" title="${absUtc(d.events_last_seen)}">${relTime(d.events_last_seen)}</span>` : html`<span class="meta">${d.det ? "no events because nothing has been sent" : "—"}</span>`}</td>
+    <td class="num tab narrow-hide">${d.apps_granted !== undefined ? num(d.apps_granted) : "—"}</td>
+    <td class="actions"></td>
+  </tr>`;
+  q(tr, ".actions").append(kebab(`Actions for ${d.name}`, (b) => menu(b, [
+    { label: "Open", onSelect: () => ctx.navigate(href) },
+    { label: "Rules", onSelect: () => ctx.navigate(`${href}/rules`) },
+    { label: "Remove domain", danger: true, disabled: (d.apps_granted ?? 0) > 0, title: (d.apps_granted ?? 0) > 0 ? "Remove the app grants first." : undefined, onSelect: () => removeDomain(d).then((ok) => ok && reload()) },
+  ]), 28));
+  return tr;
+}
+
+export function removeDomain(d) {
+  return confirm({ title: `Remove ${d.name}?`, verb: "Remove domain", consequences: [
+    html`<span>Courier stops sending from <span class="mono">${d.name}</span> and removes it from Cloudflare Email Sending.</span>`,
+    "Inbound rules on this domain are deleted and the catch-all Courier set is removed.",
+    "DNS records, the sending domain, the event subscription and the catch-all Courier created are deleted at Cloudflare; anything that existed before Courier stays.",
+    "The log keeps its rows.",
+  ], phrase: d.name, onConfirm: async () => { const { data } = await del(`/api/domains/${d.id}`); if (data && data.removed === false) throw new Error(`Removal incomplete: ${(data.errors || []).join("; ")}. The domain stays until Remove succeeds.`); } });
+}

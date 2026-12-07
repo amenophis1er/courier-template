@@ -1,0 +1,96 @@
+// Overview (04 §1): totals (24 h / 30 d), Cloudflare account panel with as-of, needs attention, last failures.
+// Fixture: GET /api/overview, GET /api/account, POST /api/account/refresh.
+import { html, q, mount } from "../ui/html.js";
+import { icon } from "../ui/icons.js";
+import { get, post } from "../api.js";
+import { chip } from "../ui/chip.js";
+import { panel, totals, asOf, term } from "../ui/bits.js";
+import { table, panelError, skeleton } from "../ui/table.js";
+import { relTime, absUtc, num, rate, addrShort, safeHref } from "../ui/format.js";
+import { define } from "../ui/glossary.js";
+import { openLogRow } from "./log.js";
+
+export const title = () => "Overview";
+
+export async function render(ctx) {
+  const page = html`<div class="stack"><div class="page-head"><div class="col"><h1 class="page">Overview</h1><span class="meta" role="status"></span></div><div class="page-actions"><a class="btn" href="/app/log">${icon("log")}Open the Log</a></div></div></div>`;
+  const stamp = q(page, ".page-head .meta");
+  const totalsPanel = panel({ title: "Totals", body: totals(rowsFor(null), { loading: true }), bodyPadding: false });
+  const accountPanel = panel({ title: "Cloudflare account", body: skeleton(4) });
+  const attention = panel({ title: "Needs attention", body: skeleton(3), bodyPadding: false });
+  const failures = table({
+    dense: true,
+    columns: [{ label: "Time" }, { label: "Direction · App or domain" }, { label: "Recipient", narrowHide: true }, { label: "Subject", narrowHide: true }, { label: "State" }],
+    toolbar: { title: "Last failures", right: [html`<a class="btn btn-ghost btn-sm" href="/app/log?direction=out&recipient_outcome=bounced_hard,complained,failed,unknown">All in the Log</a>`] },
+    empty: { text: "No failed send or inbound message in the last 24 hours." },
+    renderRow: (r) => failureRow(r, ctx),
+  });
+  failures.setLoading(4);
+  page.append(html`<div class="two-col">${totalsPanel}${accountPanel}</div>`, attention, failures.el);
+
+  // Panels fetch independently: one failing panel does not block the others (05 §5 partial state).
+  get("/api/overview").then(({ data }) => {
+    stamp.textContent = `Last event ${relTime(data.last_event_at)}`;
+    stamp.title = absUtc(data.last_event_at);
+    totalsPanel.setBody(totals(rowsFor(data.totals)));
+    const list = html`<div></div>`;
+    if (!data.needs_attention.length) list.append(html`<div class="tbl-empty"><span>Nothing needs attention.</span></div>`);
+    for (const n of data.needs_attention) {
+      list.append(html`<div class="attn">${chip(n.chip[0], n.chip[1])}<span class="wrap">${n.text}</span><a class="meta" href="${safeHref(n.href)}">${n.destination} ›</a></div>`);
+    }
+    attention.setBody(list);
+    failures.setRows(data.recent_failures);
+  }).catch((e) => { totalsPanel.setBody(panelError(e, () => ctx.refresh())); attention.setBody(panelError(e, () => ctx.refresh())); failures.setError(e, () => ctx.refresh()); });
+
+  const loadAccount = async () => {
+    try {
+      const { data } = await get("/api/account");
+      accountPanel.setBody(accountBody(data, async () => { const { data: d2 } = await post("/api/account/refresh"); accountPanel.setBody(accountBody(d2, null, true)); }));
+    } catch (e) { accountPanel.setBody(panelError(e, loadAccount)); }
+  };
+  loadAccount();
+  return page;
+}
+
+function rowsFor(t) {
+  const a = t?.["24h"] ?? {}, b = t?.["30d"] ?? {};
+  const lg = (dir, extra = "") => `/app/log?direction=${dir}${extra}`;
+  return [
+    { label: "Attempts", a: a.attempts, b: b.attempts, hrefA: lg("out", "&range=24h"), hrefB: lg("out", "&range=30d") },
+    { label: "Recipients charged", a: a.recipients_charged, b: b.recipients_charged, help: define("charged") },
+    { label: "Delivered", a: a.delivered, b: b.delivered, hrefA: lg("out", "&range=24h&recipient_outcome=delivered"), hrefB: lg("out", "&range=30d&recipient_outcome=delivered"), help: define("delivered") },
+    { label: "Bounced", a: a.bounced, b: b.bounced, hrefA: lg("out", "&range=24h&recipient_outcome=bounced_hard,bounced_soft"), hrefB: lg("out", "&range=30d&recipient_outcome=bounced_hard,bounced_soft") },
+    { label: "Complained", a: a.complained, b: b.complained, hrefA: lg("out", "&range=24h&recipient_outcome=complained"), hrefB: lg("out", "&range=30d&recipient_outcome=complained") },
+    { label: "Failed or unknown", a: a.failed_or_unknown, b: b.failed_or_unknown, hrefA: lg("out", "&range=24h&attempt=failed,unknown"), hrefB: lg("out", "&range=30d&attempt=failed,unknown"), help: define("unknown") },
+    { label: "Inbound", a: a.inbound, b: b.inbound, hrefA: lg("in", "&range=24h"), hrefB: lg("in", "&range=30d") },
+  ];
+}
+
+function accountBody(acc, onRefresh, justRefreshed = false) {
+  const kv = (label, value) => html`<div class="kv"><span class="meta">${label}</span><span class="v tab">${value}</span></div>`;
+  const rep = acc.reputation;
+  const el = html`<div class="col" style="gap: 0">
+    <div class="row-between" style="padding-bottom: 8px">${asOf({ at: acc.as_of, onRefresh })}</div>
+    ${kv("Daily quota", html`<span>${num(acc.quota.used)} / ${num(acc.quota.limit)} <span class="meta">· resets ${relTime(acc.quota.resets_at).replace("in ", "in ")}</span></span>`)}
+    ${kv("Monthly allowance", html`<span>${num(acc.allowance.used)} / ${num(acc.allowance.limit)} <span class="meta">· resets ${relTime(acc.allowance.resets_at)}</span></span>`)}
+    ${kv("Suppressions", html`<a href="/app/suppressions">${num(acc.suppressions)}</a>`)}
+    <details style="border-top: 1px solid var(--c-border); padding: 8px 0"><summary class="row-between" style="cursor: pointer; list-style: none"><span class="meta">Reputation</span><span class="row">${chip("reputation", rep.status)}<span class="meta">Show thresholds</span></span></summary>
+      <div class="col" style="padding-top: 8px; gap: 4px"><span class="meta">Bounce rate ${rate(rep.current.bounce_rate * 1000, 1000)} · threshold ${rate(rep.thresholds.bounce_rate * 1000, 1000)}</span><span class="meta">Complaint rate ${(rep.current.complaint_rate * 100).toFixed(2)} % · threshold ${(rep.thresholds.complaint_rate * 100).toFixed(2)} %</span><span class="help">Reported by Cloudflare at the account level; Courier cannot change it.</span></div></details>
+  </div>`;
+  return el;
+}
+
+function failureRow(r, ctx) {
+  const tr = html`<tr>
+    <td><a class="timelink" href="${hrefFor(r)}" title="${absUtc(r.at)}">${relTime(r.at)}</a></td>
+    <td><span class="dir">${r.direction === "out" ? "Out" : r.direction === "in" ? "In" : "Rejected"}</span> · ${r.app ?? "Unknown app"}</td>
+    <td class="mono narrow-hide">${r.recipient ?? "—"}</td>
+    <td class="subject narrow-hide" title="${r.subject ?? ""}">${r.subject ?? "—"}</td>
+    <td class="state-cell"><span>${chip(r.state[0], r.state[1])}${r.summary ? html`<span class="meta">${r.summary}</span>` : ""}</span></td>
+  </tr>`;
+  q(tr, "a").addEventListener("click", (e) => { if (!ctx.isNarrow()) { e.preventDefault(); openLogRow(r, ctx); } });
+  return tr;
+}
+export function hrefFor(r) {
+  return r.kind === "inbound" ? `/app/log/inbound/${r.id}` : r.kind === "rejection" ? `/app/log/rejections/${r.id}` : `/app/log/emails/${r.id}`;
+}

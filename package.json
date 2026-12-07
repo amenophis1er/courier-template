@@ -1,0 +1,60 @@
+{
+  "name": "courier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "migrate:local": "wrangler d1 migrations apply DB --local",
+    "migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run migrate:remote && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "jose": "^6.3.0",
+    "postal-mime": "^4.2.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.171.0"
+  },
+  "allowScripts": {
+    "workerd@1.20260815.1": true,
+    "workerd@1.20261201.1": true,
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true
+  },
+  "description": "Transactional email for your own apps, on your own Cloudflare account: apps with keys, a Resend-compatible send endpoint, a send log, inbound rules and the suppression list, in one Worker.",
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Courier's database: apps, keys, the send log, rules, suppressions."
+      },
+      "KV": {
+        "description": "Small caches and the encrypted Cloudflare API token."
+      },
+      "R2": {
+        "description": "Retained message bodies (up to 7 days) and inbound mail kept by rules (30 days by default)."
+      },
+      "JOBS": {
+        "description": "Background work: webhook deliveries, domain checks."
+      },
+      "ENCRYPTION_KEY": {
+        "description": "Encrypts the Cloudflare API token at rest. Paste any random string of 32+ characters, e.g. the output of `openssl rand -base64 32`. Keep it: changing it later locks the stored Cloudflare token and every webhook signing secret."
+      },
+      "COURIER_VERSION": {
+        "description": "Shown in the dashboard footer. Leave as is."
+      },
+      "WORKER_NAME": {
+        "description": "Must match the Worker's name above: inbound mail is routed to the Worker by this name. Change it only if you rename the Worker."
+      },
+      "PUBLIC_HOST": {
+        "description": "Leave empty: Courier remembers the address the dashboard is opened on and uses it in webhook links. Set it only to pin one hostname."
+      }
+    }
+  }
+}

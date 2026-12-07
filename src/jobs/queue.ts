@@ -1,0 +1,87 @@
+import { publicHost } from "../attlinks";
+import type { Env, EmailEventMessage, JobMessage } from "../env";
+import { newId, nowIso } from "../ids";
+import { handleEvent, deadLetterStatement } from "../events";
+import { deliverWebhook } from "../webhooks";
+import { runProbe, continueAfterProbe } from "../domains";
+import { HttpError } from "../http";
+
+/**
+ * Queue entry point. Consumers: courier-events (Email Sending events, §6.1), courier-jobs (webhooks, probes, token tests),
+ * and the two DLQs, which record dead letters (spec §3.9).
+ */
+export async function queue(batch: MessageBatch<unknown>, env: Env) {
+  switch (batch.queue) {
+    case "courier-events":
+      for (const m of batch.messages) { await onEvent(m as Message<EmailEventMessage>, env); }
+      return;
+    case "courier-jobs":
+      for (const m of batch.messages) { await onJob(m as Message<JobMessage>, env); }
+      return;
+    case "courier-events-dlq":
+    case "courier-jobs-dlq":
+      for (const m of batch.messages) { await deadLetter(batch.queue, m, env); m.ack(); }
+      return;
+    default:
+      console.warn("unknown queue", batch.queue);
+      for (const m of batch.messages) m.ack();
+  }
+}
+
+/** Malformed events are dead-lettered and acked (retrying cannot fix them); storage errors retry. */
+export async function onEvent(m: Message<EmailEventMessage>, env: Env) {
+  try {
+    const r = await handleEvent(env, m.body);
+    if (r.malformed) await deadLetterStatement(env, "courier-events", m.body, `malformed: ${r.malformed}`).run();
+    m.ack();
+  } catch (e) {
+    console.warn("event failed", e instanceof Error ? e.message : String(e));
+    m.retry();
+  }
+}
+
+export async function onJob(m: Message<JobMessage>, env: Env) {
+  const b = m.body;
+  try {
+    if (!b || typeof b !== "object" || typeof (b as { kind?: unknown }).kind !== "string") { await deadLetterStatement(env, "courier-jobs", b, "malformed: no kind").run(); m.ack(); return; }
+    switch (b.kind) {
+      case "webhook.deliver":
+      case "inbound.webhook":
+        await deliverWebhook(env, b.delivery_id, await publicHost(env));
+        m.ack();
+        return;
+      case "domain.probe": {
+        // The probe schedules its own retries (30 s apart, ≤ 10); a confirmed probe finishes the pipeline. A domain that is
+        // gone or has no owner address is not a retryable message: ack it (the stage button reports the reason).
+        let r: Awaited<ReturnType<typeof runProbe>>;
+        try { r = await runProbe(env, b.domain_id, { fromQueue: true, tryNo: typeof b.try === "number" ? b.try : undefined }); } catch (e) {
+          if (e instanceof HttpError) { console.warn("probe not run", e.message); m.ack(); return; }
+          throw e;
+        }
+        if (r === "confirmed") await continueAfterProbe(env, b.domain_id).catch((e) => console.warn("post-probe stages", e instanceof Error ? e.message : String(e)));
+        m.ack();
+        return;
+      }
+      default:
+        // Unknown kinds (a newer Worker's messages, or garbage): dead-letter, do not loop.
+        await deadLetterStatement(env, "courier-jobs", b, `unknown kind: ${String((b as { kind: string }).kind).slice(0, 40)}`).run();
+        m.ack();
+    }
+  } catch (e) {
+    console.warn("job failed", b.kind, e instanceof Error ? e.message : String(e));
+    m.retry();
+  }
+}
+
+/** DLQ consumers have no DLQ of their own: a failed insert is logged and the message acked, so the batch never loops. */
+async function deadLetter(queue: string, m: Message<unknown>, env: Env) {
+  try {
+    const body = JSON.stringify(m.body ?? null).slice(0, 65536);
+    const raw = (m.body as { app_id?: unknown } | null)?.app_id;
+    const appId = typeof raw === "string" && raw.length <= 64 ? raw : null;
+    await env.DB.prepare("INSERT INTO dead_letters (id, queue, app_id, body_json, error, received_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+      .bind(newId("dl"), queue.replace(/-dlq$/, ""), appId, body, `attempts=${m.attempts}`, nowIso()).run();
+  } catch (e) {
+    console.error("dead letter not recorded", queue, e instanceof Error ? e.message : String(e));
+  }
+}

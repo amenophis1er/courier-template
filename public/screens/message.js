@@ -1,0 +1,64 @@
+// Message detail (04 §4): header, id strip, recipients with outcome rows and evidence, message panel, body viewer.
+// Fixture: GET /api/emails/:id.
+import { html, q, mount } from "../ui/html.js";
+import { icon } from "../ui/icons.js";
+import { get } from "../api.js";
+import { chip } from "../ui/chip.js";
+import { panel, dl, idStrip, codeBlock } from "../ui/bits.js";
+import { relTime, absUtc, bytes, num } from "../ui/format.js";
+import { define } from "../ui/glossary.js";
+import { popover } from "../ui/popover.js";
+import { outcomeRow, outcomeStack, sortRecipients, outcomeCounts, attemptFailedNote } from "../ui/outcome.js";
+import { viewer } from "../ui/viewer.js";
+import { copyText } from "../ui/copy.js";
+
+export const title = () => "Message";
+export const crumbs = () => [{ label: "Log", href: "/app/log" }, { label: "Message" }];
+
+export async function render(ctx) {
+  const { data } = await get(`/api/emails/${ctx.params.id}`);
+  const e = data.email, at = data.attempt;
+  ctx.setTitle(e.subject);
+  ctx.setCrumbs([{ label: "Log", href: "/app/log" }, { label: e.subject }]);
+  const headState = at.state === "failed" ? chip("attempt", "failed") : at.state === "unknown" ? chip("attempt", "unknown") : worstChip(data.recipients);
+  const head = html`<div class="page-head"><div class="col"><h1 class="page">${e.subject}</h1><span class="row" style="flex-wrap: wrap">${headState}<a href="/app/apps/${e.app.id}">${e.app.name}</a><span class="meta tab">${relTime(e.created_at)} · ${absUtc(e.created_at)}</span></span></div></div>`;
+  const ids = idStrip([{ label: "Courier id", id: e.id }, { label: "Cloudflare message id", id: e.cf_message_id }, { label: "RFC Message-ID", id: e.rfc_message_id, keep: 8 }, { label: "Idempotency key", id: e.idempotency_key, full: e.idempotency_key?.length < 24 }]);
+
+  // Recipients
+  const help = html`<button type="button" class="btn btn-ghost btn-icon" aria-label="What Delivered means" aria-haspopup="dialog" aria-expanded="false">${icon("help")}</button>`;
+  help.addEventListener("click", () => popover(help, html`<div role="dialog" aria-label="What Delivered means" style="width: 320px; padding: 10px 12px"><p>${define("delivered")}</p><p class="meta" style="margin-top: 6px">${define("final")}</p></div>`, { align: "right" }));
+  const highlight = ctx.query.recipient?.toLowerCase();
+  const sorted = sortRecipients(data.recipients);
+  const list = html`<div></div>`;
+  const narrow = ctx.isNarrow();
+  for (const r of sorted) {
+    const actions = [
+      { label: "Copy address", onSelect: () => copyText(r.address) },
+      { label: "Search the Log for this address", onSelect: () => ctx.navigate(`/log?q_type=recipient&q=${encodeURIComponent(r.address)}`) },
+      { label: "Add to suppressions", onSelect: () => ctx.navigate(`/suppressions?add=${encodeURIComponent(r.address)}`) },
+    ];
+    list.append(narrow ? outcomeStack(r, { withEvidence: true, milestones: { accepted_at: at.created_at, submitted_at: at.state === "failed" ? null : at.finished_at } }) : outcomeRow(r, { highlighted: highlight && r.address.toLowerCase() === highlight, expanded: highlight && r.address.toLowerCase() === highlight, actions, milestones: { accepted_at: at.created_at, submitted_at: at.state === "failed" ? null : at.finished_at } }));
+  }
+  const recipients = panel({ title: "Recipients", visible: true, right: [html`<span class="meta">${outcomeCounts(data.recipients)}</span>`, help], body: [at.state === "failed" ? attemptFailedNote(at) : null, list], bodyPadding: false });
+  q(recipients, ".panel-h h2").after(help); help.remove(); q(recipients, ".panel-h h2").insertAdjacentElement("afterend", help);
+
+  // Message panel
+  const tagsEl = e.tags && Object.keys(e.tags).length ? html`<span class="row" style="flex-wrap: wrap; gap: 4px">${Object.entries(e.tags).map(([k, v]) => html`<span class="tag">${k}=${v}</span>`)}</span>` : html`<span class="meta">none</span>`;
+  const msg = panel({ title: "Message", body: html`<div class="stack">
+    <div class="two-col" style="gap: 12px">${dl([{ label: "From", value: html`<span class="mono" style="font-size: 12px">${e.from}</span>` }, { label: "Reply-to", value: e.reply_to ? html`<span class="mono" style="font-size: 12px">${e.reply_to}</span>` : html`<span class="meta">none</span>` }, { label: "Tags", value: tagsEl }, { label: "Attachments", value: e.attachments?.length ? html`<span class="col" style="gap: 2px">${e.attachments.map((a) => html`<span><span class="mono" style="font-size: 12px">${a.name}</span> <span class="meta tab">${bytes(a.size)}</span></span>`)}<span class="help">Names and sizes only; Courier never stores attachment content.</span></span>` : html`<span class="meta">none</span>` }])}${dl([{ label: "Size", value: bytes(e.size_bytes) }, { label: "Request IP", value: html`<span class="mono" style="font-size: 12px">${e.request_ip}</span>` }, { label: "Key prefix", value: html`<span class="mono" style="font-size: 12px">${e.key_prefix}…</span>` }, { label: "Cloudflare status", value: html`<span class="mono" style="font-size: 12px">${at.cf_status ?? "—"}</span>` }])}</div>
+    <div class="col" style="gap: 6px"><span class="lbl">Submitted headers</span>${e.headers && Object.keys(e.headers).length ? codeBlock(Object.entries(e.headers).map(([k, v]) => `${k}: ${v}`).join("\n")) : html`<span class="meta">none</span>`}</div>
+  </div>` });
+  const body = data.body ?? { state: "not_retained" };
+  const view = viewer(body, { kind: "outbound", onRetry: () => ctx.refresh() });
+  const bodyPanel = html`<div class="col" style="gap: 6px"><span class="row-between"><span class="lbl">Body</span>${body.state === "retained" && body.expires_at ? html`<span class="meta">kept until ${absUtc(body.expires_at, { seconds: false })}</span>` : ""}</span>${view}</div>`;
+  return html`<div class="stack">${head}${ids}${recipients}<div class="two-col">${msg}${bodyPanel}</div></div>`;
+}
+
+function worstChip(recipients) {
+  const order = ["complained", "bounced_hard", "failed", "rejected", "suppressed", "unknown", "bounced_soft", "deferred", "accepted", "sent", "delivered"];
+  const worst = [...recipients].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+  if (!worst) return chip("attempt", "sent");
+  if (recipients.every((r) => r.status === "delivered")) return chip("recipient", "delivered", { count: recipients.length });
+  const n = recipients.filter((r) => r.status === worst.status).length;
+  return chip("recipient", worst.status, n > 1 ? { count: n } : {});
+}

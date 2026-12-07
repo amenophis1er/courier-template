@@ -1,0 +1,177 @@
+/* Courier tokens (CR-14, step 2 draft).
+   Light by default; dark via prefers-color-scheme or [data-theme="dark"] on <html>.
+   Tones: --tone-<name>-fg (text, glyph), -bg (chip tint), -border (chip border).
+   good · progress · waiting · warning · bad · uncertain · muted. */
+:root {
+  color-scheme: light;
+  --c-bg: #F6F7F9;
+  --c-surface: #FFFFFF;
+  --c-surface-2: #EEF1F4;
+  --c-surface-raised: #FFFFFF;
+  --c-border: #D8DDE4;
+  --c-border-strong: #8A93A0;
+  --c-text: #14181E;
+  --c-text-2: #47505D;
+  --c-text-meta: #5A6371;
+  --c-accent: #2458B8;
+  --c-accent-bg: #E8EEF9;
+  --c-accent-text: #FFFFFF;
+  --c-focus: #2458B8;
+  --c-scrim: rgba(20, 24, 30, 0.32);
+  --elev-1: 0 1px 2px rgba(20, 24, 30, 0.08), 0 4px 12px rgba(20, 24, 30, 0.10);
+  --elev-2: 0 2px 4px rgba(20, 24, 30, 0.08), 0 12px 32px rgba(20, 24, 30, 0.14);
+  --elev-3: 0 4px 8px rgba(20, 24, 30, 0.10), 0 24px 56px rgba(20, 24, 30, 0.20);
+  --tone-good-fg: #176B45;
+  --tone-good-bg: #E5F3EB;
+  --tone-good-border: #9FD0B5;
+  --tone-progress-fg: #2152A3;
+  --tone-progress-bg: #E7EEFA;
+  --tone-progress-border: #A9C0EA;
+  --tone-waiting-fg: #5E45A6;
+  --tone-waiting-bg: #EFEBFA;
+  --tone-waiting-border: #C5B8EC;
+  --tone-warning-fg: #8A4B00;
+  --tone-warning-bg: #FCEFD9;
+  --tone-warning-border: #E8C17E;
+  --tone-bad-fg: #B3261E;
+  --tone-bad-bg: #FCE8E6;
+  --tone-bad-border: #EFB0AA;
+  --tone-uncertain-fg: #94246F;
+  --tone-uncertain-bg: #F9E8F2;
+  --tone-uncertain-border: #E0A6CB;
+  --tone-muted-fg: #555D69;
+  --tone-muted-bg: #EDEFF2;
+  --tone-muted-border: #C9CED6;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --text-meta: 400 12px/16px var(--font-sans);
+  --text-body: 400 13px/20px var(--font-sans);
+  --text-heading: 600 15px/20px var(--font-sans);
+  --text-display: 600 22px/28px var(--font-sans);
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --numeric: tabular-nums;
+
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --size-row: 36px;
+  --size-row-lg: 40px;
+  --size-control: 32px;
+  --size-control-lg: 36px;
+  --size-chip: 22px;
+  --size-glyph: 14px;
+  --size-glyph-sm: 12px;
+  --size-nav: 232px;
+  --size-drawer: 480px;
+  --radius-1: 2px;
+  --radius-2: 4px;
+  --radius-3: 6px;
+  /* Breakpoints: documented constants; custom properties cannot be used inside @media, so templates repeat the values. */
+  --bp-desktop: 1280px;
+  --bp-narrow: 1024px;
+  --focus-ring: 2px solid var(--c-focus);
+  --focus-offset: 2px;
+
+  --dur-arrive: 200ms;
+  --dur-highlight: 1600ms;
+  --dur-skeleton: 1400ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --c-bg: #0E1115;
+    --c-surface: #151920;
+    --c-surface-2: #1C2129;
+    --c-surface-raised: #20252E;
+    --c-border: #2A3039;
+    --c-border-strong: #646D7B;
+    --c-text: #E4E8EE;
+    --c-text-2: #AAB2BD;
+    --c-text-meta: #8C95A2;
+    --c-accent: #7EA7F0;
+    --c-accent-bg: #17233A;
+    --c-accent-text: #0E1115;
+    --c-focus: #7EA7F0;
+    --c-scrim: rgba(0, 0, 0, 0.56);
+    --elev-1: 0 0 0 1px #2A3039, 0 4px 12px rgba(0, 0, 0, 0.40);
+    --elev-2: 0 0 0 1px #2A3039, 0 12px 32px rgba(0, 0, 0, 0.50);
+    --elev-3: 0 0 0 1px #3A414B, 0 24px 56px rgba(0, 0, 0, 0.60);
+    --tone-good-fg: #5BC891;
+    --tone-good-bg: #0F2A1D;
+    --tone-good-border: #22583D;
+    --tone-progress-fg: #86ACF0;
+    --tone-progress-bg: #132039;
+    --tone-progress-border: #2B4777;
+    --tone-waiting-fg: #B6A2F2;
+    --tone-waiting-bg: #211A3A;
+    --tone-waiting-border: #4A3A80;
+    --tone-warning-fg: #EEB052;
+    --tone-warning-bg: #2C2010;
+    --tone-warning-border: #6E4C17;
+    --tone-bad-fg: #FF8B80;
+    --tone-bad-bg: #341614;
+    --tone-bad-border: #7C2D27;
+    --tone-uncertain-fg: #F08ACD;
+    --tone-uncertain-bg: #33152A;
+    --tone-uncertain-border: #783363;
+    --tone-muted-fg: #9BA3AF;
+    --tone-muted-bg: #1F242C;
+    --tone-muted-border: #3C434D;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #0E1115;
+  --c-surface: #151920;
+  --c-surface-2: #1C2129;
+  --c-surface-raised: #20252E;
+  --c-border: #2A3039;
+  --c-border-strong: #646D7B;
+  --c-text: #E4E8EE;
+  --c-text-2: #AAB2BD;
+  --c-text-meta: #8C95A2;
+  --c-accent: #7EA7F0;
+  --c-accent-bg: #17233A;
+  --c-accent-text: #0E1115;
+  --c-focus: #7EA7F0;
+  --c-scrim: rgba(0, 0, 0, 0.56);
+  --elev-1: 0 0 0 1px #2A3039, 0 4px 12px rgba(0, 0, 0, 0.40);
+  --elev-2: 0 0 0 1px #2A3039, 0 12px 32px rgba(0, 0, 0, 0.50);
+  --elev-3: 0 0 0 1px #3A414B, 0 24px 56px rgba(0, 0, 0, 0.60);
+  --tone-good-fg: #5BC891;
+  --tone-good-bg: #0F2A1D;
+  --tone-good-border: #22583D;
+  --tone-progress-fg: #86ACF0;
+  --tone-progress-bg: #132039;
+  --tone-progress-border: #2B4777;
+  --tone-waiting-fg: #B6A2F2;
+  --tone-waiting-bg: #211A3A;
+  --tone-waiting-border: #4A3A80;
+  --tone-warning-fg: #EEB052;
+  --tone-warning-bg: #2C2010;
+  --tone-warning-border: #6E4C17;
+  --tone-bad-fg: #FF8B80;
+  --tone-bad-bg: #341614;
+  --tone-bad-border: #7C2D27;
+  --tone-uncertain-fg: #F08ACD;
+  --tone-uncertain-bg: #33152A;
+  --tone-uncertain-border: #783363;
+  --tone-muted-fg: #9BA3AF;
+  --tone-muted-bg: #1F242C;
+  --tone-muted-border: #3C434D;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-arrive: 0ms; --dur-highlight: 0ms; --dur-skeleton: 0ms; }
+}

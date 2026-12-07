@@ -1,0 +1,162 @@
+import type { Env } from "../env";
+import { cfCall, CfError } from "../cf";
+import { nowIso } from "../ids";
+import type { Lease } from "./scheduled";
+import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
+import { openAlert, resolveAlert } from "../alerts";
+import { syncSuppressions } from "../suppressions";
+
+/**
+ * Sync (spec §6.4, every 15 min): per live domain, re-read the sending-domain flags (drift of drop_suppressed_recipients
+ * clears the confirmation and rewinds onboarding to dns_ready), the DNS status (drift unverifies), the event subscription
+ * (subscription_ok_at only when present, enabled and complete), and the probe suppression (re-created when missing);
+ * a lost probe message is re-queued; then the system app's grants follow sendability. Alerts: domain_failed (parked, or a
+ * domain that was sendable and is not any more), events_silent, token_failed. Rows only: notices are CR-9.
+ */
+export interface SyncReport { domains: number; drift: number; alerts_opened: number; alerts_resolved: number; token_ok: boolean; suppressions: number | null; suppressions_partial?: boolean; errors: string[] }
+
+export async function sync(env: Env, lease?: Lease): Promise<SyncReport> {
+  const report: SyncReport = { domains: 0, drift: 0, alerts_opened: 0, alerts_resolved: 0, token_ok: true, suppressions: null, errors: [] };
+  const now = nowIso();
+  // Oldest check first; a domain whose check fails still gets its last_checked_at stamped, so no row can starve the others.
+  const rows = await env.DB.prepare("SELECT * FROM domains WHERE removed_at IS NULL ORDER BY last_checked_at LIMIT 25").all<DomainRow>();
+  let tokenFailed: string | null = null;
+  let okCalls = 0;
+  const auth = (e: unknown) => e instanceof CfError && (e.status === 401 || e.status === 403 || e.code === 10000 || e.code === 9109 || e.code === 6003);
+
+  let subs: Awaited<ReturnType<typeof listEventSubscriptions>> | null = null;
+  try { subs = await listEventSubscriptions(env); okCalls++; } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`subscriptions: ${describe(e)}`); }
+
+  for (const r of rows.results) {
+    if (lease && Date.now() > lease.stopAt) break;
+    report.domains++;
+    const stamp = async (set: Record<string, unknown>) => {
+      const all: Record<string, unknown> = { last_checked_at: now, ...set };
+      const keys = Object.keys(all);
+      await env.DB.prepare(`UPDATE domains SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")}, updated_at = ?${keys.length + 2} WHERE id = ?1 AND removed_at IS NULL`).bind(r.id, ...keys.map((k) => all[k]), now).run();
+    };
+    const parkedRemove = r.onboarding_stage === "failed" && r.onboarding_failed_stage === "remove";
+    try {
+      // A row whose creation never reached Cloudflare, or whose removal is half done, is not checked: nothing to check, or
+      // only another DELETE may move it. Its alert below still opens.
+      if (!r.cf_subdomain_id || parkedRemove) { await stamp({}); throw null; }
+      interface SubFlags { drop_suppressed_recipients?: boolean; preview_enabled?: boolean }
+      let sub: SubFlags | null = null;
+      try { sub = (await cfCall<SubFlags>(env, "GET", `/zones/${r.zone_id}/email/sending/subdomains/${r.cf_subdomain_id}`)).result; okCalls++; } catch (e) {
+        if (e instanceof CfError && e.status === 404) {
+          // The sending domain is gone at Cloudflare: not sendable, parked for the owner to decide (re-create or remove).
+          await stamp({ sending_state: "failed", sending_reason: "the sending domain no longer exists at Cloudflare", drop_suppressed_confirmed_at: null, onboarding_stage: "failed", onboarding_failed_stage: "created", onboarding_error: "The sending domain was deleted at Cloudflare. Resume to create it again, or remove the domain." });
+          report.drift++;
+          throw e;
+        }
+        throw e;
+      }
+      const set: Record<string, unknown> = {};
+      if (sub?.preview_enabled !== undefined) set.preview_enabled = sub.preview_enabled ? 1 : 0;
+      let dropDrift = false;
+      if (sub?.drop_suppressed_recipients === false && r.drop_suppressed === 1) {
+        // Drift: the flag was turned off in Cloudflare. Unsendable until a probe confirms it again (spec §3.2); every
+        // stage from drop_set on is undone, a parked later stage too.
+        dropDrift = true;
+        set.drop_suppressed = 0; set.drop_suppressed_confirmed_at = null; set.sending_reason = DROP_DRIFT_REASON;
+        const at = r.onboarding_stage === "failed" ? stageIndex(r.onboarding_failed_stage ?? "") : stageIndex(r.onboarding_stage);
+        if (at >= stageIndex("drop_set")) { set.onboarding_stage = "dns_ready"; set.onboarding_failed_stage = null; set.onboarding_error = null; set.probe_json = null; }
+        report.drift++;
+      } else if (sub?.drop_suppressed_recipients === true && r.drop_suppressed === 0) set.drop_suppressed = 1;
+
+      // The flag drift is written before the DNS check: a failing dns/status read must not leave the domain sendable.
+      // verify() keeps the drop-drift reason when it sees it on the row (a ready DNS does not clear it).
+      await stamp(set);
+      if (r.onboarding_stage !== "created" && !(r.onboarding_stage === "failed" && (r.onboarding_failed_stage === "records_added" || r.onboarding_failed_stage === "created"))) {
+        const before = r.sending_state;
+        await verify(env, await loadRow(env, r.id), false);
+        okCalls++;
+        const after = await loadRow(env, r.id);
+        if (before === "verified" && after.sending_state !== "verified") report.drift++;
+      }
+      if (!dropDrift && (r.onboarding_stage === "done" || r.onboarding_stage === "subscribed")) {
+        try { await ensureProbeSuppression(env, r.name); okCalls++; } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`${r.name} probe suppression: ${describe(e)}`); }
+      }
+      if (subs && r.event_subscription_id) {
+        const s = subs.find((x) => x.id === r.event_subscription_id) ?? subs.find((x) => x.source?.type === "email.sending" && x.source.domain?.toLowerCase() === r.name);
+        if (subscriptionHealthy(s)) await env.DB.prepare("UPDATE domains SET subscription_ok_at = ?2, event_subscription_id = ?3, updated_at = ?2 WHERE id = ?1").bind(r.id, now, s!.id).run();
+      }
+      if (!dropDrift && r.onboarding_stage === "drop_set" && (await requeueStaleProbe(env, r))) report.errors.push(`${r.name}: probe re-queued`);
+    } catch (e) {
+      if (e !== null) {
+        if (auth(e)) tokenFailed = describe(e);
+        report.errors.push(`${r.name}: ${describe(e)}`);
+        await stamp({}).catch(() => {});
+      }
+    }
+
+    // Alerts per domain.
+    const cur = await loadRow(env, r.id);
+    const sendable = cur.sending_state === "verified" && cur.drop_suppressed === 1 && !!cur.drop_suppressed_confirmed_at;
+    const dj = dns(cur);
+    // Failed: parked, or a domain that was sendable and is not any more (DNS drift, the drop flag turned off, the subdomain gone).
+    const failed = cur.onboarding_stage === "failed" || (!sendable && (!!dj.drift_since || isDropDriftReason(cur) || cur.onboarding_stage === "done"));
+    const changed = failed
+      ? await openAlert(env, "domain_failed", cur.id, { domain: cur.name, stage: cur.onboarding_stage, failed_stage: cur.onboarding_failed_stage, error: cur.onboarding_error, sending_reason: cur.sending_reason })
+      : await resolveAlert(env, "domain_failed", cur.id);
+    if (changed) failed ? report.alerts_opened++ : report.alerts_resolved++;
+    const silentAt = await silentSince(env, cur, now);
+    const sc = silentAt ? await openAlert(env, "events_silent", cur.id, { domain: cur.name, last_send_at: silentAt, events_last_seen_at: cur.events_last_seen_at }) : await resolveAlert(env, "events_silent", cur.id);
+    if (sc) silentAt ? report.alerts_opened++ : report.alerts_resolved++;
+  }
+
+  const g = await systemGrantsSync(env);
+  if (g.added || g.removed) report.errors.push(`system grants: +${g.added} -${g.removed}`);
+
+  // The suppression cache (spec §3.8): the account list, misses counted, two misses and the row goes.
+  if (!lease || Date.now() < lease.stopAt) {
+    try { const sr = await syncSuppressions(env); report.suppressions = sr.seen; if (sr.partial) report.suppressions_partial = true; okCalls++; } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`suppressions: ${describe(e)}`); }
+  }
+
+  // Bounce rate (spec §6.4): per app and per domain over the last hour (by the attempt's admission time, indexed; recipients share it), system app excluded, judged only above the minimum.
+  try {
+    const b = await bounceRateAlerts(env, now);
+    report.alerts_opened += b.opened; report.alerts_resolved += b.resolved;
+  } catch (e) { report.errors.push(`bounce rate: ${e instanceof Error ? e.message : String(e)}`); }
+
+  if (tokenFailed) {
+    report.token_ok = false;
+    if (await openAlert(env, "token_failed", "token", { error: tokenFailed })) report.alerts_opened++;
+  } else if (okCalls > 0) {
+    // Only a run that actually got answers from Cloudflare says the token works.
+    await env.DB.prepare("UPDATE settings SET token_checked_at = ?1, updated_at = ?1 WHERE id = 1").bind(now).run();
+    if (await resolveAlert(env, "token_failed", "token")) report.alerts_resolved++;
+  }
+  return report;
+}
+
+interface BounceSettings { alert_bounce_rate_pct: number; alert_bounce_min_recipients: number }
+interface BounceRow { scope: string; name: string; recipients: number; bounced: number }
+const BOUNCED = "('bounced_hard', 'bounced_soft')";
+
+/** Opens `bounce_rate` for every app and domain over the threshold in the last hour, resolves the rest. */
+export async function bounceRateAlerts(env: Env, now = nowIso()): Promise<{ opened: number; resolved: number }> {
+  const s = (await env.DB.prepare("SELECT alert_bounce_rate_pct, alert_bounce_min_recipients FROM settings WHERE id = 1").first<BounceSettings>()) ?? { alert_bounce_rate_pct: 5, alert_bounce_min_recipients: 20 };
+  const since = new Date(Date.parse(now) - 3_600_000).toISOString();
+  const rows = await env.DB.prepare(
+    `SELECT 'app:' || a.app_id AS scope, p.name AS name, COUNT(*) AS recipients, SUM(CASE WHEN r.status IN ${BOUNCED} THEN 1 ELSE 0 END) AS bounced
+       FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' GROUP BY a.app_id
+     UNION ALL
+     SELECT 'domain:' || a.domain_id, d.name, COUNT(*), SUM(CASE WHEN r.status IN ${BOUNCED} THEN 1 ELSE 0 END)
+       FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id JOIN domains d ON d.id = a.domain_id
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' GROUP BY a.domain_id`,
+  ).bind(since).all<BounceRow>();
+  const over = new Set<string>();
+  let opened = 0; let resolved = 0;
+  for (const r of rows.results) {
+    if (r.recipients < s.alert_bounce_min_recipients) continue;
+    if (r.bounced * 100 < s.alert_bounce_rate_pct * r.recipients) continue; // exact, not the rounded display value
+    const pct = Math.round((r.bounced * 1000) / r.recipients) / 10;
+    over.add(r.scope);
+    if (await openAlert(env, "bounce_rate", r.scope, { name: r.name, rate_pct: pct, bounced: r.bounced, recipients: r.recipients, threshold_pct: s.alert_bounce_rate_pct, window: "1h" })) opened++;
+  }
+  const open = await env.DB.prepare("SELECT scope FROM alerts WHERE kind = 'bounce_rate' AND state = 'open'").all<{ scope: string }>();
+  for (const o of open.results) if (!over.has(o.scope) && (await resolveAlert(env, "bounce_rate", o.scope))) resolved++;
+  return { opened, resolved };
+}

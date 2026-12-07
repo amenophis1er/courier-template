@@ -31,7 +31,11 @@ export async function render(ctx) {
   const head = html`<div class="page-head"><div class="col"><h1 class="page">${app.name}</h1>${app.description ? html`<span class="text-2">${app.description}</span>` : html`<span class="meta">No description.</span>`}</div><div class="page-actions"></div></div>`;
   const actions = q(head, ".page-actions");
   actions.append(chip("app", app.archived_at ? "archived" : app.state, app.state === "paused" && app.paused_reason ? { extra: "" } : {}));
-  if (!app.is_system) actions.append(chip("webhook", app.webhook_state));
+  if (!app.is_system) {
+    const wh = html`<a href="/app/apps/${id}/webhook" class="chip-link" title="${app.webhook_state === "off" ? "Webhook: off. Set one up in the Webhook tab." : app.webhook_state === "failing" ? "Webhook: failing. See the Webhook tab." : "Webhook: active. See the Webhook tab."}"></a>`;
+    wh.append(html`<span class="meta">Webhook</span>`, chip("webhook", app.webhook_state));
+    actions.append(wh);
+  }
   if (app.is_system) actions.append(tag("System", { title: define("system") }));
   else if (app.archived_at) {
     const b = html`<button type="button" class="btn">Unarchive</button>`;
@@ -62,7 +66,7 @@ const alertErr = (e) => errorDialog(e);
 async function overviewTab(d, ctx) {
   const a = d.app;
   const budget = d.budget_today;
-  const left = html`<div class="stack">
+  const left = html`<div class="two-col-cell">
     ${panel({ title: "Today", body: dl([
       { label: "Budget", value: budget ? html`<span class="tab">${num(budget.used)} / ${num(budget.limit)} recipients</span>` : html`<span class="tab">${num(a.budget_used_today ?? 0)} / unlimited</span>` },
       { label: "Burst", value: a.burst_per_minute ? `${num(a.burst_per_minute)} requests per minute` : html`<span class="meta">default</span>` },
@@ -73,7 +77,7 @@ async function overviewTab(d, ctx) {
     ]) })}
   </div>`;
   const keys = d.keys.filter((k) => k.state !== "revoked");
-  const right = html`<div class="stack">
+  const right = html`<div class="two-col-cell">
     ${panel({ title: "Keys and webhook", body: dl([
       { label: "Active keys", value: a.is_system ? html`<span class="meta">none: the system app sends only from the dashboard</span>` : keys.length ? keys.map((k) => html`<span class="row"><span class="mono" style="font-size: 12px">${k.prefix}…</span>${chip("key", k.state, k.state === "grace" ? { extra: `until ${absUtc(k.grace_until, { seconds: false })}` } : {})}</span>`) : html`<span class="meta">none</span>` },
       { label: "Webhook", value: a.webhook_url ? html`<span class="row" style="flex-wrap: wrap"><span class="mono ellipsis" style="font-size: 12px; max-width: 260px" title="${a.webhook_url}">${a.webhook_url}</span>${chip("webhook", a.webhook_state)}</span>` : html`<span class="meta">not set</span>` },
@@ -259,10 +263,16 @@ async function webhookTab(d, ctx, reload) {
   const activeSecret = wh.secrets.find((s) => s.state === "active");
   const retiring = wh.secrets.find((s) => s.state === "retiring");
   const editBtn = html`<button type="button" class="btn" disabled=${locked}>${wh.url ? "Edit URL" : "Set URL"}</button>`;
+  const removeBtn = html`<button type="button" class="btn" disabled=${locked || !wh.url}>Remove webhook</button>`;
+  removeBtn.addEventListener("click", async () => {
+    const ok = await confirm({ title: `Remove the webhook of ${a.name}?`, verb: "Remove webhook", consequences: ["No more events are posted; deliveries still retrying are dropped.", "The signing secret is forgotten. Setting a URL later creates a new one.", "The delivery history stays."],
+      onConfirm: async () => { await patch(`/api/apps/${a.id}`, { webhook_url: null }); } });
+    if (ok) reload();
+  });
   const rotateBtn = html`<button type="button" class="btn" disabled=${locked || !wh.url}>Rotate secret</button>`;
   if (retiring) { rotateBtn.disabled = true; rotateBtn.title = `A rotation is in progress; the previous secret retires ${absUtc(retiring.retire_at, { seconds: false })}.`; }
   const cfg = panel({ title: "Endpoint", body: html`<div class="stack">
-    <div class="row-between"><div class="col"><span class="meta">URL</span>${wh.url ? html`<span class="mono wrap" style="font-size: 12px">${wh.url}</span>` : html`<span class="meta">Not set. Events are not posted anywhere.</span>`}</div><span class="row">${chip("webhook", wh.state)}${editBtn}</span></div>
+    <div class="row-between"><div class="col"><span class="meta">URL</span>${wh.url ? html`<span class="mono wrap" style="font-size: 12px">${wh.url}</span>` : html`<span class="meta">Not set. Events are not posted anywhere.</span>`}</div><span class="row">${chip("webhook", wh.state)}${editBtn}${removeBtn}</span></div>
     <div class="row-between" style="border-top: 1px solid var(--c-border); padding-top: 12px"><div class="col"><span>Signing secret</span><span class="meta">${activeSecret ? `active since ${absUtc(activeSecret.created_at, { seconds: false })} · shown only when created` : "created with the first URL"}</span>${retiring ? html`<span class="row">${chip("key", "grace", { label: "Retiring", noGlossary: true })}<span class="meta">previous secret retires ${absUtc(retiring.retire_at, { seconds: false })}</span></span>` : ""}</div>${rotateBtn}</div>
     <span class="help">Courier signs each delivery with <span class="mono">X-Courier-Signature</span> (HMAC-SHA256 over timestamp.body). Verify against both secrets while one is retiring.</span>
   </div>` });

@@ -34,6 +34,20 @@ npm run deploy                       # applies the D1 migrations, then deploys
 
 Then follow steps 2 and 3 above, or set `TEAM_DOMAIN` and `POLICY_AUD` with `wrangler secret put` once the Access application exists.
 
+### One Courier per account
+
+Courier manages account-wide things: the suppression list, Email Routing rules, DNS records, the API token. Run one Courier per Cloudflare account. The deploy form pre-selects existing resources whose names match (`courier`, `courier-events`, …), so a second install on the same account would share the first one's database and queues. For a development instance, use a second Cloudflare account.
+
+### Uninstall
+
+Courier has no self-destruct: it cannot delete its own Worker or database, and its token is scoped to email and DNS. In order:
+
+1. In Courier, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Courier deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Courier domain needs them). Suppressions belong to the account and stay.
+2. In Cloudflare: delete the Access application, revoke the API token Courier used (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the four queues (`courier-events`, `courier-jobs` and their `-dlq` twins).
+3. Delete the repository the deploy button created in your GitHub account, if you no longer want it.
+
+Verified destination addresses stay; they are harmless.
+
 ### What Courier needs from Cloudflare
 
 Email Sending and Email Routing on the account, a zone for the sending domain, and a Cloudflare API token the wizard helps you create (Email Sending, Email Routing, DNS, Zone Settings, Analytics on that zone). Cloudflare Access (Zero Trust, free plan is enough) protects the dashboard. The `/api/*` routes stay open to your apps' keys.

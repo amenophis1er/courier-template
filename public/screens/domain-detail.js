@@ -125,6 +125,23 @@ async function rulesTab(data, ctx) {
       renderRow: (r) => ruleRow(r, ch),
     });
     t.setRows(rules);
+    // Rules removed in this edit stay visible, struck through, until Save; Restore puts one back where it was.
+    for (const c of ch.filter((x) => x.kind === "remove")) {
+      const r = c.r;
+      const restore = html`<button type="button" class="btn btn-sm">Restore</button>`;
+      restore.addEventListener("click", () => { const at = Math.min(original.indexOf(r), rules.length); rules.splice(at, 0, JSON.parse(JSON.stringify(r))); render(); });
+      t.tbody.append(html`<tr class="removed">
+        <td class="meta tab">—</td><td class="narrow-hide"></td><td><span class="meta">${r.enabled ? "On" : "Off"}</span></td>
+        <td><span class="row"><span class="struck">${r.name}</span>${tag("removed")}</span></td>
+        <td><span class="col struck" style="gap: 0"><span class="meta">${r.match === "wildcard" ? "wildcard" : "exact"}</span><span class="mono" style="font-size: 12px">${r.local_part}@${d.name}</span></span></td>
+        <td class="mono narrow-hide struck">${r.sender_filter || html`<span class="meta">any</span>`}</td>
+        <td class="num tab narrow-hide struck">${r.max_size_mb} MB</td>
+        <td><span class="row struck"><span class="tag" style="font-weight: 600">${readable(r.action)}</span>${r.target ? html`<span class="mono" style="font-size: 12px">${r.target}</span>` : ""}</span></td>
+        <td class="num tab narrow-hide struck">${num(r.hits)}</td>
+        <td class="narrow-hide"><span class="meta">${r.last_hit_at ? relTime(r.last_hit_at) : "never"}</span></td>
+        <td class="actions"><span class="row" style="gap: 4px">${restore}</span></td>
+      </tr>`);
+    }
     // Catch-all pinned row
     const ca = select({ options: [{ value: "drop", label: "Drop" }, { value: "forward_owner", label: "Forward to owner" }, { value: "store", label: "Store" }], value: catchall, onChange: (v) => { catchall = v; render(); }, ariaLabel: "Domain default action" });
     ca.style.width = "200px"; ca.style.height = "32px";
@@ -171,7 +188,13 @@ async function rulesTab(data, ctx) {
       <td><span class="col" style="gap: 0"><span class="meta">${r.match === "wildcard" ? "wildcard" : "exact"}</span><span class="mono" style="font-size: 12px">${r.local_part}@${d.name}</span></span></td>
       <td class="mono narrow-hide">${r.sender_filter || html`<span class="meta">any</span>`}</td>
       <td class="num tab narrow-hide">${r.max_size_mb} MB</td>
-      <td><span class="row"><span class="tag" style="font-weight: 600">${readable(r.action)}</span>${r.target ? html`<span class="mono" style="font-size: 12px">${r.target}</span>` : ""}</span></td>
+      <td>${(() => {
+        // A webhook rule whose app has no active webhook behaves as Store: show the effective action, name the app beside it.
+        const hookOff = r.action === "webhook" && r.target_id && !rd.apps.some((a) => a.id === r.target_id);
+        return hookOff
+          ? html`<span class="row" title="${r.target} has no active webhook, so matching mail is stored in Courier. Set the app's webhook again, or edit the rule."><span class="tag" style="font-weight: 600">Store</span><span class="meta">${r.target} · webhook off</span></span>`
+          : html`<span class="row"><span class="tag" style="font-weight: 600">${readable(r.action)}</span>${r.target ? html`<span class="mono" style="font-size: 12px">${r.target}</span>` : ""}</span>`;
+      })()}</td>
       <td class="num tab narrow-hide">${num(r.hits)}</td>
       <td class="narrow-hide"><span class="meta" title="${r.last_hit_at ? absUtc(r.last_hit_at) : ""}">${r.last_hit_at ? relTime(r.last_hit_at) : "never"}</span></td>
       <td class="actions"><span class="row" style="gap: 4px">${edit}${rm}</span></td>

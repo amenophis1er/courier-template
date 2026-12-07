@@ -57,7 +57,8 @@ const state = { whoami: null, shellEl: null, contentEl: null, crumbsEl: null, ba
 export const isNarrow = () => window.matchMedia("(max-width: 1023px)").matches;
 
 export function navigate(path, { replace = false } = {}) {
-  const url = path.startsWith(APP_BASE) ? path : APP_BASE + (path.startsWith("/") ? path : `/${path}`);
+  // "/apps/…" starts with "/app" too: only the base itself or "/app/…" is already prefixed.
+  const url = path === APP_BASE || path.startsWith(`${APP_BASE}/`) ? path : APP_BASE + (path.startsWith("/") ? path : `/${path}`);
   if (replace) history.replaceState(null, "", url); else history.pushState(null, "", url);
   route();
 }
@@ -184,7 +185,7 @@ function ensureShell() {
   const shell = html`<div class="shell">
     <div class="nav-scrim"></div>
     <nav aria-label="Main" class="nav">
-      <div class="nav-brand"><span class="brand-full">Courier</span><span class="brand-short" aria-hidden="true">C</span></div>
+      <div class="nav-brand"><span class="brand-full"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span><span class="brand-short" aria-hidden="true">${icon("mail", 18)}</span></div>
       <div class="nav-links"></div>
       <div class="nav-foot"><span class="meta mono" title="Installed version">v${who?.version ?? VERSION_FALLBACK}</span><button type="button" class="btn btn-ghost btn-icon theme" aria-label="Theme">${icon("moon")}</button><button type="button" class="btn btn-ghost btn-icon nav-toggle" aria-label="Collapse navigation">${icon("collapse")}</button></div>
     </nav>
@@ -334,6 +335,7 @@ function showInterstitial(err) {
 async function boot() {
   setAuthHandler(showInterstitial);
   document.addEventListener("click", (e) => {
+    if (e.defaultPrevented) return; // a screen handled the click itself (a Log row opens its drawer)
     const a = e.target.closest("a[href]");
     if (!a || a.target === "_blank" || a.hasAttribute("download") || a.hasAttribute("data-ext") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const url = new URL(a.href, location.href);

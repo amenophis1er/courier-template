@@ -109,8 +109,8 @@ function row(a, ctx, reload) {
     <td><span class="row" style="gap: 6px"><a class="rowlink" href="${href}">${a.name}</a>${a.is_system ? tag("System", { title: define("system") }) : ""}</span></td>
     <td>${chip("app", stateWord)}</td>
     <td class="mono">${a.is_system ? "all sendable" : a.grants === 0 ? html`<span class="meta">none</span>` : num(a.grants)}</td>
-    <td class="num tab">${a.daily_budget_recipients ? `${num(a.budget_used_today)} / ${num(a.daily_budget_recipients)}` : a.is_system ? "unlimited" : `${num(a.budget_used_today)} / unlimited`}</td>
-    <td class="narrow-hide">${a.is_system ? html`<span class="meta">—</span>` : chip("webhook", a.webhook_state)}</td>
+    <td class="num tab" title="Charged recipients today (UTC) / daily budget">${a.daily_budget_recipients ? `${num(a.budget_used_today ?? 0)} / ${num(a.daily_budget_recipients)}` : a.is_system ? "unlimited" : `${num(a.budget_used_today ?? 0)} / unlimited`}</td>
+    <td class="narrow-hide" title="${a.is_system ? "" : a.webhook_state === "off" ? "No webhook set for this app" : `Webhook ${a.webhook_state}`}">${a.is_system ? html`<span class="meta">—</span>` : chip("webhook", a.webhook_state)}</td>
     <td class="num tab narrow-hide">${num(a.sent_24h ?? null)}</td>
     <td class="num tab narrow-hide">${num(a.delivered_24h ?? null)}</td>
     <td class="num tab narrow-hide">${num(a.bounced_24h ?? null)}</td>

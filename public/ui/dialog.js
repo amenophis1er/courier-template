@@ -219,7 +219,7 @@ export function keyReveal(opts) {
   if (opts.curl) {
     const c = opts.curl;
     const cmd = `curl ${c.origin}/api/emails \\\n  -H "Authorization: Bearer ${opts.secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"from": "${c.from}", "to": "${c.to}", "subject": "Courier test", "text": "It works."}'`;
-    body.push(html`<div class="lab"><span class="l">Try it</span><pre class="code">${cmd}</pre><span class="help">SDK setup is on the <a href="/app/contract" data-ext>compatibility contract page</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
+    body.push(html`<div class="lab"><span class="l">Try it</span><pre class="code">${cmd}</pre><span class="help">SDK setup is in the <a href="https://courier.amenophis.dev/api" target="_blank" rel="noopener" data-ext>API reference</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
   }
   const d = openDialog({ title: opts.title, width: "wide", body, footer: [done] });
   done.addEventListener("click", () => d.close(true));

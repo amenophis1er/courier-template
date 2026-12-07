@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Finish installing Courier</title>
+<link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
 <style>
   :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #16191d; --meta: #656d78; --accent: #2457d6; --good: #1f8a4c; --bad: #c43d3d; }
   @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #191c21; --line: #2a2f37; --text: #e8eaed; --meta: #9aa3ad; --accent: #6f9bff; } }
@@ -41,6 +42,7 @@
 <main>
   <h1>Finish installing Courier</h1>
   <p class="lead">The Worker is deployed. Three steps protect the dashboard with Cloudflare Access; after that this address opens Courier.</p>
+  <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
 
   <section class="step">
     <span class="n">1</span>

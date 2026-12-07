@@ -39,6 +39,7 @@ const PATHS = {
   apps: '<path d="M8 1.75l5.75 3.1v6.3L8 14.25l-5.75-3.1v-6.3z"></path><path d="M2.25 4.85L8 8l5.75-3.15M8 8v6.25"></path>',
   domains: '<circle cx="8" cy="8" r="6.25"></circle><path d="M1.75 8h12.5M8 1.75c1.8 1.9 2.6 4 2.6 6.25S9.8 12.35 8 14.25C6.2 12.35 5.4 10.25 5.4 8S6.2 3.65 8 1.75z"></path>',
   suppressions: '<circle cx="8" cy="8" r="6.25"></circle><path d="M3.6 3.6l8.8 8.8"></path>',
+  mail: '<rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"></rect><path d="M1.75 5l6.25 4.25L14.25 5"></path>',
   settings: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"></path><circle cx="10" cy="4.5" r="1.5"></circle><circle cx="6" cy="11.5" r="1.5"></circle>',
 };
 

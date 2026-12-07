@@ -144,10 +144,11 @@ export interface GraphEvent { datetime: string; status: string; to: string; erro
 
 /** `emailSendingAdaptive` rows for one message id, from the attempt's day to today (31-day retention, at most). */
 export async function fetchEvents(creds: { token: string; accountId: string }, messageId: string, since: string): Promise<GraphEvent[]> {
-  const start = new Date(Math.max(Date.parse(since) - 86400_000, Date.now() - 30 * 86400_000)).toISOString().slice(0, 10);
-  const end = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
-  const query = `query ($accountTag: string!, $start: Date!, $end: Date!, $mid: string!) { viewer { accounts(filter: { accountTag: $accountTag }) {
-    emailSendingAdaptive(filter: { date_geq: $start, date_leq: $end, messageId: $mid }, limit: 2000, orderBy: [datetime_ASC]) { datetime status to errorCause errorDetail isLastEvent } } } }`;
+  // emailSendingAdaptive filters on `datetime_*` with Time values (there is no `date_*` argument on this dataset).
+  const start = new Date(Math.max(Date.parse(since) - 86400_000, Date.now() - 30 * 86400_000)).toISOString();
+  const end = new Date(Date.now() + 3600_000).toISOString();
+  const query = `query ($accountTag: string!, $start: Time!, $end: Time!, $mid: string!) { viewer { accounts(filter: { accountTag: $accountTag }) {
+    emailSendingAdaptive(filter: { datetime_geq: $start, datetime_leq: $end, messageId: $mid }, limit: 2000, orderBy: [datetime_ASC]) { datetime status to errorCause errorDetail isLastEvent } } } }`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timing.graphqlTimeoutMs);
   try {

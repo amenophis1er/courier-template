@@ -48,12 +48,13 @@ export async function render(ctx) {
   exportBtn.addEventListener("click", () => downloadCsv(toCsv(rows)));
   const clear = html`<button type="button" class="btn btn-ghost">Clear all</button>`;
   clear.addEventListener("click", () => { Object.assign(f, parse({})); ctx.navigate("/log", { replace: true }); });
+  clear.style.marginLeft = "auto";
   row2.append(range, search, html`<span class="row" style="gap: 6px">${exportBtn}${exportMeta}</span>`, clear);
   page.append(bar);
 
   const t = table({
     dense: true, fixed: true, caption: "Log entries",
-    columns: [{ label: "Time", width: "76px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "140px", narrowHide: true }, { label: "Sender", width: "140px", narrowHide: true }, { label: "Subject" }, { label: "State", width: "236px", cls: "state-cell" }, { label: "Id", width: "104px", narrowHide: true }],
+    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "140px", narrowHide: true }, { label: "Sender", width: "140px", narrowHide: true }, { label: "Subject" }, { label: "State", width: "236px", cls: "state-cell" }, { label: "Id", width: "104px", narrowHide: true }],
     empty: { text: "Nothing in the Log yet. Sends and inbound messages appear here as they happen." },
     emptyFiltered: { onClear: () => clear.click() },
     renderRow: (r) => logRow(r, ctx),
@@ -75,7 +76,7 @@ export async function render(ctx) {
       loaded += data.rows.length; cursor = data.next_cursor;
       if (data.rows.length || !reset) t.setFooter({ loaded, more: !!cursor, onMore: () => load(false), label: cursor ? `${loaded} of more` : `${loaded} total` });
       // The export covers what is on the page, not the whole filtered result (the streamed server export is not built).
-      exportMeta.textContent = `Exports the ${loaded} ${loaded === 1 ? "row" : "rows"} loaded`;
+      exportMeta.textContent = `${loaded} ${loaded === 1 ? "row" : "rows"}`; exportMeta.title = "Exports the rows loaded so far";
       exportBtn.disabled = !loaded;
     } catch (e) { t.setError(e, () => load(reset)); if (!reset) t.setFooter({ loaded, more: true, onMore: () => load(false) }); }
   }
@@ -128,7 +129,14 @@ function logRow(r, ctx) {
     <td class="state-cell"><span>${chip(r.state[0], r.state[1])}${r.summary ? html`<span class="meta">${r.summary}</span>` : ""}</span></td>
     <td class="mono narrow-hide" style="color: var(--c-text-meta)" title="${r.id}">${middle(r.id, 6)}</td>
   </tr>`;
-  q(tr, "a").addEventListener("click", (e) => { if (!ctx.isNarrow()) { e.preventDefault(); openLogRow(r, ctx, tr); } });
+  tr.classList.add("clickable");
+  tr.addEventListener("click", (e) => {
+    const link = e.target.closest("a, button");
+    if (link && link !== q(tr, "a.timelink")) return; // other links in the row keep their own behaviour
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (ctx.isNarrow()) { if (!link) ctx.navigate(href); return; }
+    e.preventDefault(); openLogRow(r, ctx, tr);
+  });
   return tr;
 }
 export function hrefFor(r) {

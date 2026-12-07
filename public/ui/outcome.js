@@ -31,6 +31,14 @@ export function outcomePhrase(r) {
   }
 }
 
+/** The raw reason beneath the phrase, unless it only repeats the status word ("delivered" under "Delivered"). */
+function reasonText(r, fallback) {
+  const raw = (r.reason ?? "").trim();
+  if (!raw) return fallback;
+  const norm = (x) => x.toLowerCase().replace(/[_\s]+/g, " ");
+  return norm(raw) === norm(r.status) || norm(raw) === norm(outcomePhrase(r)) ? "" : raw;
+}
+
 /** Problem-first order: bad outcomes, then awaiting, then good. */
 const ORDER = { complained: 0, bounced_hard: 1, failed: 2, rejected: 3, suppressed: 4, unknown: 5, bounced_soft: 6, deferred: 7, accepted: 8, sent: 9, delivered: 10 };
 export function sortRecipients(list) {
@@ -59,7 +67,7 @@ export function outcomeRow(r, opts = {}) {
     const btn = html`<button type="button" class="outcome-btn" aria-expanded="${expanded}">
       <span class="chev">${icon("right")}</span>
       <span class="col min0 c2" style="gap: 2px"><span class="addr">${r.address}</span><span class="row" style="gap: 8px">${r.field ? html`<span class="fieldtag">${r.field}</span>` : ""}${opts.highlighted ? html`<span class="meta text-2">Matches your search</span>` : ""}</span></span>
-      <span class="col min0 c3" style="gap: 2px"><span class="outcome-what">${toneGlyph(tone, { top: true })}<span>${outcomePhrase(r)}</span></span><span class="outcome-reason">${r.reason ?? (r.status === "sent" ? "Queued by Cloudflare; no event yet" : r.status === "unknown" ? "No response from Cloudflare" : "")}</span></span>
+      <span class="col min0 c3" style="gap: 2px"><span class="outcome-what">${toneGlyph(tone, { top: true })}<span>${outcomePhrase(r)}</span></span>${(() => { const t = reasonText(r, r.status === "sent" ? "Queued by Cloudflare; no event yet" : r.status === "unknown" ? "No response from Cloudflare" : ""); return t ? html`<span class="outcome-reason">${t}</span>` : ""; })()}</span>
       <span class="meta tab c4" style="padding-top: 2px" title="${absUtc(r.last_event_at)}">${relTime(r.last_event_at)}</span>
       <span class="c5" style="padding-top: 2px">${finality(r)}</span>
     </button>`;
@@ -79,7 +87,7 @@ export function outcomeRow(r, opts = {}) {
 /** Stacked outcome row (drawer and narrow): address + finality; glyph + phrase; reason. Optional evidence disclosure. */
 export function outcomeStack(r, { withEvidence = false, milestones } = {}) {
   const tone = toneOf("recipient", r.status);
-  const el = html`<div class="outcome-stack"><div class="top"><span class="mono" style="font-size: 12px">${r.address}</span>${finality(r)}</div><span class="outcome-what">${toneGlyph(tone, { top: true })}${outcomePhrase(r)}</span><span class="outcome-reason">${r.reason ?? (r.status === "sent" ? "No event yet" : "")}</span></div>`;
+  const el = html`<div class="outcome-stack"><div class="top"><span class="mono" style="font-size: 12px">${r.address}</span>${finality(r)}</div><span class="outcome-what">${toneGlyph(tone, { top: true })}${outcomePhrase(r)}</span>${(() => { const t = reasonText(r, r.status === "sent" ? "No event yet" : ""); return t ? html`<span class="outcome-reason">${t}</span>` : ""; })()}</div>`;
   if (withEvidence) {
     const b = html`<button type="button" aria-expanded="false" class="btn btn-ghost btn-sm" style="margin: 6px 0; align-self: flex-start">${icon("down")}Evidence</button>`;
     const slot = html`<div class="hidden"></div>`;

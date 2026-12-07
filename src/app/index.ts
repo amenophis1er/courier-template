@@ -16,6 +16,7 @@ export const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => {
   if (!c.env.TEAM_DOMAIN || !c.env.POLICY_AUD) {
     const path = new URL(c.req.url).pathname.replace(/^\/app\/?/, "/");
+    if (path === "/favicon.svg") return c.env.ASSETS.fetch(new Request(new URL("/favicon.svg", c.req.url).toString()));
     if (path === "/install.json") {
       const pf = await preflight(c.env);
       return c.json({ host: new URL(c.req.url).host, worker_name: c.env.WORKER_NAME || "courier", version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });

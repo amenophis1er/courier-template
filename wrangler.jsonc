@@ -10,7 +10,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.0",
+    "COURIER_VERSION": "0.1.1",
     // The Worker's own name: the Email Routing catch-all Courier creates points at it.
     "WORKER_NAME": "courier",
     // The Worker's public hostname (courier.<zone>), set at install: attachment links in inbound webhooks and the own-host

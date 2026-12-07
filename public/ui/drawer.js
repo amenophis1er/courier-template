@@ -40,7 +40,12 @@ export function openDrawer({ id, title, chip, subtitle, body, footer = [], onClo
   document.body.append(layer);
   // History entry for the open item, unless the URL already names it (deep link or Forward).
   let pushed = false;
-  if (id && openParam() !== id) { history.pushState({ open: id }, "", urlWithOpen(id)); pushed = true; }
+  if (id && openParam() !== id) {
+    // One history entry for "a drawer is open": a drawer opened over another replaces it, so Close (Back) returns to
+    // the list instead of unstacking every drawer opened before.
+    history[openParam() ? "replaceState" : "pushState"]({ open: id }, "", urlWithOpen(id));
+    pushed = true;
+  }
   const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   document.addEventListener("keydown", onKey);
   /** silent: called by the router after the URL already changed (Back); do not touch history again. */

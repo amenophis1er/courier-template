@@ -191,6 +191,9 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     const before = audit.results.length;
     await dash("POST", `/api/apps/${app.id}/keys/key_nope/revoke`);
     await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "http://x" });
+    // workers.dev is refused up front: Cloudflare blocks Worker-to-Worker calls there (error 1042).
+    const wd = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "https://hook.someone.workers.dev/" });
+    expect(wd.status).toBe(422); expect(JSON.stringify(wd.body)).toContain("1042");
     expect((await env.DB.prepare("SELECT count(*) AS n FROM audit").first<{ n: number }>())?.n).toBe(before);
   });
 

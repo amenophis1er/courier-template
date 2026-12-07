@@ -6,7 +6,7 @@ Single-tenant by design: you run your copy, nobody else's mail passes through it
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/amenophis1er/courier-template)
 
-Site and install guide: [courier.amenophis.dev](https://courier.amenophis.dev). Board: Slate project `CR`. Design documents: `docs/design/`.
+Site and install guide: [courier.amenophis.dev](https://courier.amenophis.dev).
 
 ## Install
 
@@ -20,7 +20,7 @@ A custom domain (`courier.<your zone>`) can be added any time under the Worker's
 
 ### From a clone
 
-Clone the template, not this repository: `git clone https://github.com/amenophis1er/courier-template` (its `wrangler.jsonc` carries no install-specific values).
+`git clone https://github.com/amenophis1er/courier-template`, then from inside it:
 
 ```sh
 npm install
@@ -51,6 +51,3 @@ npm run check
 
 `wrangler types` regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`.
 
-## Release
-
-`scripts/release.sh <version>` exports a clean snapshot into the public template repository `amenophis1er/courier-template` (wrangler.jsonc rewritten for any account, version stamped) and tags both repositories. The deploy button points at the template.

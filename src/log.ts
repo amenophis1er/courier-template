@@ -5,7 +5,7 @@ import { RANK, RESPONSE_STATUS, type RecipientStatus } from "./send/apply";
 
 /**
  * Send log and message detail (spec §5.2 for apps, 04 §3/§7 for the dashboard). Read-only; keyset paging on (at, id).
- * Three row kinds share one list: outbound attempts, inbound messages (CR-8 fills the table), pre-admission rejections.
+ * Three row kinds share one list: outbound attempts, inbound messages, pre-admission rejections.
  */
 export interface LogFilter {
   direction?: "out" | "in" | "rejected" | null; app?: string[]; domain?: string[]; attempt?: string[]; recipient_outcome?: string[]; inbound_outcome?: string[];
@@ -177,7 +177,7 @@ export function lastEvent<T extends Pick<RecipientRow, "status" | "rank" | "last
 
 /** Body from R2 when retained and still present. */
 export async function loadBody(env: Env, a: AttemptRow): Promise<{ state: string; html: string | null; text: string | null; headers?: Record<string, string> | null; expires_at?: string | null; size_bytes?: number }> {
-  // Expiry first: retention (CR-9) deletes the object and clears the key but keeps body_expires_at as the record.
+  // Expiry first: retention deletes the object and clears the key but keeps body_expires_at as the record.
   if (a.body_expires_at && a.body_expires_at <= new Date().toISOString()) return { state: "expired", html: null, text: null, expires_at: a.body_expires_at };
   if (!a.body_r2_key) return { state: "not_retained", html: null, text: null };
   let o: R2ObjectBody | null;

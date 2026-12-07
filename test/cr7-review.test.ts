@@ -8,8 +8,7 @@ import { onJob } from "../src/jobs/queue";
 import { openAlert, resolveAlert, acknowledgeAlert } from "../src/alerts";
 
 /**
- * CR-7 review tests: each pins a behaviour that a mutation of src/domains.ts, src/jobs/sync.ts, src/alerts.ts, the CR-7
- * routes or the probe job left standing under test/cr7.test.ts, or a spec/A19 statement no test covered, or a loose
+ * each pins a behaviour that a mutation of src/domains.ts, src/jobs/sync.ts, src/alerts.ts, the * routes or the probe job left standing under test/cr7.test.ts, or a spec/A19 statement no test covered, or a loose
  * assertion of cr7.test.ts tightened. The mutation each kills is named in its title (M<n> of the review table).
  */
 let cf: FakeCloudflare;

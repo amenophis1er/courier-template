@@ -3,7 +3,7 @@ import { dash, resetDb, seedDomain } from "./dash";
 import { E, connect, resetFake, onCf, cfPlan, calls, appWithKey, IP } from "./send";
 import { RESEND_LOCK_MS, sendTest } from "../src/setup";
 
-/** CR-16: the wizard backend (04 §1, A22): token verify + store, domain, test send, received, complete. */
+/** the wizard backend (04 §1, A22): token verify + store, domain, test send, received, complete. */
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
 interface Cfg { accounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[][]; status?: string; verifyUser?: boolean; zones?: { id: string; name: string }[]; fail?: RegExp; failStatus?: number; transport?: RegExp; graphqlErrors?: boolean; graphqlTransport?: boolean; queues?: string[] }
 let cfg: Cfg;

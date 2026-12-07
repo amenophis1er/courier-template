@@ -8,7 +8,7 @@ import { sync } from "../src/jobs/sync";
 import { onJob } from "../src/jobs/queue";
 import { RUNNERS } from "../src/jobs/scheduled";
 
-/** CR-7: domain onboarding (W2, screens 5.1–5.3), sync drift and alerts, receiving, removal. */
+/** domain onboarding (W2, screens 5.1–5.3), sync drift and alerts, receiving, removal. */
 let cf: FakeCloudflare;
 const row = (id: string) => E.DB.prepare("SELECT * FROM domains WHERE id = ?1").bind(id).first<any>();
 const owned = async (id: string) => JSON.parse((await row(id)).owned_json);

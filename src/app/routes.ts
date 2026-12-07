@@ -86,7 +86,7 @@ routes.post("/api/domains/:id/receiving", async (c) => {
 routes.get("/api/domains/:id/remove-plan", async (c) => c.json(await domains.removePlan(c.env, c.req.param("id"))));
 routes.delete("/api/domains/:id", async (c) => c.json(await domains.removeDomain(c.env, c.req.param("id"), actor(c))));
 
-// Alerts (rows; notices are CR-9).
+// Alerts.
 routes.get("/api/alerts", async (c) => c.json({ alerts: await listAlerts(c.env, c.req.query("state") === "all" ? "all" : "open"), generated_at: new Date().toISOString() }));
 routes.post("/api/alerts/:id/ack", async (c) => {
   const a = actor(c);
@@ -155,7 +155,7 @@ routes.get("/api/apps/:id/archive", async (c) => c.json(await apps.archivePlan(c
 routes.post("/api/apps/:id/archive", async (c) => c.json(await apps.archiveApp(c.env, c.req.param("id"), actor(c))));
 routes.post("/api/apps/:id/unarchive", async (c) => c.json({ app: await apps.unarchiveApp(c.env, c.req.param("id"), actor(c)) }));
 
-// Log and detail (04 §3, §7; 07 contract). CR-6.
+// Log and detail (04 §3, §7; 07 contract). .
 const list = (v: string | undefined) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : undefined);
 routes.get("/api/log", async (c) => {
   const q = c.req.query();

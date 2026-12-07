@@ -6,7 +6,7 @@ import { runProbe, runStage, probeAddress, compare, requeueStaleProbe, type DnsR
 import { sync } from "../src/jobs/sync";
 import { onJob } from "../src/jobs/queue";
 
-/** CR-7 review round: the fixes, pinned. Each test names the finding it closes. */
+/** the fixes, pinned. Each test names the finding it closes. */
 let cf: FakeCloudflare;
 const row = (id: string) => E.DB.prepare("SELECT * FROM domains WHERE id = ?1").bind(id).first<any>();
 const owned = async (id: string) => JSON.parse((await row(id)).owned_json);
@@ -433,7 +433,7 @@ describe("sync (failure-modes #5/#6/#7, correctness #3/#4, Codex #13/#15)", () =
     // A run where nothing answered (transport-style 500s everywhere) is not a recovery either.
     cf.fail(/\/queues$/, 500, 1, "down");
     cf.fail(/\/email\/sending\/subdomains\/[^/]+$/, 500, 1, "down", 1, "GET");
-    cf.fail(/\/email\/sending\/suppressions$/, 500, 1, "down", 1, "GET"); // CR-9: the suppression sync is a Cloudflare read too
+    cf.fail(/\/email\/sending\/suppressions$/, 500, 1, "down", 1, "GET"); // the suppression sync is a Cloudflare read too
     expect((await sync(E)).token_ok).toBe(true);
     expect((await E.DB.prepare("SELECT token_checked_at FROM settings").first<any>()).token_checked_at).toBeNull();
     expect((await alerts()).map((a) => a.kind).sort()).toEqual(["events_silent", "token_failed"]);

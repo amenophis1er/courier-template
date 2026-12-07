@@ -72,7 +72,7 @@ describe("POST /api/emails: happy paths (spec §3.4, §3.5, §5.1)", () => {
 
   it("the system app may send from any verified domain without a grant row (and never through a bearer key)", async () => {
     const now = new Date().toISOString();
-    expect((await call(await systemKey(), msg({ from: "courier@a.example.com" }))).body.name).toBe("invalid_api_key"); // CR-9: no key carries the system identity
+    expect((await call(await systemKey(), msg({ from: "courier@a.example.com" }))).body.name).toBe("invalid_api_key"); // no key carries the system identity
     expect((await systemCall(msg({ from: "courier@p.example.com" }))).body.name).toBe("forbidden_sender");
     const s = await systemCall(msg({ from: "courier@a.example.com" }));
     expect(s.status).toBe(200);

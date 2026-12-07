@@ -1,4 +1,4 @@
-/* Courier dashboard layout (CR-15). Requires tokens.css and components.css, which are byte-identical copies of
+/* Courier dashboard layout. Requires tokens.css and components.css, which are byte-identical copies of
    docs/design/system and are never edited here. Every rule below ports an inline style from the artboards
    (docs/design/system/*.dc.html) to a class; no new visual language. Breakpoint values repeat the tokens
    (--bp-narrow 1024, --bp-desktop 1280) because custom properties cannot be used inside @media. */

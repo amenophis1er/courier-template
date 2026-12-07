@@ -1,6 +1,6 @@
 /**
- * One transition function for recipient status (spec §3.5), used by the send response (CR-5), the event consumer and
- * reconciliation (CR-6). Evidence = {status, terminal, at, reason, source}.
+ * One transition function for recipient status (spec §3.5), used by the send response, the event consumer and
+ * reconciliation. Evidence = {status, terminal, at, reason, source}.
  */
 export type RecipientStatus = "accepted" | "sent" | "delivered" | "deferred" | "bounced_soft" | "bounced_hard" | "failed" | "rejected" | "suppressed" | "complained" | "unknown";
 

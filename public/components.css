@@ -1,4 +1,4 @@
-/* Courier component classes (CR-14). Requires tokens.css. Class names match the canvas artboards.
+/* Courier component classes. Requires tokens.css. Class names match the canvas artboards.
    The artboards set theme variables on .theme-light / .theme-dark wrappers; in production tokens.css sets them on :root. */
 body{margin:0;font:var(--text-body);background:var(--c-bg);color:var(--c-text);-webkit-font-smoothing:antialiased}
 a{color:var(--c-accent)}a:hover{color:var(--c-text)}

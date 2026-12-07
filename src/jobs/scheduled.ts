@@ -37,7 +37,7 @@ export async function release(env: Env, lease: Lease, error: string | null) {
   ).bind(error === null ? now : error.slice(0, 1024), lease.name, lease.token).run();
 }
 
-/** Job bodies: reconcile and outbox (CR-6); sync (CR-7); retention (CR-9). */
+/** Job bodies: reconcile and outbox; sync; retention. */
 export const RUNNERS: Record<string, (env: Env, lease: Lease) => Promise<void>> = {
   reconcile: async (env, lease) => {
     const r = await reconcile(env, lease);

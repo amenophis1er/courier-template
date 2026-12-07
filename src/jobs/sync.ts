@@ -11,7 +11,7 @@ import { syncSuppressions } from "../suppressions";
  * clears the confirmation and rewinds onboarding to dns_ready), the DNS status (drift unverifies), the event subscription
  * (subscription_ok_at only when present, enabled and complete), and the probe suppression (re-created when missing);
  * a lost probe message is re-queued; then the system app's grants follow sendability. Alerts: domain_failed (parked, or a
- * domain that was sendable and is not any more), events_silent, token_failed. Rows only: notices are CR-9.
+ * domain that was sendable and is not any more), events_silent, token_failed. Rows only: notices are .
  */
 export interface SyncReport { domains: number; drift: number; alerts_opened: number; alerts_resolved: number; token_ok: boolean; suppressions: number | null; suppressions_partial?: boolean; errors: string[] }
 

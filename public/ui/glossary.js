@@ -1,5 +1,5 @@
 // Glossary (05 §20): one sentence per term, the single source every chip, finality word and label points at.
-// Definitions were accepted as drafts in CR-14; correct them here only.
+// Definitions were accepted as drafts in ; correct them here only.
 export const GLOSSARY = {
   // recipient status
   accepted: "Courier accepted the request and has not yet submitted this recipient to Cloudflare.",

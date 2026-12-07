@@ -70,7 +70,7 @@ node /path/to/smoke.mjs public          # node --check every module, resolve eve
 node /path/to/serve.mjs public 8791     # static preview that maps /app/* like the Worker; /app/api/* answers 404
 ```
 
-Both scripts live outside the repo (see the CR-15 report); any static server works if it serves `public/x` at `/app/x`
+Both scripts live outside the repo; any static server works if it serves `public/x` at `/app/x`
 and falls back to `index.html`. Live-only screens (Apps, App detail, Domains list, Preflight) show their error state
 without the Worker; everything on fixtures renders fully. With `wrangler dev`, the Access gate returns 401 unless a valid
 `CF_Authorization` cookie is present.

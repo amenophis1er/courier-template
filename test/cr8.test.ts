@@ -42,7 +42,7 @@ beforeEach(async () => {
   await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/in" });
 });
 
-describe("CR-8 matching and auth parsing (pure)", () => {
+describe("matching and auth parsing (pure)", () => {
   it("exact, wildcard prefix/suffix, catch-all, order, disabled, size and sender filter", () => {
     const rules = [
       rule({ id: "r0", position: 0, enabled: 0, action: "drop" }),
@@ -79,7 +79,7 @@ describe("CR-8 matching and auth parsing (pure)", () => {
   });
 });
 
-describe("CR-8 handler: gates", () => {
+describe("handler: gates", () => {
   it("loop: envelope sender at cf-bounce.<our domain> → loop_dropped, raw never read, no forward", async () => {
     const m = mail(mime(), { from: "bounce+x@cf-bounce.a.example.com", to: "sales@a.example.com" });
     const r = await handleInbound(E, m);
@@ -117,7 +117,7 @@ describe("CR-8 handler: gates", () => {
   });
 });
 
-describe("CR-8 handler: forward", () => {
+describe("handler: forward", () => {
   it("domain default forward_owner → forward to owner_email, no raw read, metadata + auth kept, expires_at set", async () => {
     const m = mail(mime({ extraHeaders: { "Authentication-Results": AUTH } }));
     const r = await email(m, E).then(() => inboundRows());
@@ -297,7 +297,7 @@ describe("CR-8 handler: forward", () => {
   });
 });
 
-describe("CR-8 handler: drop, store, webhook", () => {
+describe("handler: drop, store, webhook", () => {
   it("drop rule and domain default drop", async () => {
     await putRules([{ name: "bin", match: "wildcard", local_part: "noreply*", action: "drop" }], "drop");
     const m = mail(mime(), { to: "noreply-1@a.example.com" }); await handleInbound(E, m);
@@ -534,7 +534,7 @@ describe("CR-8 handler: drop, store, webhook", () => {
       (E.JOBS as any).send = async () => { throw new Error("queue down"); };
       try { await handleInbound(E, mail(mime())); } finally { (E.JOBS as any).send = send; }
       const d = await E.DB.prepare("SELECT state FROM deliveries").first<any>();
-      expect(d.state).toBe("pending"); // the outbox sweep picks it up (CR-6)
+      expect(d.state).toBe("pending"); // the outbox sweep picks it up
       expect((await inboundRows())[0].outcome).toBe("webhook_queued");
     });
     it("historical detail names the app that got the delivery, not the rule's current app", async () => {
@@ -574,7 +574,7 @@ describe("CR-8 handler: drop, store, webhook", () => {
   });
 });
 
-describe("CR-8 domain default store and reconcile", () => {
+describe("domain default store and reconcile", () => {
   it("catchall store → stored with 'domain default: store'", async () => {
     await putRules([], "store");
     expect((await handleInbound(E, mail(mime()))).outcome).toBe("stored");
@@ -613,7 +613,7 @@ describe("CR-8 domain default store and reconcile", () => {
   });
 });
 
-describe("CR-8 rules API", () => {
+describe("rules API", () => {
   it("GET: empty list, catchall from the domain, verified destinations from Cloudflare (cached), apps with a live webhook", async () => {
     const r = await dash("GET", "/api/domains/dom_a/rules");
     expect(r.status).toBe(200);

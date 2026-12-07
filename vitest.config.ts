@@ -13,7 +13,7 @@ export default defineConfig({
             TEST_MIGRATIONS: migrations,
             TEAM_DOMAIN: "https://example.cloudflareaccess.com",
             POLICY_AUD: "test-aud",
-            // The installed wrangler.jsonc names the real host; tests pin an empty one (CR-8 asserts "no attachment links").
+            // The installed wrangler.jsonc names the real host; tests pin an empty one.
             PUBLIC_HOST: "",
             ENCRYPTION_KEY: "lM9BUa2BYt/dN/L2ebI1Pxem+zXUfXm4NqdTa9TiJms=",
           },

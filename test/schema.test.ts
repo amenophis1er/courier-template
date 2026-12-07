@@ -22,7 +22,7 @@ describe("schema and seeds", () => {
     expect(jobs.results.map((j) => j.name)).toEqual(["outbox", "reconcile", "retention", "sync"]);
   });
 
-  it("the budget admission statement admits while used + n <= limit (spike CR-A3)", async () => {
+  it("the budget admission statement admits while used + n <= limit", async () => {
     await env.DB.prepare("INSERT INTO budgets (app_id, day, limit_recipients, used) VALUES ('a', '2026-12-06', 10, 0)").run();
     const q = "UPDATE budgets SET used = used + ?1 WHERE app_id = 'a' AND day = '2026-12-06' AND used + ?1 <= limit_recipients RETURNING used";
     expect(await env.DB.prepare(q).bind(7).first()).toEqual({ used: 7 });

@@ -1,7 +1,7 @@
 import type { FetchLike } from "../src/outbound";
 
 /**
- * A stateful fake of the Cloudflare API surface CR-7 uses: zones, sending subdomains and their DNS, zone DNS records,
+ * A stateful fake of the Cloudflare API surface uses: zones, sending subdomains and their DNS, zone DNS records,
  * queues, event subscriptions, suppressions, Email Routing, and the send endpoint (the one test/send.ts already fakes is
  * reused when `send` is not overridden). Each call is logged; `fail(path, status, code)` makes the next matching call
  * fail once; `dnsStatus` decides what dns/status answers.

@@ -15,7 +15,7 @@ import { newId } from "../ids";
  * (b) non-terminal recipients due (`next_check_at <= now`), oldest first, ≤ 200: GraphQL `emailSendingAdaptive` by message id,
  *     evidence applied through the transition function, `next_check_at = now + 2 h`; no evidence after 24 h → `stale = 1`.
  * (c) orphan events attached where an attempt now has the message id, then applied.
- * (d) inbound `received` older than 10 min → `unknown` (table exists; rows land with CR-8).
+ * (d) inbound `received` older than 10 min → `unknown`.
  */
 export const ACCEPTED_GRACE_MS = 2 * 60_000;
 export const RECHECK_MS = 2 * 3600_000;

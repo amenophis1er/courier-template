@@ -22,7 +22,7 @@ export function cfPlan(p: Plan | ((body: any) => Plan)) { plan = p; }
 /** Non-Cloudflare URLs (webhook endpoints, GraphQL) are answered by this hook; tests set it. */
 export let otherFetch: FetchLike | null = null;
 export function onOther(f: FetchLike | null) { otherFetch = f; }
-/** A fake for the rest of the Cloudflare API (CR-7): consulted first for any api.cloudflare.com URL; `undefined` falls through to the send fake. */
+/** A fake for the rest of the Cloudflare API: consulted first for any api.cloudflare.com URL; `undefined` falls through to the send fake. */
 export let cfFetch: FetchLike | null = null;
 export function onCf(f: FetchLike | null) { cfFetch = f; }
 
@@ -85,7 +85,7 @@ export const msg = (over: Record<string, unknown> = {}) => ({ from: "Shop <order
 
 export function resetFake() { calls.length = 0; plan = {}; otherFetch = null; cfFetch = null; }
 
-/** A live key for the system app (the dashboard never mints one; CR-7's sync does). */
+/** A live key for the system app. */
 export async function systemKey() {
   const { mintKey } = await import("../src/keys");
   const k = await mintKey();
@@ -94,7 +94,7 @@ export async function systemKey() {
   return k.full;
 }
 
-/** A send as the system app, the way notices and the wizard do it (CR-9): no key, straight into sendEmail. */
+/** A send as the system app, the way notices and the wizard do it: no key, straight into sendEmail. */
 export async function systemCall(body: unknown, headers: Record<string, string> = {}) {
   const { sendEmail } = await import("../src/send/send");
   const { systemAuthed } = await import("../src/notices");

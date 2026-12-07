@@ -1,5 +1,5 @@
 // First-run wizard (04 §0): Token · Domain · Test send · First app. Renders without the shell.
-// Live: GET /api/setup, POST /api/setup/{token,domain,test,received,complete} (CR-16). Domains and apps use their own routes.
+// Live: GET /api/setup, POST /api/setup/{token,domain,test,received,complete}. Domains and apps use their own routes.
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get, post } from "../api.js";

@@ -13,7 +13,7 @@ import { RUNNERS } from "../src/jobs/scheduled";
 import { systemGrantsSync, ensureProbeSuppression } from "../src/domains";
 import { plusMs, nowIso, newId } from "../src/ids";
 
-/** CR-9: the suppression list (cache, sync, add/remove), retention (rule 13), alert notices and the bounce-rate alert. */
+/** the suppression list (cache, sync, add/remove), retention (rule 13), alert notices and the bounce-rate alert. */
 let cf: FakeCloudflare;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const lease = (ms = 60_000) => ({ name: "x", token: "t", until: "", stopAt: Date.now() + ms });
@@ -35,7 +35,7 @@ beforeEach(async () => {
   await E.DB.prepare("UPDATE settings SET owner_email = ?1, alert_to = NULL, alert_cooldown_hours = 6, alert_bounce_rate_pct = 5, alert_bounce_min_recipients = 20, retention_metadata_days = 90 WHERE id = 1").bind(OWNER.email).run();
 });
 
-describe("CR-9 suppressions: sync", () => {
+describe("suppressions: sync", () => {
   it("maps Cloudflare's entries (reason, scope, source, read-only, probe) and pages with the cursor", async () => {
     for (let i = 0; i < 2 * SYNC_PER_PAGE + 5; i++) cf.suppressions.push(cfSup({ email: `u${i}@example.org`, reason: ["hard_bounce", "soft_bounce", "complaint", "manual", "policy"][i % 5], read_only: i % 5 !== 3, expires_at: i % 5 === 1 ? "2027-01-01T00:00:00Z" : null }));
     cf.suppressions.push(cfSup({ email: "Dom.Scoped@Example.org", scope: { type: "sending_domain", value: "A.Example.com." }, reason: "manual", read_only: false }));
@@ -215,7 +215,7 @@ describe("CR-9 suppressions: sync", () => {
   });
 });
 
-describe("CR-9 suppressions: API", () => {
+describe("suppressions: API", () => {
   it("GET lists the cache with filters (comma lists, address substring with escaping), total unfiltered, as_of from the last sync", async () => {
     cf.suppressions.push(cfSup({ email: "ana@example.com" }), cfSup({ email: "lee@example.org", reason: "complaint" }), cfSup({ email: "kim_x@example.co", reason: "soft_bounce", expires_at: "2027-01-01T00:00:00Z" }),
       cfSup({ email: "manual@example.net", reason: "manual", read_only: false }), cfSup({ email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
@@ -378,7 +378,7 @@ async function seedInbound(id: string, expiresAt: string | null, objects = true)
 }
 const r2Has = async (key: string) => !!(await E.R2.head(key));
 
-describe("CR-9 retention (rule 13)", () => {
+describe("retention (rule 13)", () => {
   it("sweeps every table by its predicate, objects before rows, children before attempts, and keeps what is still inside retention", async () => {
     const now = nowIso();
     const old = (days: number) => plusMs(now, -days * 86_400_000);
@@ -512,7 +512,7 @@ const alertRows = () => E.DB.prepare("SELECT * FROM alerts ORDER BY opened_at, i
 const sentMails = () => calls.filter((c) => /\/email\/sending\/send$/.test(new URL(c.url).pathname)).map((c) => c.body);
 async function systemReady() { await systemGrantsSync(E); await E.DB.prepare("UPDATE settings SET alert_to = 'alerts@example.net' WHERE id = 1").run(); }
 
-describe("CR-9 alert notices", () => {
+describe("alert notices", () => {
   it("an opened alert sends one notice through the system app (idempotent, logged), a resolved one a recovery notice; nothing twice", async () => {
     await systemReady();
     expect(await systemSender(E)).toBe("courier@a.example.com");
@@ -685,7 +685,7 @@ describe("CR-9 alert notices", () => {
   });
 });
 
-describe("CR-9 system app on the public API", () => {
+describe("system app on the public API", () => {
   it("a key row planted for the system app is refused as invalid_api_key: only notices and probes carry the system identity", async () => {
     const { systemKey } = await import("./send");
     const k = await systemKey();
@@ -694,7 +694,7 @@ describe("CR-9 system app on the public API", () => {
   });
 });
 
-describe("CR-9 bounce-rate alert", () => {
+describe("bounce-rate alert", () => {
   const ageWindow = async () => { const t = plusMs(nowIso(), -2 * 3_600_000); await E.DB.prepare("UPDATE attempts SET created_at = ?1").bind(t).run(); await E.DB.prepare("UPDATE recipients SET created_at = ?1").bind(t).run(); };
   async function seedRecipients(appId: string, n: number, bounced: number, ago = 60_000) {
     const at = plusMs(nowIso(), -ago);

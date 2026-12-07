@@ -3,7 +3,7 @@ import { newId, nowIso } from "./ids";
 
 /**
  * Alerts (spec §3.9, §6.4): one open row per (kind, scope). Opening and resolving are guarded inserts/updates, so two
- * runs cannot open twice. Notices (mail to the owner) are sent by the alerts runner (CR-9); this module keeps the rows.
+ * runs cannot open twice. Notices (mail to the owner) are sent by the alerts runner; this module keeps the rows.
  */
 export type AlertKind = "bounce_rate" | "domain_failed" | "quota_daily" | "allowance_monthly" | "reputation" | "token_failed" | "events_silent" | "forward_failed" | "db_size";
 

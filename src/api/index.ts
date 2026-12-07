@@ -9,8 +9,8 @@ import { inboundObject } from "../inbound";
 import { verifyAttachmentLink } from "../attlinks";
 
 /**
- * Public API, bearer keys (spec §5). Authentication resolves the key to its app (CR-4); `POST /emails` is the send
- * endpoint (CR-5); CR-6 adds GET /emails/{id}. Everything else is 404 `not_found`.
+ * Public API, bearer keys (spec §5). Authentication resolves the key to its app; `POST /emails` is the send
+ * endpoint; adds GET /emails/{id}. Everything else is 404 `not_found`.
  */
 export type ApiEnv = { Bindings: Env; Variables: { requestId: string; authed: Authed } };
 export const api = new Hono<ApiEnv>();

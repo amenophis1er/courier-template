@@ -239,7 +239,7 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     const deliveries: { id: string; stmt: D1PreparedStatement }[] = [];
     if (app.webhook_url && app.webhook_state !== "off") {
       const toList = unique.filter((u) => u.field === "to").map((u) => u.a.address);
-      const lite = { id, app_id: app.id, from_addr: parsed.from.address, from_name: parsed.from.name, subject: parsed.subject, created_at: admitted };
+      const lite = { id, app_id: app.id, from_addr: parsed.from.address, from_name: parsed.from.name, subject: parsed.subject, created_at: admitted, rfc_message_id: res.message_id };
       for (const u of charged) {
         const rid = recipientIds.get(u.a.norm)!;
         const ev = states.get(u.a.norm) ?? { status: "unknown" as RecipientStatus, terminal: false, reason: "not named in Cloudflare's response" };
@@ -250,24 +250,27 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
       env.DB.prepare("UPDATE attempts SET state = ?2, cf_message_id = ?3, rfc_message_id = ?3, finished_at = ?4, response_status = ?5, response_json = ?6, body_r2_key = ?7, body_expires_at = ?8, updated_at = ?4 WHERE id = ?1")
         .bind(id, state, res.message_id, finished, outcome.status, JSON.stringify(res).slice(0, 16384), bodyKey?.key ?? null, bodyKey?.expires ?? null),
       ...updates,
-      env.DB.prepare("UPDATE idem SET state = 'done', response_status = 200, response_json = ?3 WHERE app_id = ?1 AND key = ?2 AND attempt_id = ?4").bind(app.id, idemKey, JSON.stringify({ id }), id),
+      env.DB.prepare("UPDATE idem SET state = 'done', response_status = 200, response_json = ?3 WHERE app_id = ?1 AND key = ?2 AND attempt_id = ?4").bind(app.id, idemKey, JSON.stringify({ id, message_id: res.message_id }), id),
       env.DB.prepare("UPDATE events SET attempt_id = ?1, recipient_id = (SELECT r.id FROM recipients r WHERE r.attempt_id = ?1 AND r.address_norm = events.recipient_norm) WHERE cf_message_id = ?2 AND attempt_id IS NULL").bind(id, res.message_id),
       ...deliveries.map((d) => d.stmt),
     ]);
     // Best effort after the commit: enqueue the deliveries; apply attached orphans (reconciliation picks up what fails here).
     await enqueueDeliveries(env, deliveries.map((d) => d.id));
     await applyAttachedEvents(env, id).catch((e) => console.warn("orphan apply failed", id, e instanceof Error ? e.message : String(e)));
-    return { status: 200, body: { id } };
+    return { status: 200, body: { id, message_id: res.message_id } };
   }
 
   if (outcome.kind === "refused") {
     const e = outcome.e;
     const mapped = mapRefusal(e);
-    const failedDeliveries = outcomeDeliveries(env, app, { id, from: parsed.from, subject: parsed.subject, admitted }, unique, charged, recipientIds, "failed", true, e.message.slice(0, 512), finished);
+    // Cloudflare refuses the request as a whole, so every recipient fails for the same reason; said so on the row, so a
+    // 10205 (one recipient suppressed) does not read as "this address is suppressed" on the others.
+    const why = (e.code === 10205 ? "request refused: a recipient of this message is on the suppression list (not necessarily this one): " : "request refused by Cloudflare: ") + e.message;
+    const failedDeliveries = outcomeDeliveries(env, app, { id, from: parsed.from, subject: parsed.subject, admitted }, unique, charged, recipientIds, "failed", true, why.slice(0, 512), finished);
     await env.DB.batch([
       env.DB.prepare("UPDATE attempts SET state = 'failed', reason = ?2, cf_error_code = ?3, cf_error_text = ?4, finished_at = ?5, response_status = ?6, response_json = ?7, updated_at = ?5 WHERE id = ?1")
         .bind(id, mapped.name, e.code === null ? null : String(e.code), e.message.slice(0, 1024), finished, e.status, e.bodyText.slice(0, 4096)),
-      env.DB.prepare("UPDATE recipients SET status = 'failed', terminal = 1, rank = 6, reason = ?2, last_event_at = ?3, next_check_at = NULL, updated_at = ?3 WHERE attempt_id = ?1 AND status = 'accepted'").bind(id, e.message.slice(0, 512), finished),
+      env.DB.prepare("UPDATE recipients SET status = 'failed', terminal = 1, rank = 6, reason = ?2, last_event_at = ?3, next_check_at = NULL, updated_at = ?3 WHERE attempt_id = ?1 AND status = 'accepted'").bind(id, why.slice(0, 512), finished),
       env.DB.prepare("UPDATE budgets SET used = used - ?3 WHERE app_id = ?1 AND day = (SELECT budget_day FROM attempts WHERE id = ?2 AND refunded_at IS NULL)").bind(app.id, id, n),
       env.DB.prepare("UPDATE attempts SET refunded_at = ?2 WHERE id = ?1 AND refunded_at IS NULL").bind(id, finished),
       env.DB.prepare("UPDATE idem SET state = 'done', response_status = ?3, response_json = ?4 WHERE app_id = ?1 AND key = ?2 AND attempt_id = ?5").bind(app.id, idemKey, mapped.status, JSON.stringify({ ...mapped.body, headers: mapped.headers }), id),

@@ -18,7 +18,7 @@ export const SEEN_COALESCE_MS = 60_000;
 
 export interface EventOutcome { stored: boolean; attached: boolean; applied: boolean; orphan: boolean; malformed?: string }
 
-interface AttemptRow { id: string; app_id: string; domain_id: string | null; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string }
+interface AttemptRow { id: string; app_id: string; domain_id: string | null; from_addr: string; from_name: string | null; subject: string; created_at: string; rfc_message_id: string | null; webhook_url: string | null; webhook_state: string }
 interface RecipientRow { id: string; address: string; status: RecipientStatus; terminal: number; rank: number; last_event_at: string | null; stale: number; reason: string | null; next_check_at: string | null }
 
 export function parseEvent(body: unknown): { type: string; eventId: string; messageId: string | null; recipient: string | null; terminal: number | null; eventAt: string; payload: Record<string, unknown> } | { malformed: string } {
@@ -66,7 +66,7 @@ export async function handleEvent(env: Env, body: unknown): Promise<EventOutcome
   const recipientNorm = ev.recipient?.toLowerCase() ?? null;
 
   const attempt = ev.messageId
-    ? await env.DB.prepare("SELECT a.id, a.app_id, a.domain_id, a.from_addr, a.from_name, a.subject, a.created_at, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.cf_message_id = ?1").bind(ev.messageId).first<AttemptRow>()
+    ? await env.DB.prepare("SELECT a.id, a.app_id, a.domain_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.cf_message_id = ?1").bind(ev.messageId).first<AttemptRow>()
     : null;
   const recipient = attempt && recipientNorm
     ? await env.DB.prepare("SELECT id, address, status, terminal, rank, last_event_at, stale, reason, next_check_at FROM recipients WHERE attempt_id = ?1 AND address_norm = ?2").bind(attempt.id, recipientNorm).first<RecipientRow>()
@@ -135,7 +135,7 @@ export async function applyAttachedEvents(env: Env, attemptId: string): Promise<
     .all<{ id: string; type: string; terminal: number | null; event_at: string; recipient_id: string; payload_json: string | null }>();
   if (!evs.results.length) return 0;
   const [attempt, rows] = await Promise.all([
-    env.DB.prepare("SELECT a.id, a.app_id, a.domain_id, a.from_addr, a.from_name, a.subject, a.created_at, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.id = ?1").bind(attemptId).first<AttemptRow>(),
+    env.DB.prepare("SELECT a.id, a.app_id, a.domain_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.id = ?1").bind(attemptId).first<AttemptRow>(),
     env.DB.prepare("SELECT id, address, status, terminal, rank, last_event_at, stale, reason, next_check_at FROM recipients WHERE attempt_id = ?1 ORDER BY rowid").bind(attemptId).all<RecipientRow & { address: string }>(),
   ]);
   if (!attempt) return 0;

@@ -32,8 +32,8 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
 
   // (a)
   const cutoff = plusMs(now, -ACCEPTED_GRACE_MS);
-  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND a.created_at < ?1 LIMIT 200").bind(cutoff)
-    .all<{ id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string }>();
+  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND a.created_at < ?1 LIMIT 200").bind(cutoff)
+    .all<{ id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string ; rfc_message_id: string | null}>();
   for (const a of stuck.results) {
     const stmts = [
       env.DB.prepare("UPDATE attempts SET state = 'unknown', reason = COALESCE(reason, 'no answer from Cloudflare recorded'), finished_at = COALESCE(finished_at, ?2), updated_at = ?2 WHERE id = ?1 AND state = 'accepted'").bind(a.id, now),
@@ -74,7 +74,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
   // (b)
   const due = await env.DB.prepare(
     `SELECT r.id, r.attempt_id, r.address, r.address_norm, r.status, r.terminal, r.rank, r.last_event_at, r.stale, r.reason, r.next_check_at, r.created_at,
-            a.cf_message_id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at AS attempt_created_at, p.webhook_url, p.webhook_state
+            a.cf_message_id, a.rfc_message_id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at AS attempt_created_at, p.webhook_url, p.webhook_state
      FROM recipients r JOIN attempts a ON a.id = r.attempt_id JOIN apps p ON p.id = a.app_id
      WHERE r.terminal = 0 AND r.next_check_at IS NOT NULL AND r.next_check_at <= ?1 AND a.cf_message_id IS NOT NULL
      ORDER BY r.next_check_at LIMIT ?2`,
@@ -115,7 +115,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
             const ids: string[] = [];
             if (r.webhook_url && r.webhook_state !== "off") {
               const toRows = await env.DB.prepare("SELECT address FROM recipients WHERE attempt_id = ?1 AND field = 'to' ORDER BY rowid").bind(r.attempt_id).all<{ address: string }>();
-              const d = notifyRecipient(env, { id: r.attempt_id, app_id: r.app_id, from_addr: r.from_addr, from_name: r.from_name, subject: r.subject, created_at: r.attempt_created_at }, toRows.results.map((x) => x.address), { id: r.id, address: r.address }, next, now);
+              const d = notifyRecipient(env, { id: r.attempt_id, app_id: r.app_id, from_addr: r.from_addr, from_name: r.from_name, subject: r.subject, created_at: r.attempt_created_at, rfc_message_id: r.rfc_message_id }, toRows.results.map((x) => x.address), { id: r.id, address: r.address }, next, now);
               stmts.push(d.stmt); ids.push(d.id);
             }
             const res = await env.DB.batch(stmts);
@@ -138,7 +138,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
   return report;
 }
 
-interface DueRow { id: string; attempt_id: string; address: string; address_norm: string; status: RecipientStatus; terminal: number; rank: number; last_event_at: string | null; stale: number; reason: string | null; next_check_at: string | null; created_at: string; cf_message_id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; attempt_created_at: string; webhook_url: string | null; webhook_state: string }
+interface DueRow { id: string; attempt_id: string; address: string; address_norm: string; status: RecipientStatus; terminal: number; rank: number; last_event_at: string | null; stale: number; reason: string | null; next_check_at: string | null; created_at: string; cf_message_id: string; rfc_message_id: string | null; app_id: string; from_addr: string; from_name: string | null; subject: string; attempt_created_at: string; webhook_url: string | null; webhook_state: string }
 
 export interface GraphEvent { datetime: string; status: string; to: string; errorCause: string | null; errorDetail: string | null; isLastEvent: number }
 

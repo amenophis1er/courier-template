@@ -12,6 +12,8 @@ export interface Sub { id: string; name: string; enabled: boolean; events: strin
 
 export class FakeCloudflare {
   zones: { id: string; name: string }[] = [{ id: "zone1", name: "example.com" }, { id: "zone2", name: "other.org" }];
+  /** D1 databases on the account; the real API reports `file_size` in bytes. */
+  databases: { uuid: string; name: string; file_size: number }[] = [{ uuid: "d1-courier-uuid", name: "courier", file_size: 4_194_304 }];
   subdomains = new Map<string, { tag: string; zone: string; name: string; drop_suppressed_recipients: boolean; preview_enabled: boolean }>();
   records: Rec[] = [];
   queues = [{ queue_id: "q-events", queue_name: "courier-events" }, { queue_id: "q-jobs", queue_name: "courier-jobs" }];
@@ -73,6 +75,14 @@ export class FakeCloudflare {
     if (f) { f.times--; return this.err(f.status, f.code, f.message); }
     let m: RegExpMatchArray | null;
 
+    if ((m = path.match(/^\/accounts\/[^/]+\/d1\/database$/)) && method === "GET") {
+      const name = url.searchParams.get("name"); // the real API searches by name (substring), it does not filter exactly
+      return this.ok(this.databases.filter((d) => !name || d.name.includes(name)).map((d) => ({ uuid: d.uuid, name: d.name, version: "production", created_at: "2026-12-01T00:00:00Z" })), { result_info: { page: 1, per_page: 100, count: this.databases.length, total_count: this.databases.length } });
+    }
+    if ((m = path.match(/^\/accounts\/[^/]+\/d1\/database\/([^/]+)$/)) && method === "GET") {
+      const d = this.databases.find((x) => x.uuid === m![1]);
+      return d ? this.ok({ uuid: d.uuid, name: d.name, version: "production", num_tables: 23, file_size: d.file_size, created_at: "2026-12-01T00:00:00Z" }) : this.err(404, 7404, "not_found");
+    }
     if (path === "/zones" && method === "GET") {
       const acct = url.searchParams.get("account.id");
       return this.ok(this.zones.map((z) => ({ ...z, status: "active", account: { id: acct } })), { result_info: { page: 1, total_pages: 1 } });

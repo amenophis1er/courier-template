@@ -40,7 +40,7 @@ function foot(primary, back) {
 // them to narrow the zones and set an expiry.
 const TOKEN_PERMISSIONS = [
   ["email_sending", "edit"], ["email_routing_rule", "edit"], ["email_routing_address", "edit"], ["zone_settings", "edit"],
-  ["queues", "edit"], ["dns", "edit"], ["zone", "read"], ["account_analytics", "read"],
+  ["queues", "edit"], ["dns", "edit"], ["zone", "read"], ["account_analytics", "read"], ["d1", "read"],
 ];
 export function tokenFormUrl(host = location.host) {
   const keys = JSON.stringify(TOKEN_PERMISSIONS.map(([key, type]) => ({ key, type })));

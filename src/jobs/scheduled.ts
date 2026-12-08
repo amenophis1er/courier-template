@@ -5,6 +5,7 @@ import { reconcile } from "./reconcile";
 import { outboxRun } from "../webhooks";
 import { sync } from "./sync";
 import { retention } from "./retention";
+import { pruneOAuth } from "../oauth";
 import { sendAlertNotices } from "../notices";
 
 // Cron leases (spec §9): 4 min for the 5-minute cron, 12 min for the 15-minute cron, 50 min for the daily sweep; a run stops at 80 %.
@@ -55,6 +56,7 @@ export const RUNNERS: Record<string, (env: Env, lease: Lease) => Promise<void>> 
   },
   retention: async (env, lease) => {
     const r = await retention(env, lease);
+    await pruneOAuth(env).catch((e) => console.warn("oauth prune", e instanceof Error ? e.message : String(e)));
     await env.DB.prepare("UPDATE jobs SET cursor_json = ?2 WHERE name = ?1").bind("retention", JSON.stringify(r)).run().catch(() => {});
     const failed = Object.entries(r.tables).filter(([, t]) => t.error).map(([k, t]) => `${k}: ${t.error}`);
     if (failed.length) throw new Error(failed.join("; ").slice(0, 1024));

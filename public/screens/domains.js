@@ -2,7 +2,7 @@
 // (zone, receiving, onboarding stage, events, apps granted) come from GET /api/domains/:id, fixture until it ships.
 import { html, q } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
-import { get, del, isFixture } from "../api.js";
+import { get, del } from "../api.js";
 import { chip } from "../ui/chip.js";
 import { table, kebab } from "../ui/table.js";
 import { menu } from "../ui/popover.js";

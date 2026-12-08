@@ -13,6 +13,10 @@ import { inboundDetail, inboundObject } from "../inbound";
 import { getRules, putRules, addDestination, destinationsView } from "../rules";
 import { listSuppressions, addSuppression, removeSuppression, refreshSuppressions } from "../suppressions";
 import * as setup from "../setup";
+import { overview, accountView, refreshAccount } from "../overview";
+import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics } from "../settings";
+import { listOwnerTokens, mintOwnerToken, revokeOwnerToken } from "../ownertokens";
+import { checkRequest, answer } from "../oauth";
 
 export type AppEnv = { Bindings: Env; Variables: { requestId: string; identity: { sub: string; email: string }; ip: string } };
 
@@ -85,6 +89,41 @@ routes.post("/api/domains/:id/receiving", async (c) => {
 });
 routes.get("/api/domains/:id/remove-plan", async (c) => c.json(await domains.removePlan(c.env, c.req.param("id"))));
 routes.delete("/api/domains/:id", async (c) => c.json(await domains.removeDomain(c.env, c.req.param("id"), actor(c))));
+
+// Overview and the account panel.
+routes.get("/api/overview", async (c) => c.json(await overview(c.env)));
+routes.get("/api/account", async (c) => c.json(await accountView(c.env)));
+routes.post("/api/account/refresh", async (c) => c.json(await refreshAccount(c.env, actor(c))));
+
+// Settings and diagnostics.
+routes.get("/api/settings", async (c) => c.json(await settingsView(c.env)));
+routes.patch("/api/settings", async (c) => c.json(await patchSettings(c.env, await readJson(c.req.raw), actor(c))));
+routes.post("/api/settings/token/test", async (c) => c.json(await testToken(c.env, actor(c))));
+// Owner connections for the owner MCP server: manual tokens shown once, OAuth connections approved on /app/connect.
+routes.get("/api/settings/owner-tokens", async (c) => c.json({ tokens: await listOwnerTokens(c.env) }));
+routes.post("/api/settings/owner-tokens", async (c) => c.json(await mintOwnerToken(c.env, await readJson(c.req.raw), actor(c)), 201));
+routes.post("/api/settings/owner-tokens/:id/revoke", async (c) => c.json({ token: await revokeOwnerToken(c.env, c.req.param("id"), actor(c)) }));
+// The OAuth consent screen's two calls: what is asked (validated, shown to the owner) and the owner's answer.
+const ownOrigin = (c: { env: Env; req: { url: string } }) => `https://${c.env.PUBLIC_HOST || new URL(c.req.url).host}`;
+routes.get("/api/oauth/request", async (c) => c.json(await checkRequest(c.env, ownOrigin(c), c.req.query())));
+routes.post("/api/oauth/consent", async (c) => {
+  const b = await readJson(c.req.raw);
+  const params = b.params; if (!params || typeof params !== "object" || Array.isArray(params)) throw invalid("params", "must be an object");
+  const approve = bool(b, "approve"); if (approve === undefined) throw invalid("approve", "is required");
+  const scope = str(b, "scope") ?? "read";
+  if (scope !== "read" && scope !== "operate") throw invalid("scope", "must be read or operate");
+  const req = await checkRequest(c.env, ownOrigin(c), params as Record<string, unknown>);
+  const a = actor(c);
+  const redirect = await answer(c.env, req, a.sub, { approve, scope }, ownOrigin(c));
+  await auditStatement(c.env, a.sub, approve ? "oauth_consent_approve" : "oauth_consent_deny", req.client.id, { client: req.client.name, scope, redirect_host: req.client.redirect_host }, a.ip).run();
+  return c.json({ redirect });
+});
+routes.get("/api/jobs", async (c) => c.json(await jobsView(c.env)));
+routes.get("/api/dead-letters", async (c) => c.json(await deadLetters(c.env)));
+routes.get("/api/diagnostics", async (c) => {
+  const d = await diagnostics(c.env, new URL(c.req.url).host);
+  return new Response(JSON.stringify(d, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": attachmentDisposition(`courier-diagnostics-${d.generated_at.slice(0, 19).replace(/[:T]/g, "-")}.json`), "Cache-Control": "private, no-store" } });
+});
 
 // Alerts.
 routes.get("/api/alerts", async (c) => c.json({ alerts: await listAlerts(c.env, c.req.query("state") === "all" ? "all" : "open"), generated_at: new Date().toISOString() }));

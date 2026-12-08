@@ -6,6 +6,8 @@ declare global {
       ENCRYPTION_KEY: string;
       WORKER_NAME: string;
       PUBLIC_HOST: string;
+      /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "courier". */
+      D1_DATABASE_NAME?: string;
     }
   }
 }

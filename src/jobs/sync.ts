@@ -4,6 +4,8 @@ import { nowIso } from "../ids";
 import type { Lease } from "./scheduled";
 import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
 import { openAlert, resolveAlert } from "../alerts";
+import { findDatabase, storedPermissions } from "../setup";
+import { DB_ALERT_BYTES } from "../overview";
 import { syncSuppressions } from "../suppressions";
 
 /**
@@ -113,6 +115,12 @@ export async function sync(env: Env, lease?: Lease): Promise<SyncReport> {
     try { const sr = await syncSuppressions(env); report.suppressions = sr.seen; if (sr.partial) report.suppressions_partial = true; okCalls++; } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`suppressions: ${describe(e)}`); }
   }
 
+  // Database size: only with "D1: Read" on the token; a failure here is a report line, never a token alert.
+  if (!lease || Date.now() < lease.stopAt) {
+    try { const m = await measureDatabase(env, now); if (m.measured) okCalls++; if (m.alert === "opened") report.alerts_opened++; if (m.alert === "resolved") report.alerts_resolved++; }
+    catch (e) { report.errors.push(`db size: ${describe(e)}`); }
+  }
+
   // Bounce rate (spec §6.4): per app and per domain over the last hour (by the attempt's admission time, indexed; recipients share it), system app excluded, judged only above the minimum.
   try {
     const b = await bounceRateAlerts(env, now);
@@ -159,4 +167,20 @@ export async function bounceRateAlerts(env: Env, now = nowIso()): Promise<{ open
   const open = await env.DB.prepare("SELECT scope FROM alerts WHERE kind = 'bounce_rate' AND state = 'open'").all<{ scope: string }>();
   for (const o of open.results) if (!over.has(o.scope) && (await resolveAlert(env, "bounce_rate", o.scope))) resolved++;
   return { opened, resolved };
+}
+
+/**
+ * Writes settings.db_size_bytes_last from Cloudflare's D1 metadata (the only place the size exists) and keeps the db_size
+ * alert in step (opens at DB_ALERT_BYTES, resolves below). Skipped, with nothing written, unless the stored permission
+ * results say the connected token has D1: Read, so a token without it never produces a 403 here.
+ */
+export async function measureDatabase(env: Env, now = nowIso()): Promise<{ measured: boolean; bytes: number | null; alert: "opened" | "resolved" | null }> {
+  const s = await env.DB.prepare("SELECT token_permissions_json, token_fingerprint FROM settings WHERE id = 1").first<{ token_permissions_json: string | null; token_fingerprint: string | null }>();
+  const perms = storedPermissions(s?.token_permissions_json, s?.token_fingerprint ?? undefined);
+  if (!perms?.some((p) => p.name === "D1: Read" && p.ok)) return { measured: false, bytes: null, alert: null };
+  const db = await findDatabase(env);
+  await env.DB.prepare("UPDATE settings SET db_size_bytes_last = ?1, updated_at = ?2 WHERE id = 1").bind(db.file_size, now).run();
+  const gb = `${(db.file_size / 1024 ** 3).toFixed(1)} GB`;
+  const changed = db.file_size >= DB_ALERT_BYTES ? await openAlert(env, "db_size", "db", { size: gb, bytes: db.file_size, name: db.name }) : await resolveAlert(env, "db_size", "db");
+  return { measured: true, bytes: db.file_size, alert: changed ? (db.file_size >= DB_ALERT_BYTES ? "opened" : "resolved") : null };
 }

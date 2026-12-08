@@ -61,21 +61,21 @@ describe("matching and auth parsing (pure)", () => {
     expect(matchRule([rule({ match_type: "wildcard", match_value: "*", action: "drop" })], "x", "a@b", 1)).toBeNull(); // a bare * is not a wildcard
   });
   it("Authentication-Results: Cloudflare's header wins; others and absence → unknown/none", () => {
-    expect(parseAuthResults(AUTH)).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults(AUTH)).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
     // Two spf= results (HELO first, then MAIL FROM), as mx.cloudflare.net writes them: the MAIL FROM one is the sender's.
-    expect(parseAuthResults("mx.cloudflare.net; dkim=pass header.d=a.example; dmarc=pass header.from=a.example policy.dmarc=reject; spf=none (mx.cloudflare.net: no SPF records found for postmaster@h.example) smtp.helo=h.example; spf=pass (mx.cloudflare.net: domain of b@cf-bounce.a.example designates 1.2.3.4 as permitted sender) smtp.mailfrom=b@cf-bounce.a.example; arc=none smtp.remote-ip=1.2.3.4")).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
-    expect(parseAuthResults("mx.cloudflare.net; spf=none smtp.helo=h.example; spf=fail smtp.mailfrom=b@a.example")).toEqual({ spf: "fail", dkim: "none", dmarc: "none" });
-    expect(parseAuthResults(["other.host; spf=fail", `${AUTH.replace("spf=pass", "spf=softfail")}`])).toEqual({ spf: "softfail", dkim: "pass", dmarc: "pass" });
-    expect(parseAuthResults(`other.host; spf=fail, ${AUTH}, third.host; dkim=fail`)).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
-    expect(parseAuthResults("mx.cloudflare.net; none")).toEqual({ spf: "none", dkim: "none", dmarc: "none" });
-    expect(parseAuthResults(null)).toEqual({ spf: "unknown", dkim: "unknown", dmarc: "unknown" });
-    expect(parseAuthResults("evil.example; spf=pass")).toEqual({ spf: "unknown", dkim: "unknown", dmarc: "unknown" });
-    expect(parseAuthResults("mx.cloudflare.net; spf=pass, other.host; dkim=fail")).toEqual({ spf: "pass", dkim: "none", dmarc: "none" });
-    expect(parseAuthResults("mx.cloudflare.net; arc=pass (i=1 spf=fail dkim=fail dmarc=fail); spf=pass smtp.mailfrom=a@b; dkim=pass; dmarc=pass")).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
-    expect(parseAuthResults("mx.cloudflare.net; (outer (inner) spf=pass) spf=fail; dkim=none; dmarc=none")).toEqual({ spf: "fail", dkim: "none", dmarc: "none" });
+    expect(parseAuthResults("mx.cloudflare.net; dkim=pass header.d=a.example; dmarc=pass header.from=a.example policy.dmarc=reject; spf=none (mx.cloudflare.net: no SPF records found for postmaster@h.example) smtp.helo=h.example; spf=pass (mx.cloudflare.net: domain of b@cf-bounce.a.example designates 1.2.3.4 as permitted sender) smtp.mailfrom=b@cf-bounce.a.example; arc=none smtp.remote-ip=1.2.3.4")).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults("mx.cloudflare.net; spf=none smtp.helo=h.example; spf=fail smtp.mailfrom=b@a.example")).toMatchObject({ spf: "fail", dkim: "none", dmarc: "none" });
+    expect(parseAuthResults(["other.host; spf=fail", `${AUTH.replace("spf=pass", "spf=softfail")}`])).toMatchObject({ spf: "softfail", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults(`other.host; spf=fail, ${AUTH}, third.host; dkim=fail`)).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults("mx.cloudflare.net; none")).toMatchObject({ spf: "none", dkim: "none", dmarc: "none" });
+    expect(parseAuthResults(null)).toMatchObject({ spf: "unknown", dkim: "unknown", dmarc: "unknown" });
+    expect(parseAuthResults("evil.example; spf=pass")).toMatchObject({ spf: "unknown", dkim: "unknown", dmarc: "unknown" });
+    expect(parseAuthResults("mx.cloudflare.net; spf=pass, other.host; dkim=fail")).toMatchObject({ spf: "pass", dkim: "none", dmarc: "none" });
+    expect(parseAuthResults("mx.cloudflare.net; arc=pass (i=1 spf=fail dkim=fail dmarc=fail); spf=pass smtp.mailfrom=a@b; dkim=pass; dmarc=pass")).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults("mx.cloudflare.net; (outer (inner) spf=pass) spf=fail; dkim=none; dmarc=none")).toMatchObject({ spf: "fail", dkim: "none", dmarc: "none" });
     // Through the message's Headers object (two headers joined by the platform).
     const m = mail(mime({ extraHeaders: { "Authentication-Results": "other.host; spf=fail", "X-Dup": "1" } }).replace("X-Dup: 1", `Authentication-Results: ${AUTH}`));
-    expect(parseAuthResults(m.headers.get("authentication-results"))).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(parseAuthResults(m.headers.get("authentication-results"))).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
   });
 });
 
@@ -123,7 +123,7 @@ describe("handler: forward", () => {
     const r = await email(m, E).then(() => inboundRows());
     expect(m.forwards).toEqual(["owner@example.com"]); expect(m.rawRead).toBe(0);
     expect(r[0]).toMatchObject({ outcome: "forwarded", stage: "done", action: "forward", rule_id: null, subject: "Hello", envelope_to: "sales@a.example.com", rfc_message_id: "<msg1@sender.example>", from_header: "Ann <ann@sender.example>" });
-    expect(JSON.parse(r[0].auth_json)).toEqual({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect(JSON.parse(r[0].auth_json)).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
     expect(r[0].reason).toMatch(/owner@example.com/);
     const days = (Date.parse(r[0].expires_at) - Date.parse(r[0].created_at)) / 86_400_000;
     expect(Math.round(days)).toBe(30);

@@ -45,10 +45,12 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined 
   if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
   if (/\/dns_records$/.test(path)) return ok([]);
   if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n })));
+  if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok(url.searchParams.get("name") === "courier" ? [{ uuid: "d1-courier", name: "courier" }] : []);
+  if (/^\/accounts\/[^/]+\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
   return err(404, 7000, `no route ${path}`);
 }
 
-const NAMES = ["Zone: Read", "Email Sending: Read", "Email Sending: dry run", "Zone Settings: Read", "Email Routing Rules: Read", "Email Routing Addresses: Read", "DNS: Read", "Queues: Read", "Account Analytics: Read"];
+const NAMES = ["Zone: Read", "Email Sending: Read", "Email Sending: dry run", "Zone Settings: Read", "Email Routing Rules: Read", "Email Routing Addresses: Read", "DNS: Read", "Queues: Read", "D1: Read", "Account Analytics: Read"];
 const state = () => E.KV.get("setup:v1", "json") as Promise<any>;
 const curTest = async () => { const s = await state(); return s.current ? s.tests[s.current] : undefined; };
 const perms = async () => JSON.parse((await settings()).token_permissions_json);
@@ -102,7 +104,7 @@ describe("POST /app/api/setup/token", () => {
     expect(r.body.token.account_id).toBe("acct1");
     expect(r.body.token.fingerprint).toMatch(/^[0-9a-f]{16}$/);
     expect(r.body.token.permissions.map((p: any) => p.name)).toEqual(NAMES);
-    expect(r.body.token.permissions.every((p: any) => p.ok)).toBe(true);
+    expect(r.body.token.permissions.filter((p: any) => !p.ok)).toEqual([]);
     expect(log).toContain("GET /accounts"); expect(log).toContain("GET /user/tokens/verify"); expect(log).toContain("POST /zones/zone1/email/sending/subdomains/preview"); expect(log).toContain("GET /zones/zone1/email/routing/rules"); expect(log).toContain("POST /graphql");
     expect(bodies.find((b) => b.path.endsWith("/preview"))!.body).toEqual({ name: "courier-token-check.example.com" });
     const gql = bodies.find((b) => b.path === "/graphql")!.body;
@@ -113,10 +115,10 @@ describe("POST /app/api/setup/token", () => {
     const st = await settings();
     expect(st.token_fingerprint).toBe(r.body.token.fingerprint);
     expect(JSON.parse(st.token_permissions_json)).toEqual({ fingerprint: r.body.token.fingerprint, checks: expect.any(Array) });
-    expect(JSON.parse(st.token_permissions_json).checks).toHaveLength(9);
+    expect(JSON.parse(st.token_permissions_json).checks).toHaveLength(10);
     expect(await audits("token.set")).toBe(1);
     const s = await setup();
-    expect(s.step).toBe(2); expect(s.token.fingerprint).toBe(r.body.token.fingerprint); expect(s.token.permissions).toHaveLength(9);
+    expect(s.step).toBe(2); expect(s.token.fingerprint).toBe(r.body.token.fingerprint); expect(s.token.permissions).toHaveLength(10);
     expect((await settings()).wizard_step).toBe("2");
     // The response never carries the token.
     expect(JSON.stringify(r.body)).not.toContain(TOKEN);
@@ -232,6 +234,17 @@ describe("POST /app/api/setup/token", () => {
     }
   });
 
+  it("D1: Read is optional: it passes with the database size, and a token that cannot list databases fails only that row, with its effect", async () => {
+    let r = await post({ token: TOKEN });
+    expect(r.status).toBe(200);
+    const row = r.body.token.permissions.find((p: any) => p.name === "D1: Read");
+    expect(row).toMatchObject({ ok: true, required: false }); expect(row.detail).toBe("courier: 4.0 MB");
+    cfg.fail = /\/d1\/database/;
+    r = await post({ token: TOKEN });
+    expect(r.status).toBe(200);
+    expect(r.body.token.permissions.find((p: any) => p.name === "D1: Read")).toMatchObject({ ok: false, required: false, effect: expect.stringMatching(/storage guard stays off/) });
+    expect(r.body.token.permissions.filter((p: any) => p.required).every((p: any) => p.ok)).toBe(true);
+  });
   it("a missing courier-events queue passes Queues: Read with a note", async () => {
     cfg.queues = ["something-else"];
     const r = await post({ token: TOKEN });

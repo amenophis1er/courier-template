@@ -179,7 +179,7 @@ export function compareTable({ columns, rows }) {
 }
 
 /**
- * Key reveal (04 §4.4, 05 §11). opts: { title, warning, label, secret, curl?: {origin, from, to}, retiring?: {retire_at}, appName }.
+ * Key reveal (04 §4.4, 05 §11). opts: { title, warning, label, secret, curl?: {origin, from, to}, mcp?: {origin}, retiring?: {retire_at}, appName }.
  * Done is enabled after Copy or the checkbox; closing otherwise asks "Close without storing the key?".
  */
 export function keyReveal(opts) {
@@ -216,6 +216,10 @@ export function keyReveal(opts) {
     body.push(html`<div class="row-between" style="padding: 8px 10px; border-radius: 4px; background: var(--c-surface-2)"><span>Previous secret</span><span class="row">${chip("key", "grace", { label: "Retiring", noGlossary: true })}<span class="meta tab">retires ${absUtc(opts.retiring.retire_at, { seconds: false })}</span></span></div>`);
   }
   body.push(check);
+  if (opts.mcp) {
+    const cmd = `claude mcp add --transport http courier-owner ${opts.mcp.origin}/mcp/owner \\\n  --header "Authorization: Bearer ${opts.secret}"`;
+    body.push(html`<div class="lab"><span class="l">Connect Claude Code</span><pre class="code">${cmd}</pre><span class="help">Any MCP client that sends a bearer header works the same way.</span></div>`);
+  }
   if (opts.curl) {
     const c = opts.curl;
     const cmd = `curl ${c.origin}/api/emails \\\n  -H "Authorization: Bearer ${opts.secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"from": "${c.from}", "to": "${c.to}", "subject": "Courier test", "text": "It works."}'`;

@@ -73,6 +73,7 @@ export function select({ options, value, placeholder = "Choose…", onChange, mo
   btn.addEventListener("rerender", render);
   btn.addEventListener("click", () => {
     const panel = html`<div role="listbox" class="listbox" tabindex="-1"></div>`;
+    panel.style.setProperty("--anchor-w", `${btn.getBoundingClientRect().width}px`);
     for (const o of options) {
       const opt = html`<button type="button" role="option" class="option" aria-selected="${o.value === btn.value}" disabled=${!!o.disabled}><span>${o.label}</span>${o.meta ? html`<span class="mono meta key">${o.meta}</span>` : ""}</button>`;
       opt.addEventListener("click", () => { btn.value = o.value; render(); close(); onChange?.(o.value); btn.focus(); });

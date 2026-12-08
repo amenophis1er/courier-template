@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { HttpError } from "./http";
-import { cfCall, CfError, CfTransportError, CF_API, readCapped } from "./cf";
+import { cfCall, CfError, CfTransportError, type CfEnvelope, CF_API, readCapped } from "./cf";
 import { outbound } from "./outbound";
 import { storeToken, tokenStatus, type Credentials } from "./token";
 import { nowIso, newId } from "./ids";
@@ -8,6 +8,7 @@ import { sha256Hex } from "./crypto";
 import { auditStatement } from "./access";
 import { describe, listDomainViews, systemGrantsSync, type DomainView } from "./domains";
 import { systemAuthed } from "./notices";
+import { resolveAlert } from "./alerts";
 import { sendEmail } from "./send/send";
 import { dashboardEmail } from "./log";
 import { parseAddress, type Body, str, bool } from "./validate";
@@ -76,6 +77,33 @@ async function testOutcome(env: Env, rec: TestRec | undefined): Promise<Outcome 
 }
 const currentTest = (s: SetupState): TestRec | undefined => (s.current ? s.tests[s.current] : undefined);
 
+export interface D1Info { uuid: string; name: string; file_size: number }
+/** Courier's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "courier") is looked up on the account. */
+export async function findDatabase(env: Env, creds?: Credentials): Promise<D1Info> {
+  const name = env.D1_DATABASE_NAME || "courier";
+  const opts = creds ? { creds, timeoutMs: PROBE_TIMEOUT_MS } : {};
+  // `name` is a search, not an exact filter: walk the pages until the exact name shows up (5 pages of 100 is plenty).
+  let hit: { uuid: string; name: string } | undefined;
+  for (let page = 1; page <= 5 && !hit; page++) {
+    const list = (await cfCall<{ uuid: string; name: string }[]>(env, "GET", `/accounts/{account_id}/d1/database?name=${encodeURIComponent(name)}&per_page=100&page=${page}`, undefined, opts)).result ?? [];
+    hit = list.find((d) => d.name === name);
+    if (list.length < 100) break;
+  }
+  if (!hit) throw new HttpError(422, "d1_not_found", `no D1 database named ${name} on this account`);
+  const d = (await cfCall<{ uuid: string; name: string; file_size?: number; database_size?: number }>(env, "GET", `/accounts/{account_id}/d1/database/${encodeURIComponent(hit.uuid)}`, undefined, opts)).result;
+  const size = d?.file_size ?? d?.database_size;
+  if (typeof size !== "number") throw new HttpError(422, "d1_size", "Cloudflare did not report the database size");
+  return { uuid: hit.uuid, name, file_size: size };
+}
+
+/** The permission results stored with the token, only when they were measured on the token that is connected now. */
+export function storedPermissions(json: string | null | undefined, fingerprint: string | undefined): PermissionCheck[] | null {
+  try {
+    const p = json ? (JSON.parse(json) as { fingerprint?: string; checks?: PermissionCheck[] }) : null;
+    return p && p.fingerprint === fingerprint && Array.isArray(p.checks) ? p.checks : null;
+  } catch { return null; }
+}
+
 /** The wizard's whole state as the screen reads it. */
 export async function setupView(env: Env) {
   const [s, tok, settings] = await Promise.all([
@@ -90,11 +118,7 @@ export async function setupView(env: Env) {
   let team: string | null = null;
   try { team = new URL(env.TEAM_DOMAIN).host; } catch { team = env.TEAM_DOMAIN || null; }
   // The permission results are shown only for the token they were measured on (the two stores are written one after the other).
-  let permissions: PermissionCheck[] | null = null;
-  try {
-    const p = settings?.token_permissions_json ? (JSON.parse(settings.token_permissions_json) as { fingerprint?: string; checks?: PermissionCheck[] }) : null;
-    permissions = tok.connected && p && p.fingerprint === tok.fingerprint && Array.isArray(p.checks) ? p.checks : null;
-  } catch { permissions = null; }
+  const permissions = tok.connected ? storedPermissions(settings?.token_permissions_json, tok.fingerprint) : null;
   return {
     setup: {
       step: step === null ? null : Number(step),
@@ -136,13 +160,14 @@ const unavailable = (e: unknown) => new HttpError(502, "provider_error", `Cloudf
  * permission group. Nothing is stored before all of that holds. Cloudflare unreachable → 502, the token is not judged.
  * Allowed after completion too: until Settings has its own rotate flow, this is how the owner replaces the token.
  */
-export async function connectToken(env: Env, body: Body, actor: { sub: string; ip: string }) {
-  const token = str(body, "token", { required: true, max: 512 })!.trim();
+/**
+ * Verifies a pasted token without storing it: 40ish characters, reaches exactly one account (or the one named) and is
+ * active. Shared by the wizard (connectToken) and the pre-Access install flow (install.ts). Cloudflare unreachable → 502.
+ */
+export async function resolveToken(env: Env, token: string, wanted: string | null): Promise<{ probe: Credentials; account: Account; call: <T>(method: string, path: string, b?: unknown) => Promise<{ status: number; result: T; raw: CfEnvelope<T> }> }> {
   if (token.length < 20 || !/^[A-Za-z0-9_-]+$/.test(token)) throw new HttpError(422, "token_invalid", "Paste the whole token: Cloudflare API tokens are 40 characters of letters, digits, - and _.");
-  const wanted = str(body, "account_id", { max: 64 }) || null;
   const probe: Credentials = { token, accountId: wanted ?? "" };
   const call = <T>(method: string, path: string, b?: unknown) => cfCall<T>(env, method, path, b, { creds: probe, timeoutMs: PROBE_TIMEOUT_MS });
-
   // Which accounts the token reaches (`/accounts` needs no permission group beyond the token being valid for them); paged.
   const accounts: Account[] = []; let truncated = false;
   try {
@@ -185,13 +210,20 @@ export async function connectToken(env: Env, body: Body, actor: { sub: string; i
     catch (e) { if (providerDown(e)) throw unavailable(e); verifyDetail = describe(e); }
   }
   if (!active) throw new HttpError(422, "token_invalid", `The token is not active${verifyDetail ? ` (${verifyDetail})` : ""}.`);
+  return { probe, account, call };
+}
 
+export async function connectToken(env: Env, body: Body, actor: { sub: string; ip: string }) {
+  const token = str(body, "token", { required: true, max: 512 })!.trim();
+  const wanted = str(body, "account_id", { max: 64 }) || null;
+  const { probe, account } = await resolveToken(env, token, wanted);
   const checks = await testPermissions(env, probe);
   const failed = checks.filter((c) => c.required && !c.ok);
   if (failed.length) throw new HttpError(422, "token_permissions", `${failed.length === 1 ? "One permission group failed" : `${failed.length} permission groups failed`}: ${failed.map((c) => `${c.name}: ${c.detail}`).join("; ")}`.slice(0, 2048));
 
   const fingerprint = (await sha256Hex(token)).slice(0, 16);
   const stored = await storeToken(env, token, account.id, actor, JSON.stringify({ fingerprint, checks }));
+  await resolveAlert(env, "token_failed", "token"); // every required group passed on this token
   return { token: { fingerprint: stored.fingerprint, account_id: account.id, account_name: account.name, permissions: checks } };
 }
 
@@ -246,6 +278,10 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
       const q = (await call<{ queue_name: string }[]>("GET", "/accounts/{account_id}/queues?per_page=100")).result ?? [];
       return q.some((x) => x.queue_name === "courier-events") ? "courier-events found" : "readable; courier-events not found yet (wrangler deploy creates it)";
     }),
+    run("D1: Read", false, async () => {
+      const db = await findDatabase(env, creds);
+      return `${db.name}: ${(db.file_size / 1024 ** 2).toFixed(1)} MB`;
+    }, "database size not measured; the storage guard stays off"),
     run("Account Analytics: Read", false, async () => {
       const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
       try {

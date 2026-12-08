@@ -54,7 +54,7 @@ export function alertView(a: AlertRow): AlertView {
       link = a.scope.startsWith("app:") ? `/app/apps/${a.scope.slice(4)}` : a.scope.startsWith("domain:") ? `/app/domains/${a.scope.slice(7)}` : null; link_label = name; break;
     }
     case "db_size":
-      text = `Courier's database is ${d("size") ?? "large"}`; link = "/app/settings"; link_label = "Settings"; break;
+      text = `Courier's database is ${d("size") ?? "large"}`; link = "/app/settings/data#retention"; link_label = "Settings"; break;
     default:
       text = `${a.kind.replace(/_/g, " ")} on ${a.scope}`; break;
   }

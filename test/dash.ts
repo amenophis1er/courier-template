@@ -16,7 +16,7 @@ t.use("*", async (c, next) => { c.set("identity", OWNER); c.set("ip", "203.0.113
 t.onError((e, c) => errorResponse(c, e));
 t.route("/app", routes);
 
-export interface Res<T = any> { status: number; body: T }
+export interface Res<T = any> { status: number; body: T; headers: Headers }
 
 export async function dash<T = any>(method: string, path: string, body?: unknown, opts: { origin?: string | null } = {}): Promise<Res<T>> {
   const headers: Record<string, string> = {};
@@ -24,13 +24,14 @@ export async function dash<T = any>(method: string, path: string, body?: unknown
   if (opts.origin !== null && method !== "GET") headers["Origin"] = opts.origin ?? ORIGIN;
   const res = await t.request(`${ORIGIN}/app${path}`, { method, headers, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) }, env);
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
 }
 
 export async function resetDb() {
   for (const tbl of ["audit", "rejections", "keys", "grants", "budgets", "bursts", "webhook_secrets", "rules", "deliveries", "dead_letters", "inbound", "inbound_seen", "recipients", "events", "idem", "suppressions", "attempts", "alerts"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
   await env.DB.prepare("DELETE FROM apps WHERE id != 'app_system'").run();
   await env.DB.prepare("DELETE FROM domains").run();
+  for (const tbl of ["oauth_tokens", "oauth_codes", "oauth_clients", "owner_tokens"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
 }
 
 export async function seedDomain(id: string, name: string, sendable = true) {

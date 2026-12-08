@@ -12,11 +12,10 @@ The decision and its reasons are in `docs/design/07-templates.md`.
 | --- | --- |
 | `index.html` | Shell document: loads the three stylesheets, applies the persisted theme before first paint, boots `app.js`. |
 | `app.js` | Router (history API), shell (nav, top bar, banner slot, theme toggle, narrow nav), interstitials (preflight, session expired, not owner, owner inconsistent). |
-| `api.js` | `request/get/post/patch/put/del` fetch wrapper, `ApiError {status, name, message, requestId}`, the `USE_FIXTURES` map. |
+| `api.js` | `request/get/post/patch/put/del` fetch wrapper, `ApiError {status, name, message, requestId}`. |
 | `app.css` | Layout and component classes ported from the artboards. Only this file may be edited; `tokens.css` and `components.css` are byte-identical copies of `docs/design/system/` and are replaced, never patched. |
 | `screens/*.js` | One module per screen. Each exports `render(ctx) → Node | Promise<Node>` and optionally `title(ctx)`, `crumbs(ctx)`, `bare = true` (render without the shell). |
 | `ui/*.js` | Components as functions returning DOM: `html.js` (escaping template tag), `icons.js`, `chip.js` (vocabularies), `table.js`, `filter.js`, `forms.js`, `dialog.js` (confirm, key reveal, form dialog), `drawer.js`, `outcome.js` (outcome row + evidence), `viewer.js` (sandboxed body), `dns.js` (records comparison), `bits.js` (panel, dl, tabs, as-of, totals, stage rail, banner, interstitial), `copy.js` (copyable id, code block), `popover.js` (tooltip, menu, popover), `glossary.js`, `format.js`. |
-| `fixtures/*.js` | Sample data for endpoints the backend does not serve yet. Each exports `handle(method, path, params, body, query)`. |
 
 `ctx` passed to screens: `{ params, query, path, variant, navigate(path, {replace}), signal, whoami, isNarrow(), setCrumbs(items), setTitle(text), refresh(), onOpen(fn) }`.
 
@@ -47,20 +46,17 @@ The decision and its reasons are in `docs/design/07-templates.md`.
 - Status chips take `chip(vocabulary, word)`; tones come from `VOCAB` in `ui/chip.js`, which mirrors the system README.
 - Motion: only `.arrive` on rows that are new, skeletons while loading, no spinners.
 
-## Flipping a fixture to the live route
+## Routes
 
-Each fixture-backed endpoint is one line in `USE_FIXTURES` in `api.js`, keyed `"METHOD /api/path/:param"`.
-Delete the line when the Worker route ships; the screen then calls the real endpoint with no other change, as long as
-the response matches the contract in `docs/design/07-templates.md` §3. Delete the fixture module when nothing imports it.
-
+Every screen calls the Worker; there are no fixtures left. The contract is in
+`docs/design/07-templates.md` §3; a new screen gets its route first, then its screen module.
 ## Adding a screen
 
 1. Create `screens/<name>.js` exporting `render(ctx)` (and `title`, `crumbs` as needed). Build the page from `ui/*`
    functions; fetch in `render` and return the finished node, or return a node with skeletons and fill panels as their
    requests resolve (see `screens/overview.js`).
 2. Add the route to `ROUTES` in `app.js` (patterns use `:param` segments), and a nav entry in `NAV` if it is top-level.
-3. If the endpoint does not exist yet, add a fixture module and one `USE_FIXTURES` line, and record the expected
-   contract in `docs/design/07-templates.md`.
+3. Add the Worker route first (src/app/routes.ts) and record its contract in `docs/design/07-templates.md` §3.
 4. Run the checks below.
 
 ## Checks
@@ -71,6 +67,5 @@ node /path/to/serve.mjs public 8791     # static preview that maps /app/* like t
 ```
 
 Both scripts live outside the repo; any static server works if it serves `public/x` at `/app/x`
-and falls back to `index.html`. Live-only screens (Apps, App detail, Domains list, Preflight) show their error state
-without the Worker; everything on fixtures renders fully. With `wrangler dev`, the Access gate returns 401 unless a valid
+and falls back to `index.html`. Without the Worker every screen shows its error state; use `wrangler dev`. With `wrangler dev`, the Access gate returns 401 unless a valid
 `CF_Authorization` cookie is present.

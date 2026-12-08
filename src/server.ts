@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import type { Env } from "./env";
 import { api } from "./api";
 import { app } from "./app";
+import { mcp } from "./mcp";
+import { mcpOwner } from "./mcp-owner";
+import { oauthWellKnown, oauthEndpoints } from "./oauth";
 import { errorResponse, HttpError } from "./http";
 import { requestId } from "./ids";
 
@@ -12,7 +15,7 @@ server.use("*", async (c, next) => {
   const id = requestId();
   c.set("requestId", id);
   await next();
-  if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/app/api/")) c.header("X-Courier-Request-Id", id);
+  if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/app/api/") || c.req.path.startsWith("/mcp") || c.req.path.startsWith("/oauth/")) c.header("X-Courier-Request-Id", id);
 });
 
 server.onError((e, c) => errorResponse(c, e));
@@ -25,5 +28,9 @@ server.get("/healthz", async (c) => {
 });
 server.get("/", (c) => c.redirect("/app/", 302));
 server.route("/api", api);
+server.route("/mcp/owner", mcpOwner);
+server.route("/mcp", mcp);
+server.route("/.well-known", oauthWellKnown);
+server.route("/oauth", oauthEndpoints);
 server.route("/app", app);
 server.all("*", () => { throw new HttpError(404, "not_found", "Not found."); });

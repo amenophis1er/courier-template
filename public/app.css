@@ -34,6 +34,10 @@ ul.plain, ol.plain { list-style: none; margin: 0; padding: 0; }
 a.btn { text-decoration: none; }
 a.btn:hover { color: var(--c-text); }
 .btn-primary:hover, a.btn-primary:hover { color: var(--c-accent-text); filter: brightness(1.08); }
+.btn[disabled]:hover, .btn-primary[disabled]:hover { color: var(--c-text-meta); filter: none; }
+.help { overflow-wrap: anywhere; min-width: 0; }
+.err-x { color: var(--tone-bad-fg); }
+.panel { min-width: 0; }
 .glyph { display: inline-flex; flex: none; }
 .glyph-top { display: inline-flex; flex: none; padding-top: 3px; }
 .copied { color: var(--tone-good-fg); }
@@ -206,8 +210,8 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 
 /* Popovers, menus, tooltips */
 .pop { position: fixed; z-index: 45; padding: 4px; } /* above drawers (30) and scrims (40): a select inside a dialog must open over it */
-.pop.listbox { width: 300px; padding: 8px; max-height: 360px; overflow: auto; }
-.pop .option { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 4px; cursor: pointer; width: 100%; border: 0; background: transparent; text-align: left; color: var(--c-text); }
+.pop.listbox { width: max(300px, var(--anchor-w, 0px)); max-width: calc(100vw - 16px); padding: 8px; max-height: 360px; overflow: auto; }
+.pop .option { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 6px 8px; line-height: 18px; overflow-wrap: anywhere; border-radius: 4px; cursor: pointer; width: 100%; border: 0; background: transparent; text-align: left; color: var(--c-text); }
 .pop .option:hover, .pop .option:focus-visible { background: var(--c-surface-2); }
 .pop .option .box { width: 14px; height: 14px; border-radius: 2px; border: 1.5px solid var(--c-border-strong); display: flex; align-items: center; justify-content: center; flex: none; color: var(--c-accent-text); }
 .pop .option[aria-selected="true"] .box { border-color: var(--c-accent); background: var(--c-accent); }

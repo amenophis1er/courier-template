@@ -65,7 +65,7 @@ async function receivingTab(data, ctx) {
   const sub = d.name === d.zone ? null : d.zone;
   const how = on
     ? html`<span class="help">Mail to <span class="mono">*@${d.name}</span> reaches Courier: rules first, then the catch-all above. Disabling removes only what Courier added${sub ? " for this subdomain" : ""}; other routing in the zone stays.</span>`
-    : html`<span class="help">Enabling adds Email Routing MX records for <span class="mono">${d.name}</span>${sub ? html`<span> only (the zone <span class="mono">${sub}</span> keeps its own mail)</span>` : ""} and points the zone's catch-all at Courier, so mail to <span class="mono">*@${d.name}</span> follows the rules and the catch-all above.${plan?.refusal ? html` <span class="err-x">${plan.refusal}</span>` : ""}</span>`;
+    : html`<span class="stack-sm"><span class="help">Enabling adds Email Routing MX records for <span class="mono">${d.name}</span>${sub ? html`<span> only (the zone <span class="mono">${sub}</span> keeps its own mail)</span>` : ""} and points the zone's catch-all at Courier, so mail to <span class="mono">*@${d.name}</span> follows the rules and the catch-all above.</span>${plan?.refusal ? html`<span class="help err-x">Cannot enable yet: ${plan.refusal}</span>` : ""}</span>`;
   btn.addEventListener("click", async () => {
     const consequences = on
       ? ["Courier's MX records for this domain are deleted; the zone's catch-all goes back to what it was.", "Mail sent to this domain bounces at the sender until routing is set up again.", "Rules are kept, disabled."]

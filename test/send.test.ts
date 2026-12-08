@@ -23,7 +23,7 @@ describe("POST /api/emails: happy paths (spec §3.4, §3.5, §5.1)", () => {
     const { app, key } = await appWithKey();
     const r = await call(key, msg({ cc: "Bob <bob@example.org>", bcc: ["c@example.org"], reply_to: "help@a.example.com", headers: { "X-Case": "7", "In-Reply-To": "<x@y>" }, tags: [{ name: "k", value: "v" }] }));
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ id: expect.stringMatching(/^em_/) });
+    expect(r.body).toEqual({ id: expect.stringMatching(/^em_/), message_id: expect.any(String) });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/email/sending/send`);
     expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer cf-test-token-value");

@@ -5,7 +5,7 @@ import { authenticateKey, type Authed } from "../keys";
 import { publicEmail } from "../log";
 import { sendEmail } from "../send/send";
 import { HttpError, attachmentDisposition } from "../http";
-import { inboundObject } from "../inbound";
+import { inboundObject, publicInbound, assertAppInbound } from "../inbound";
 import { verifyAttachmentLink } from "../attlinks";
 
 /**
@@ -15,10 +15,19 @@ import { verifyAttachmentLink } from "../attlinks";
 export type ApiEnv = { Bindings: Env; Variables: { requestId: string; authed: Authed } };
 export const api = new Hono<ApiEnv>();
 
+const objectHeaders = (o: { contentType: string; filename: string; size: number }) => ({ "Content-Type": o.contentType, "Content-Disposition": attachmentDisposition(o.filename), "Content-Length": String(o.size), "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+
 // Attachment links in inbound webhooks (§3.7): the signature is the capability, so this route comes before the key check.
+// Without a signature, the app's key works too, for messages delivered to that app.
 api.get("/inbound/:id/attachments/:n", async (c) => {
   const n = Number(c.req.param("n"));
-  if (!(await verifyAttachmentLink(c.env, c.req.param("id"), n, c.req.query("exp"), c.req.query("sig")))) throw new HttpError(404, "not_found", "This link is not valid or has expired.");
+  if (!Number.isInteger(n) || n < 0) throw new HttpError(404, "not_found", "No such attachment.");
+  if (c.req.query("sig") !== undefined || c.req.query("exp") !== undefined) {
+    if (!(await verifyAttachmentLink(c.env, c.req.param("id"), n, c.req.query("exp"), c.req.query("sig")))) throw new HttpError(404, "not_found", "This link is not valid or has expired.");
+  } else {
+    const authed = await authenticateKey(c.env, c.req.header("Authorization"), clientIp(c));
+    await assertAppInbound(c.env, c.req.param("id"), authed.app.id);
+  }
   const o = await inboundObject(c.env, c.req.param("id"), { attachment: n });
   return new Response(o.body, { headers: { "Content-Type": o.contentType, "Content-Disposition": attachmentDisposition(o.filename), "Content-Length": String(o.size), "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 });
@@ -36,5 +45,13 @@ api.post("/emails", async (c) => {
 
 // §5.2: an app reads its own emails only; others are 404, never 403.
 api.get("/emails/:id", async (c) => c.json(await publicEmail(c.env, c.req.param("id"), c.get("authed").app.id)));
+
+// an app reads the inbound messages delivered to its webhook, in full, until they expire.
+api.get("/inbound/:id", async (c) => c.json(await publicInbound(c.env, c.req.param("id"), c.get("authed").app.id, c.env.PUBLIC_HOST || new URL(c.req.url).host)));
+api.get("/inbound/:id/raw", async (c) => {
+  await assertAppInbound(c.env, c.req.param("id"), c.get("authed").app.id);
+  const o = await inboundObject(c.env, c.req.param("id"), { raw: true });
+  return new Response(o.body, { headers: objectHeaders(o) });
+});
 
 api.all("*", () => { throw notFound(); });

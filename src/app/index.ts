@@ -4,6 +4,7 @@ import { HttpError, clientIp } from "../http";
 import { routes, RECOVERY, type AppEnv } from "./routes";
 import { preflight } from "../preflight";
 import { rememberHost } from "../attlinks";
+import { handleInstallAccess } from "../install";
 
 /**
  * Dashboard: every request under /app/* verifies the Access JWT and the owner protocol first (spec §1, §2, §8),
@@ -17,9 +18,12 @@ app.use("*", async (c, next) => {
   if (!c.env.TEAM_DOMAIN || !c.env.POLICY_AUD) {
     const path = new URL(c.req.url).pathname.replace(/^\/app\/?/, "/");
     if (path === "/favicon.svg") return c.env.ASSETS.fetch(new Request(new URL("/favicon.svg", c.req.url).toString()));
+    if (path === "/install/access" && c.req.method === "POST") {
+      return handleInstallAccess(c.env, c.req.raw, c.env.PUBLIC_HOST || new URL(c.req.url).host, clientIp(c));
+    }
     if (path === "/install.json") {
       const pf = await preflight(c.env);
-      return c.json({ host: new URL(c.req.url).host, worker_name: c.env.WORKER_NAME || "courier", version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
+      return c.json({ host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: c.env.WORKER_NAME || "courier", version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
     }
     if (path === "/" || path === "/index.html") {
       // auto-trailing-slash html_handling serves install.html at /install and answers /install.html with a 307; try the canonical path first.

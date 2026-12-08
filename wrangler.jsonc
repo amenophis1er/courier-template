@@ -10,12 +10,13 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.1",
+    "COURIER_VERSION": "0.1.2",
     // The Worker's own name: the Email Routing catch-all Courier creates points at it.
     "WORKER_NAME": "courier",
     // The Worker's public hostname (courier.<zone>), set at install: attachment links in inbound webhooks and the own-host
     // check of outbound webhooks need it; empty means no attachment links.
-    "PUBLIC_HOST": ""
+    "PUBLIC_HOST": "",
+    "D1_DATABASE_NAME": "courier"
   },
   // The zero ids are placeholders: the deploy button replaces them with the resources it creates; from a clone, put your own in.
   "d1_databases": [{ "binding": "DB", "database_name": "courier", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],

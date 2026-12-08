@@ -21,7 +21,9 @@ export const MAX_SENDER_FILTER = 20;
 export const MAX_SIZE_MB = 25;
 
 export type InboundOutcome = "forwarded" | "stored" | "webhook_queued" | "webhook_delivered" | "webhook_dead" | "dropped" | "rejected" | "forward_failed" | "loop_dropped" | "unknown";
-export interface Auth { spf: string; dkim: string; dmarc: string }
+export interface AuthDetails { spf: { result: string; domain: string | null }; dkim: { result: string; domain: string | null; selector: string | null }[]; dmarc: { result: string; header_from: string | null; policy: string | null } }
+/** The three result strings plus, since , `details` with the identities Cloudflare evaluated. Rows stored before have no details. */
+export interface Auth { spf: string; dkim: string; dmarc: string; details?: AuthDetails }
 export interface RuleRow {
   id: string; domain_id: string; position: number; name: string; match_type: "exact" | "wildcard" | "catch_all"; match_value: string | null; sender_filter_json: string | null;
   max_size_bytes: number | null; action: "forward" | "webhook" | "store" | "drop"; action_target: string | null; action_app_id: string | null; enabled: number; disabled_reason: string | null;
@@ -33,7 +35,18 @@ export interface InboundRow {
   raw_r2_key: string | null; parsed_r2_key: string | null; attachments_json: string | null; expires_at: string | null; created_at: string; updated_at: string;
 }
 export interface AttachmentMeta { n: number; filename: string | null; content_type: string; size: number; r2_key: string; content_id: string | null; related: boolean }
-export interface Parsed { text: string | null; html: string | null; from: string | null; to: string[]; cc: string[]; date: string | null; message_id: string | null; headers: { name: string; value: string }[] }
+export interface Mailbox { name: string | null; address: string }
+export interface Parsed {
+  text: string | null; html: string | null; from: string | null; to: string[]; cc: string[]; date: string | null; message_id: string | null; headers: { name: string; value: string }[];
+  /** Structured forms; absent on objects stored before it. `address` is lowercased. */
+  from_addr?: Mailbox | null; reply_to?: Mailbox[]; to_addrs?: Mailbox[]; cc_addrs?: Mailbox[];
+  /** True when the parser kept fewer headers than the message had, or shortened a value. */
+  headers_truncated?: boolean;
+}
+export const MAX_HEADERS = 200; export const MAX_HEADER_VALUE = 8192; export const MAX_ADDRS = 100;
+/** Headers an inbound.received payload always carries when present (threading, auto-reply and list signals), before the size budget applies. */
+export const PROTECTED_HEADERS = ["message-id", "in-reply-to", "references", "reply-to", "auto-submitted", "x-autoreply", "x-autorespond", "x-auto-response-suppress", "precedence", "list-id", "list-unsubscribe", "return-path", "thread-topic", "thread-index"];
+export const HEADERS_BUDGET = 8 * 1024;
 interface DomainLite { id: string; name: string; receiving_default: "forward_owner" | "drop" | "store"; receiving_state: string }
 interface SettingsLite { owner_email: string | null; retention_inbound_days: number; inbound_size_cap_bytes: number }
 
@@ -51,22 +64,32 @@ const splitAddr = (addr: string) => { const at = addr.lastIndexOf("@"); return a
 export function parseAuthResults(values: string[] | string | null | undefined): Auth {
   const unknown: Auth = { spf: "unknown", dkim: "unknown", dmarc: "unknown" };
   const list = Array.isArray(values) ? values : values ? [values] : [];
-  for (const v of list) {
+  for (const raw of list) {
+    const v = raw.slice(0, 16384); // a sender's header is untrusted input: bound the work below
     const m = /(^|[\s,])mx\.cloudflare\.net\s*;/i.exec(v);
     if (!m) continue;
-    const seg = v.slice(m.index + m[0].length);
-    // Up to the next authserv-id segment (", other.host;") if the Headers API joined several headers.
-    const end = seg.search(/,\s*[a-z0-9.-]+\s*;\s*(?:spf|dkim|dmarc|arc|iprev|auth|none)/i);
-    let scope = end >= 0 ? seg.slice(0, end) : seg;
-    for (let prev = ""; prev !== scope;) { prev = scope; scope = scope.replace(/\([^()]*\)/g, " "); } // comments, nested too
+    let scope = v.slice(m.index + m[0].length);
+    for (let prev = ""; prev !== scope;) { prev = scope; scope = scope.replace(/\([^()]*\)/g, " "); } // comments, nested too (before the cut: a comment may echo a sender-chosen MAIL FROM with commas)
+    // Cloudflare's segment ends where the Headers API joined the next header (", "): another authserv-id, a bare ";" or a
+    // method clause. A sender's own Authentication-Results, even malformed, lands after Cloudflare's and is cut off here.
+    const end = scope.search(/,\s*(?:[a-z0-9.-]+\s*;|;|(?:spf|dkim|dmarc|arc|iprev|auth|none)\b)/i);
+    if (end >= 0) scope = scope.slice(0, end);
     // One clause per method result ("spf=pass smtp.mailfrom=…"), split on ";" (comments are gone by now).
     const clauses = scope.split(";").map((c) => c.trim()).filter(Boolean);
     const all = (k: string) => clauses.map((c) => new RegExp(`^${k}=([a-z]+)(.*)$`, "i").exec(c)).filter((r): r is RegExpExecArray => !!r).map((r) => ({ result: r[1].toLowerCase(), props: r[2] }));
     const pick = (k: string) => all(k)[0]?.result ?? "none";
     // Cloudflare evaluates SPF twice: the HELO identity (often "none") and MAIL FROM. The sender's SPF is the MAIL FROM one.
     const spfs = all("spf");
-    const spf = (spfs.find((x) => /smtp\.mailfrom=/i.test(x.props)) ?? spfs.find((x) => x.result !== "none") ?? spfs[0])?.result ?? "none";
-    return { spf, dkim: pick("dkim"), dmarc: pick("dmarc") };
+    const spfPick = spfs.find((x) => /smtp\.mailfrom=/i.test(x.props)) ?? spfs.find((x) => x.result !== "none") ?? spfs[0];
+    const spf = spfPick?.result ?? "none";
+    const prop = (props: string, k: string) => { const m = new RegExp(`(?:^|\\s)${k.replace(/\./g, "\\.")}=("[^"]*"|[^\\s;]+)`, "i").exec(props); const v = m ? m[1].replace(/^"|"$/g, "").replace(/^<|>$/g, "").toLowerCase() : ""; return v || null; };
+    const dm = all("dmarc")[0];
+    const details: AuthDetails = {
+      spf: { result: spf, domain: spfPick ? (prop(spfPick.props, "smtp.mailfrom")?.split("@").pop() ?? prop(spfPick.props, "smtp.helo")) : null },
+      dkim: all("dkim").slice(0, 10).map((d) => ({ result: d.result, domain: prop(d.props, "header.d"), selector: prop(d.props, "header.s") })),
+      dmarc: { result: pick("dmarc"), header_from: dm ? prop(dm.props, "header.from") : null, policy: dm ? prop(dm.props, "policy.dmarc") : null },
+    };
+    return { spf, dkim: pick("dkim"), dmarc: pick("dmarc"), details };
   }
   return unknown;
 }
@@ -329,13 +352,15 @@ async function storeParsed(env: Env, message: ForwardableEmailMessage, id: strin
   const out: Stored = { rawKey, parsedKey: null, parsed: null, attachments: [], attachmentsDropped: 0, auth: null, parseError: null };
   let m: Awaited<ReturnType<typeof parser.parse>>;
   try { m = await parser.parse(raw); } catch (e) { out.parseError = describe(e); return out; }
-  const addr = (a: unknown): string[] => {
+  const flat = (a: unknown): { address: string; name?: string }[] => {
     const list = Array.isArray(a) ? a : a ? [a] : [];
-    const res: string[] = [];
-    const fmt = (x: { address?: string; name?: string }) => (x.address ? (x.name ? `${x.name} <${x.address}>` : x.address) : null);
-    for (const x of list as { address?: string; name?: string; group?: { address?: string; name?: string }[] }[]) for (const g of x.group ?? [x]) { const f = fmt(g); if (f) res.push(f); }
+    const res: { address: string; name?: string }[] = [];
+    for (const x of list as { address?: string; name?: string; group?: { address?: string; name?: string }[] }[]) for (const g of x.group ?? [x]) if (g.address) res.push({ address: g.address, name: g.name });
     return res;
   };
+  // The strings keep the message's case; the structured form is lowercased and capped.
+  const addr = (a: unknown): string[] => flat(a).map((x) => (x.name ? `${x.name} <${x.address}>` : x.address));
+  const boxes = (a: unknown): Mailbox[] => flat(a).slice(0, MAX_ADDRS).map((x) => ({ name: x.name ? x.name.slice(0, 255) : null, address: x.address.trim().toLowerCase().slice(0, 320) }));
   const atts = m.attachments.slice(0, MAX_STORED_ATTACHMENTS);
   out.attachmentsDropped = m.attachments.length - atts.length;
   for (const [n, a] of atts.entries()) {
@@ -347,7 +372,9 @@ async function storeParsed(env: Env, message: ForwardableEmailMessage, id: strin
   }
   out.parsed = {
     text: m.text ?? null, html: m.html ? neuterHtml(m.html) : null, from: addr(m.from)[0] ?? null, to: addr(m.to), cc: addr(m.cc), date: m.date ?? null, message_id: m.messageId ?? null,
-    headers: m.headers.map((h) => ({ name: h.originalKey, value: h.value.slice(0, 8192) })).slice(0, 200),
+    from_addr: boxes(m.from)[0] ?? null, reply_to: boxes(m.replyTo), to_addrs: boxes(m.to), cc_addrs: boxes(m.cc),
+    headers: m.headers.map((h) => ({ name: h.originalKey, value: h.value.slice(0, MAX_HEADER_VALUE) })).slice(0, MAX_HEADERS),
+    headers_truncated: m.headers.length > MAX_HEADERS || m.headers.some((h) => h.value.length > MAX_HEADER_VALUE),
   };
   out.auth = parseAuthResults(m.headers.filter((h) => h.key === "authentication-results").map((h) => h.value));
   const parsedKey = `inbound/${id}.json`;
@@ -359,28 +386,40 @@ async function storeParsed(env: Env, message: ForwardableEmailMessage, id: strin
 /** The inbound.received payload (§3.7, A20), kept under the inline cap: headers ≤ 8 KB, then html dropped, then text cut. Attachment `url`s are minted per delivery attempt by the consumer; here they are null. */
 export const PAYLOAD_BUDGET = 60 * 1024;
 export function inboundEventPayload(i: { id: string; received_at: string; domain: string; envelope_from: string; envelope_to: string; subject: string | null; size_bytes: number; auth: Auth; rule: { id: string; name: string } | null; note?: string | null }, parsed: Parsed | null, attachments: AttachmentMeta[]) {
-  const headers: { name: string; value: string }[] = [];
-  let hsize = 0;
-  for (const h of parsed?.headers ?? []) { const len = h.name.length + h.value.length + 24; if (hsize + len > 8 * 1024) break; hsize += len; headers.push(h); }
+  // Protected headers first (threading, auto-reply, list signals), then the rest in message order until the budget; the
+  // flag says whether anything was left out, so a receiver never mistakes a missing In-Reply-To for an absent one.
+  const all = parsed?.headers ?? [];
+  const protectedSet = new Set(PROTECTED_HEADERS);
+  const isProtected = (h: { name: string }) => protectedSet.has(h.name.toLowerCase());
+  // Protected headers are outside the budget and always kept; the rest are taken in message order while they fit (one
+  // oversized header is skipped, not the ones after it). `headersTruncated` also carries what the parser itself dropped.
+  let headers: { name: string; value: string }[] = all.filter(isProtected);
+  let hsize = 0; let headersTruncated = parsed?.headers_truncated ?? all.length >= MAX_HEADERS;
+  for (const h of all) { if (isProtected(h)) continue; const len = h.name.length + h.value.length + 24; if (hsize + len > HEADERS_BUDGET) { headersTruncated = true; continue; } hsize += len; headers.push(h); }
   const build = (text: string | null, html: string | null, truncated: boolean) => ({
     type: "inbound.received", id: `evt_${i.id}`, created_at: i.received_at, api_version: API_VERSION,
     data: {
       inbound: {
         id: i.id, domain: i.domain, received_at: i.received_at, envelope: { from: i.envelope_from, to: i.envelope_to },
         from: parsed?.from ?? null, to: parsed?.to ?? [], cc: parsed?.cc ?? [], subject: i.subject, message_id: parsed?.message_id ?? null, date: parsed?.date ?? null, size_bytes: i.size_bytes,
+        from_addr: parsed?.from_addr ?? null, reply_to: (parsed?.reply_to ?? []).slice(0, addrCap), to_addrs: (parsed?.to_addrs ?? []).slice(0, addrCap), cc_addrs: (parsed?.cc_addrs ?? []).slice(0, addrCap),
         auth: i.auth, rule: i.rule, text, html, truncated, parsed: !!parsed, note: i.note ?? null,
-        headers,
+        headers, headers_truncated: headersTruncated,
         attachments: attachments.map((a) => ({ n: a.n, filename: a.filename, content_type: a.content_type, size: a.size, content_id: a.content_id, related: a.related, url: null as string | null })),
       },
     },
   });
+  let addrCap = MAX_ADDRS;
   let text = parsed?.text ?? null; let html = parsed?.html ?? null; let truncated = false;
   if (text && text.length > PAYLOAD_TEXT_CAP) { text = text.slice(0, PAYLOAD_TEXT_CAP); truncated = true; }
   let p = build(text, html, truncated);
   if (JSON.stringify(p).length > PAYLOAD_BUDGET && html) { html = null; truncated = true; p = build(text, html, truncated); }
   while (JSON.stringify(p).length > PAYLOAD_BUDGET && text && text.length > 0) { text = text.slice(0, Math.max(0, text.length - Math.ceil(text.length / 4))); truncated = true; p = build(text, html, truncated); }
-  // Still over (metadata alone): headers go, then attachment names are shortened; the envelope and the attachment list always stay.
-  if (JSON.stringify(p).length > PAYLOAD_BUDGET) { headers.length = 0; truncated = true; p = build(text, html, truncated); }
+  // Still over (metadata alone): unprotected headers go, then address lists shrink, then attachment names; the envelope and the attachment list always stay.
+  // Protected headers stay even then (each is at most 8 KB; Queues allows 128 KB): a receiver must be able to thread on them.
+  if (JSON.stringify(p).length > PAYLOAD_BUDGET && headers.some((h) => !isProtected(h))) { headers = headers.filter(isProtected); headersTruncated = true; truncated = true; p = build(text, html, truncated); }
+  // Then the structured address lists shrink.
+  if (JSON.stringify(p).length > PAYLOAD_BUDGET && addrCap > 10) { addrCap = 10; truncated = true; p = build(text, html, truncated); }
   if (JSON.stringify(p).length > PAYLOAD_BUDGET) {
     for (const a of p.data.inbound.attachments) { a.filename = a.filename ? [...a.filename].slice(0, 40).join("") : null; a.content_id = null; }
   }
@@ -454,6 +493,44 @@ export async function inboundDetail(env: Env, id: string) {
   };
 }
 const cap = (s: string | null | undefined) => (s === null || s === undefined ? null : s.length > VIEW_BODY_CAP ? `${s.slice(0, VIEW_BODY_CAP)}\n…[truncated]` : s);
+
+/**
+ * App-facing read: only a message delivered to this app's webhook, until its stored content expires. 404 for
+ * anything else (another app's message, never stored, expired), never 403: the id alone must not reveal existence.
+ */
+export async function assertAppInbound(env: Env, id: string, appId: string): Promise<InboundRow> {
+  const r = await env.DB.prepare("SELECT i.* FROM inbound i WHERE i.id = ?1 AND EXISTS (SELECT 1 FROM deliveries d WHERE d.subject_id = i.id AND d.app_id = ?2 AND d.event_type = 'inbound.received')").bind(id, appId).first<InboundRow>();
+  if (!r) throw new HttpError(404, "not_found", "No inbound message with that id.");
+  if (r.expires_at && r.expires_at <= nowIso()) throw new HttpError(404, "not_found", "The stored content of this message has expired.");
+  return r;
+}
+
+export async function publicInbound(env: Env, id: string, appId: string, host: string) {
+  const r = await assertAppInbound(env, id, appId);
+  const auth = parse<Auth>(r.auth_json, { spf: "unknown", dkim: "unknown", dmarc: "unknown" });
+  const attachments = parse<AttachmentMeta[]>(r.attachments_json, []);
+  let parsed: Parsed | null = null; let note = r.reason ?? null;
+  if (r.parsed_r2_key) {
+    const o = await env.R2.get(r.parsed_r2_key);
+    if (o) parsed = (await o.json()) as Parsed;
+    else note = "The stored content is gone from R2; only the metadata remains.";
+  }
+  const base = `https://${host}`;
+  const rule = r.rule_id ? await env.DB.prepare("SELECT id, name FROM rules WHERE id = ?1").bind(r.rule_id).first<{ id: string; name: string }>() : null;
+  return {
+    object: "inbound", id: r.id, domain: r.envelope_to.split("@")[1] ?? "", received_at: r.created_at, state: r.outcome ?? "processing",
+    envelope: { from: r.envelope_from, to: r.envelope_to },
+    from: parsed?.from ?? r.from_header ?? null, to: parsed?.to ?? [], cc: parsed?.cc ?? [], subject: r.subject, message_id: parsed?.message_id ?? r.rfc_message_id, date: parsed?.date ?? null, size_bytes: r.size_bytes,
+    from_addr: parsed?.from_addr ?? null, reply_to: parsed?.reply_to ?? [], to_addrs: parsed?.to_addrs ?? [], cc_addrs: parsed?.cc_addrs ?? [],
+    auth, rule: rule ? { id: rule.id, name: rule.name } : r.rule_id ? { id: r.rule_id, name: null } : null,
+    parsed: !!parsed, note,
+    text: parsed?.text ?? null, html: parsed?.html ?? null,
+    headers: parsed?.headers ?? [], headers_truncated: parsed?.headers_truncated ?? (parsed?.headers?.length ?? 0) >= MAX_HEADERS,
+    attachments: attachments.map((a) => ({ n: a.n, filename: a.filename, content_type: a.content_type, size: a.size, content_id: a.content_id, related: a.related, url: `${base}/api/inbound/${r.id}/attachments/${a.n}` })),
+    raw_url: r.raw_r2_key ? `${base}/api/inbound/${r.id}/raw` : null,
+    expires_at: r.expires_at,
+  };
+}
 
 /** The raw message for download (owner) or an attachment by index; 404 when not stored or expired. */
 export async function inboundObject(env: Env, id: string, what: { raw: true } | { attachment: number }): Promise<{ body: ReadableStream; contentType: string; filename: string; size: number }> {

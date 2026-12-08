@@ -252,7 +252,8 @@ async function keysTab(d, ctx, reload) {
     });
   }
   render();
-  return [t.el, html`<span class="help">Keys are hashed; the prefix is the only part Courier keeps readable. Keys in grace still work until their grace ends.</span>`];
+  const mcp = html`<div class="stack-sm" style="margin-top: 8px"><span class="l" style="font-weight: 600">Use this app from an agent (MCP)</span><span class="help">Any key of this app also opens an MCP server at <span class="mono">POST ${location.origin}/mcp</span> with <span class="mono">send_email</span>, <span class="mono">get_email</span>, <span class="mono">list_emails</span> and <span class="mono">get_inbound</span>, scoped to this app. The owner server under Settings › Agents operates Courier but never sends.</span>${codeBlock(`claude mcp add --transport http courier-${d.app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")} ${location.origin}/mcp \\\n  --header "Authorization: Bearer <this app's key>"`)}</div>`;
+  return [t.el, html`<span class="help">Keys are hashed; the prefix is the only part Courier keeps readable. Keys in grace still work until their grace ends.</span>`, mcp];
 }
 
 /* ---------- Webhook ---------- */

@@ -386,11 +386,20 @@ async function createSub(env: Env, r: DomainRow, actor: Actor | null) {
 
 // ---- stages ------------------------------------------------------------------------------------------------------------
 
-export interface StageOut { domain: DomainView; records: RecordView[]; stages: typeof STAGES; failed: { key: string; error: string } | null }
+export interface StageOut { domain: DomainView; records: RecordView[]; stages: typeof STAGES; failed: { key: string; error: string } | null; pending: { key: "drop_confirmed"; tries: number; max_tries: number; last: string; retry_in_s: number; note: string } | null }
+
+/** The probe is still being retried by the queue: not a failure, and not something to re-run by hand. Cloudflare usually refuses sends from a sending domain for its first minute. */
+function pendingProbe(r: DomainRow) {
+  if (r.onboarding_stage !== "drop_set" || !r.probe_json) return null;
+  let p: { tries?: number; last?: string; confirmed_at?: string };
+  try { p = JSON.parse(r.probe_json); } catch { return null; }
+  if (p.confirmed_at || !p.tries) return null;
+  return { key: "drop_confirmed" as const, tries: p.tries, max_tries: PROBE_MAX_TRIES, last: p.last ?? "", retry_in_s: PROBE_RETRY_S, note: `The confirmation send is retried automatically every ${PROBE_RETRY_S} s, up to ${PROBE_MAX_TRIES} times: Cloudflare often refuses mail from a sending domain in its first minute. Check the domain again in a minute rather than re-running the stage.` };
+}
 
 async function out(env: Env, id: string): Promise<StageOut> {
   const r = await loadRow(env, id);
-  return { domain: view(r, await grantedCount(env, id)), records: dns(r).records, stages: STAGES, failed: r.onboarding_stage === "failed" ? { key: r.onboarding_failed_stage ?? "created", error: r.onboarding_error ?? "" } : null };
+  return { domain: view(r, await grantedCount(env, id)), records: dns(r).records, stages: STAGES, pending: pendingProbe(r), failed: r.onboarding_stage === "failed" ? { key: r.onboarding_failed_stage ?? "created", error: r.onboarding_error ?? "" } : null };
 }
 
 /** The stage to run next: creation when the Cloudflare side is missing; after a failure, the failed one again; else the one after the last completed. */

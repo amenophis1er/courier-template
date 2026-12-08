@@ -4,7 +4,7 @@
 // `title(ctx)` and `crumbs(ctx)`. ctx = { params, query, path, navigate, setCrumbs, setTitle, shell }.
 import { html, q, mount } from "./ui/html.js";
 import { icon } from "./ui/icons.js";
-import { get, setAuthHandler, ApiError, isFixture } from "./api.js";
+import { get, setAuthHandler, ApiError } from "./api.js";
 import { banner, interstitial, codeBlock } from "./ui/bits.js";
 import { closePopover } from "./ui/popover.js";
 import { closeDrawer, drawerId } from "./ui/drawer.js";
@@ -29,6 +29,8 @@ const ROUTES = [
   ["/domains/:id/:tab", () => import("./screens/domain-detail.js")],
   ["/suppressions", () => import("./screens/suppressions.js")],
   ["/settings", () => import("./screens/settings.js")],
+  ["/settings/:tab", () => import("./screens/settings.js")],
+  ["/connect", () => import("./screens/connect.js")],
   ["/setup", () => import("./screens/wizard.js")],
   ["/setup/:step", () => import("./screens/wizard.js")],
   ["/preflight", () => import("./screens/preflight.js")],
@@ -360,7 +362,7 @@ async function boot() {
     if (!pf.ok && !location.pathname.startsWith(`${APP_BASE}/preflight`)) { navigate("/preflight", { replace: true }); return; }
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.name === "not_owner" || e.name === "owner_inconsistent")) return;
-    // No backend (static preview): continue; screens on fixtures still render and live ones show their errors.
+    // No backend (static preview): continue; screens show their errors.
   }
   // The team label is whoami's `team` or nothing; it is never derived from the email domain.
   try { const { data } = await get("/api/whoami"); state.whoami = { ...data, team: typeof data.team === "string" ? data.team : null }; }
@@ -372,5 +374,4 @@ async function boot() {
 }
 
 export const fmt = { absUtc, relTime, num };
-export { isFixture };
 boot();

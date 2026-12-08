@@ -36,13 +36,40 @@
   button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
   button:hover { filter: brightness(1.08); }
   .hidden { display: none; }
+  .form { display: grid; gap: 10px; margin-top: 12px; max-width: 460px; }
+  .form label { font-size: 13px; color: var(--meta); }
+  .form input { font: inherit; width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .form button { margin-top: 0; justify-self: start; }
+  button[disabled] { opacity: .6; cursor: default; }
+  .auto { border-color: var(--accent); }
+  .err { color: var(--bad); }
+  .good { color: var(--good); }
 </style>
 </head>
 <body>
 <main>
   <h1>Finish installing Courier</h1>
-  <p class="lead">The Worker is deployed. Three steps protect the dashboard with Cloudflare Access; after that this address opens Courier.</p>
+  <p class="lead">The Worker is deployed. One token or three steps protect the dashboard with Cloudflare Access; after that this address opens Courier.</p>
   <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
+
+  <section class="step auto" id="auto">
+    <span class="n">★</span>
+    <h2>Let Courier set it up</h2>
+    <div>
+      <p>Paste a Cloudflare API token once and Courier creates the Access application for <code class="hostc">…</code> (open this page on the address you will use for Courier), allows your email, and sets the two secrets itself. The token is used for those calls and dropped; it is never stored.</p>
+      <p style="margin-top: 8px"><a id="tokenlink" href="#" target="_blank" rel="noopener">Create the token on Cloudflare</a> <span class="meta">(pre-filled: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit, for the account this Worker is in; pick an expiry of a day)</span></p>
+      <form id="form" class="form" autocomplete="off">
+        <label>Your email<br><input id="email" type="email" required placeholder="you@example.com" autocomplete="email"></label>
+        <label>API token<br><input id="token" type="password" required minlength="20" autocomplete="off" spellcheck="false"></label>
+        <label id="acctrow" class="hidden">Account id<br><input id="account" type="text" placeholder="32 hex characters" autocomplete="off"></label>
+        <button type="submit" id="go" style="margin-top: 6px">Set up Access</button>
+      </form>
+      <p class="meta" id="result" style="margin-top: 10px"></p>
+      <div id="known" class="kv hidden"></div>
+    </div>
+  </section>
+
+  <p class="lead" style="margin: 18px 0 10px; font-size: 14px">Or do the three steps by hand:</p>
 
   <section class="step">
     <span class="n">1</span>
@@ -55,7 +82,7 @@
         <span>Second domain</span><span><code id="host2">…</code> with path <code>app/*</code></span>
         <span>Policy</span><span>Allow, with a rule for your own email address</span>
       </div>
-      <p class="meta">Only <code>/app</code> is protected. The API (<code>/api/*</code>) stays open to your apps' keys, and the first person to sign in becomes the owner. If Zero Trust is new to the account, pick any team name on its free plan first.</p>
+      <p class="meta">Only <code>/app</code> is protected. The API (<code>/api/*</code>) stays open to your apps' keys, and the first person to sign in becomes the owner. If Zero Trust is new to the account, pick any team name on its free plan first. If you later put Courier on a custom domain, add that hostname (with the same two paths) to this application.</p>
     </div>
   </section>
 
@@ -113,9 +140,11 @@
   async function load() {
     const st = await state();
     if (st.kind === "protected") { location.replace("/app/"); return; }
-    if (st.kind === "secrets_only") { el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
+    if (st.kind === "secrets_only") { el("auto").classList.add("hidden"); el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
     const d = st.d;
     el("host").textContent = d.host; el("host2").textContent = d.host; el("wname").textContent = d.worker_name;
+    for (const h of document.querySelectorAll(".hostc")) h.textContent = d.host;
+    el("tokenlink").href = tokenFormUrl(d.host);
     const box = el("checks"); box.replaceChildren();
     for (const c of d.checks) {
       const row = document.createElement("div"); row.className = c.ok ? "ok" : "no";
@@ -124,6 +153,43 @@
     }
     el("note").textContent = `Courier ${d.version}`;
   }
+  // The same permission list as src/install.ts INSTALL_TOKEN_PERMISSIONS (short keys from Cloudflare's token-template reference).
+  const INSTALL_TOKEN_PERMISSIONS = [["access", "edit"], ["access_acct", "read"], ["workers_scripts", "edit"]];
+  function tokenFormUrl(host) {
+    const keys = JSON.stringify(INSTALL_TOKEN_PERMISSIONS.map(([key, type]) => ({ key, type })));
+    return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=*&zoneId=all&name=${encodeURIComponent(`Courier install (${host})`)}`;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function showKnown(f) {
+    const box = el("known"); box.replaceChildren();
+    const rows = [["Team domain", f.team_domain], ["AUD tag", f.aud]].filter(([, v]) => v);
+    if (!rows.length) { box.classList.add("hidden"); return; }
+    for (const [k, v] of rows) { const a = document.createElement("span"); a.textContent = k; const b = document.createElement("code"); b.textContent = v; box.append(a, b); }
+    box.classList.remove("hidden");
+  }
+  el("form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const out = el("result"); out.className = "meta"; out.textContent = "Setting up… this takes a few seconds."; el("go").disabled = true; showKnown({});
+    const body = { email: el("email").value.trim(), token: el("token").value.trim() };
+    if (el("account").value.trim()) body.account_id = el("account").value.trim();
+    let r, d;
+    try { r = await fetch("/app/install/access", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }); d = await r.json(); }
+    catch { out.className = "meta err"; out.textContent = "The request did not get through. Check the connection and try again."; el("go").disabled = false; return; }
+    el("token").value = "";
+    if (!r.ok) {
+      out.className = "meta err";
+      out.textContent = d.message || `Failed (${r.status}).`;
+      if (d.name === "account_required") el("acctrow").classList.remove("hidden");
+      if (d.failure) { showKnown(d.failure); if (d.failure.step !== "token" && d.failure.step !== "worker") out.textContent += " The values already obtained are below; the steps by hand finish the rest."; }
+      el("go").disabled = false; return;
+    }
+    out.className = "meta good";
+    out.textContent = `Done: Access application created on ${d.team_domain.replace("https://", "")}, ${d.email} allowed, secrets set. Waiting for the Worker to pick them up…`;
+    // Secrets apply within seconds; when the install state stops answering with checks, the gate is up.
+    for (let i = 0; i < 30; i++) { await sleep(2000); const st = await state(); if (st.kind !== "open") { location.href = "/app/"; return; } }
+    out.textContent = "The secrets are set but have not applied yet. Wait a few seconds, then press the button below.";
+    el("go").disabled = false;
+  });
   el("again").addEventListener("click", async () => {
     el("note").textContent = "Checking…";
     const st = await state();

@@ -28,7 +28,7 @@ export interface DeliveryRow {
   next_at: string | null; deadline_at: string; lease_until: string | null; delivered_at: string | null; dead_at: string | null; replay_of: string; created_at: string; updated_at: string;
 }
 
-export interface AttemptLite { id: string; from_addr: string; from_name: string | null; subject: string; created_at: string }
+export interface AttemptLite { id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; rfc_message_id?: string | null }
 export interface RecipientEvidence { address: string; status: RecipientStatus; terminal: boolean; reason: string | null; at: string }
 
 /** Payload per §3.7 for a recipient state change. */
@@ -42,7 +42,7 @@ export function recipientEventPayload(a: AttemptLite, to: string[], r: Recipient
     created_at: r.at,
     api_version: API_VERSION,
     data: {
-      email: { id: a.id, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, to, subject: a.subject, created_at: a.created_at },
+      email: { id: a.id, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, to, subject: a.subject, created_at: a.created_at, message_id: a.rfc_message_id ?? null },
       recipient: { address: r.address, status: r.status, terminal: r.terminal, reason: r.reason, at: r.at },
     },
   };

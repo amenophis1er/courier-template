@@ -1,5 +1,5 @@
-// Overview (04 §1): totals (24 h / 30 d), Cloudflare account panel with as-of, needs attention, last failures.
-// Fixture: GET /api/overview, GET /api/account, POST /api/account/refresh.
+// Overview (04 §2): totals (24 h / 30 d), the account panel with as-of, needs attention, last failures.
+// Live: GET /api/overview, GET /api/account, POST /api/account/refresh.
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get, post } from "../api.js";
@@ -42,11 +42,10 @@ export async function render(ctx) {
     failures.setRows(data.recent_failures);
   }).catch((e) => { totalsPanel.setBody(panelError(e, () => ctx.refresh())); attention.setBody(panelError(e, () => ctx.refresh())); failures.setError(e, () => ctx.refresh()); });
 
+  const show = (data) => accountPanel.setBody(accountBody(data, async () => { const { data: d2 } = await post("/api/account/refresh"); show(d2); }));
   const loadAccount = async () => {
-    try {
-      const { data } = await get("/api/account");
-      accountPanel.setBody(accountBody(data, async () => { const { data: d2 } = await post("/api/account/refresh"); accountPanel.setBody(accountBody(d2, null, true)); }));
-    } catch (e) { accountPanel.setBody(panelError(e, loadAccount)); }
+    try { show((await get("/api/account")).data); }
+    catch (e) { accountPanel.setBody(panelError(e, loadAccount)); }
   };
   loadAccount();
   return page;
@@ -66,18 +65,32 @@ function rowsFor(t) {
   ];
 }
 
-function accountBody(acc, onRefresh, justRefreshed = false) {
+// Cloudflare exposes no quota, allowance or reputation for Email Sending: the panel shows what Courier can read (token,
+// domains, the suppression list) and the rates it counts itself against Cloudflare's published guidance.
+function accountBody(acc, onRefresh) {
   const kv = (label, value) => html`<div class="kv"><span class="meta">${label}</span><span class="v tab">${value}</span></div>`;
-  const rep = acc.reputation;
-  const el = html`<div class="col" style="gap: 0">
+  const r = acc.rates, rep = acc.reputation;
+  const pct = (x, digits = 2) => `${(x * 100).toFixed(digits)} %`;
+  const t = acc.token;
+  const tokenCell = !t.connected
+    ? html`<span class="row">${chip("alert", "open", { label: "Not connected", noGlossary: true })}<a href="/app/setup">Connect</a></span>`
+    : t.ok
+      ? html`<span class="row"><span class="mono" style="font-size: 12px" title="Token fingerprint">${t.fingerprint}</span><span class="meta">· checked ${t.checked_at ? relTime(t.checked_at) : "never"}</span></span>`
+      : html`<span class="row">${chip("alert", "open", { label: "Failing", noGlossary: true })}<span class="meta" title="${t.error ?? ""}">since ${relTime(t.failing_since)}</span><a href="/app/settings#token">Settings</a></span>`;
+  const judged = r.recipients >= r.min_recipients;
+  return html`<div class="col" style="gap: 0">
     <div class="row-between" style="padding-bottom: 8px">${asOf({ at: acc.as_of, onRefresh })}</div>
-    ${kv("Daily quota", html`<span>${num(acc.quota.used)} / ${num(acc.quota.limit)} <span class="meta">· resets ${relTime(acc.quota.resets_at).replace("in ", "in ")}</span></span>`)}
-    ${kv("Monthly allowance", html`<span>${num(acc.allowance.used)} / ${num(acc.allowance.limit)} <span class="meta">· resets ${relTime(acc.allowance.resets_at)}</span></span>`)}
-    ${kv("Suppressions", html`<a href="/app/suppressions">${num(acc.suppressions)}</a>`)}
-    <details style="border-top: 1px solid var(--c-border); padding: 8px 0"><summary class="row-between" style="cursor: pointer; list-style: none"><span class="meta">Reputation</span><span class="row">${chip("reputation", rep.status)}<span class="meta">Show thresholds</span></span></summary>
-      <div class="col" style="padding-top: 8px; gap: 4px"><span class="meta">Bounce rate ${rate(rep.current.bounce_rate * 1000, 1000)} · threshold ${rate(rep.thresholds.bounce_rate * 1000, 1000)}</span><span class="meta">Complaint rate ${(rep.current.complaint_rate * 100).toFixed(2)} % · threshold ${(rep.thresholds.complaint_rate * 100).toFixed(2)} %</span><span class="help">Reported by Cloudflare at the account level; Courier cannot change it.</span></div></details>
+    ${kv("Account", html`<span class="mono" style="font-size: 12px">${acc.account_id ?? "—"}</span>`)}
+    ${kv("API token", tokenCell)}
+    ${kv("Domains", html`<span><a href="/app/domains">${num(acc.domains.sendable)} sendable of ${num(acc.domains.total)}</a>${acc.domains.receiving ? html`<span class="meta"> · ${num(acc.domains.receiving)} receiving</span>` : ""}</span>`)}
+    ${kv("Suppressions", html`<a href="/app/suppressions">${num(acc.suppressions.count)}</a>`)}
+    <details style="border-top: 1px solid var(--c-border); padding: 8px 0"><summary class="row-between" style="cursor: pointer; list-style: none"><span class="meta">Sender health</span><span class="row">${chip("reputation", rep.status, { label: rep.status === "unknown" ? "Too few sends" : undefined, noGlossary: true })}<span class="meta">Show rates</span></span></summary>
+      <div class="col" style="padding-top: 8px; gap: 4px">
+        <span class="meta">Hard bounces ${pct(r.bounce_rate)} (${num(r.bounced_hard)} of ${num(r.recipients)} recipients in ${r.window_days} d) · guidance under ${pct(r.thresholds.bounce_rate, 0)}</span>
+        <span class="meta">Complaints ${pct(r.complaint_rate)} (${num(r.complained)}) · guidance under ${pct(r.thresholds.complaint_rate, 1)}</span>
+        <span class="help">Counted by Courier over the last ${r.window_days} days, against Cloudflare's published guidance for a healthy sender. Cloudflare does not expose its own reputation score or a quota through the API.${judged ? "" : ` Under ${num(r.min_recipients)} recipients the rates are not judged.`}</span>
+      </div></details>
   </div>`;
-  return el;
 }
 
 function failureRow(r, ctx) {

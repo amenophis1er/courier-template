@@ -5,7 +5,7 @@ import { icon } from "../ui/icons.js";
 import { get, post } from "../api.js";
 import { stageRail, panel } from "../ui/bits.js";
 import { dnsTable } from "../ui/dns.js";
-import { field, input } from "../ui/forms.js";
+import { field, input, select } from "../ui/forms.js";
 import { errorBox } from "../ui/dialog.js";
 import { absUtc } from "../ui/format.js";
 
@@ -23,8 +23,37 @@ export async function render(ctx) {
   if (ctx.params.id) { await resume(ctx, page, ctx.params.id); return page; }
   // A fresh start not sent here by the add-app wizard (?return=1) forgets any return path it left behind.
   if (!ctx.query.return) { try { sessionStorage.removeItem("courier:return-to"); } catch { /* private mode */ } }
-  // Stage 0: name the domain, preview the records.
-  const nameF = field({ label: "Domain", control: input({ placeholder: "mail.example.com", mono: true }), help: "A host in a zone of this Cloudflare account. A subdomain keeps your root domain’s mail untouched." });
+  // Stage 0: name the domain, preview the records. With the account's zones known, a subdomain field in front of a zone
+  // list (nothing to mistype); without them (zones not readable), one free-text field.
+  let zones = [];
+  try { ({ data: { zones } } = await get("/api/zones")); } catch { /* free text below */ }
+  const SUB_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+  let nameF, nameOf;
+  if (zones.length) {
+    const sub = input({ placeholder: "mail", mono: true });
+    sub.setAttribute("aria-label", "Subdomain"); sub.style.flex = "1 1 12ch"; sub.style.minWidth = "8ch";
+    const zoneSel = select({ options: zones.map((z) => ({ value: z.name, label: z.name })), value: zones.length === 1 ? zones[0].name : "", mono: true, ariaLabel: "Zone", placeholder: "Choose a zone", onChange: () => show() });
+    zoneSel.style.flex = "1 1 18ch";
+    const shown = html`<span class="mono"></span>`;
+    // "@" is the zone itself (as in DNS). A full host typed into the subdomain field loses the zone it repeats.
+    const subOf = () => { const z = zoneSel.value; let s = sub.value.trim().toLowerCase().replace(/\.$/, ""); if (z && (s === z || s.endsWith(`.${z}`))) s = s === z ? "@" : s.slice(0, -(z.length + 1)); return s; };
+    nameOf = () => { const s = subOf(); return zoneSel.value && s ? (s === "@" ? zoneSel.value : `${s}.${zoneSel.value}`) : ""; };
+    const show = () => { shown.textContent = nameOf() || (zoneSel.value ? `…${zoneSel.value}` : "…"); };
+    sub.addEventListener("input", show);
+    nameF = field({ label: "Domain", block: true, control: html`<div class="row" style="gap: 6px; flex-wrap: wrap; align-items: center">${sub}<span class="mono meta">.</span>${zoneSel}</div>`, help: html`<span>Courier sends from ${shown}. A subdomain keeps the zone’s own mail untouched; type <span class="mono">@</span> to send from the zone itself.</span>` });
+    nameF.validate = () => {
+      const s = subOf();
+      if (!zoneSel.value) return "Choose a zone.";
+      if (!s) return "Enter a subdomain, such as mail or updates (or @ for the zone itself).";
+      if (s !== "@" && (!SUB_RE.test(s) || s.split(".").some((l) => l.length > 63))) return "A subdomain is letters, digits and hyphens (up to 63 per label), such as mail or updates.";
+      return null;
+    };
+    show();
+  } else {
+    nameF = field({ label: "Domain", control: input({ placeholder: "mail.example.com", mono: true }), help: "A host in a zone of this Cloudflare account. A subdomain keeps your root domain’s mail untouched." });
+    nameOf = () => nameF.control.value.trim().toLowerCase();
+    nameF.validate = () => (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(nameOf()) ? null : "Enter a host name such as mail.example.com.");
+  }
   const preview = html`<button type="submit" class="btn btn-primary">Check records</button>`;
   const errSlot = html`<div class="hidden"></div>`;
   const form = html`<form class="stack" novalidate><div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta">Courier adds the records Cloudflare requires, verifies them, and sets the catch-all. Leaving keeps the stage reached.</span></div></div>${panel({ title: "Domain", body: html`<div class="stack">${nameF.el}${errSlot}<div class="row">${preview}</div></div>` })}</form>`;
@@ -32,8 +61,9 @@ export async function render(ctx) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     nameF.setError(null); errSlot.classList.add("hidden");
-    const name = nameF.control.value.trim().toLowerCase();
-    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(name)) { nameF.setError("Enter a host name such as mail.example.com."); return; }
+    const bad = nameF.validate();
+    if (bad) { nameF.setError(bad); return; }
+    const name = nameOf();
     preview.disabled = true; preview.setAttribute("aria-busy", "true"); preview.textContent = "Checking…";
     try {
       const { data } = await post("/api/domains", { name, preview: true });
@@ -68,12 +98,15 @@ async function resume(ctx, page, id) {
   const head = html`<div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta"><span class="mono">${d.name}</span> in zone <span class="mono">${d.zone}</span> · resumable: leaving keeps this stage</span></div><div class="page-actions"></div></div>`;
   const body = html`<div class="flow"></div>`;
   page.append(head, body);
-  let current = d.stage, failed = data.failed;
+  let current = d.stage, failed = data.failed, pending = data.pending ?? null;
   // After "Confirm drop" the probe runs from the queue (Cloudflare takes up to a minute to honour the drop flag; Courier
   // retries every 30 s) and a confirmed probe finishes the remaining stages on its own: follow it here instead of asking
   // for a reload. The poll stops when the route changes (ctx.signal) or the stage leaves drop_set.
-  let poll = null;
-  ctx.signal?.addEventListener("abort", () => clearTimeout(poll));
+  let poll = null, tick = null;
+  // When the current try was first seen: the countdown to the next one runs from there (the queue retries every
+  // pending.retry_in_s seconds).
+  let triesSeen = { tries: pending?.tries ?? 0, at: Date.now() };
+  ctx.signal?.addEventListener("abort", () => { clearTimeout(poll); clearInterval(tick); });
   const follow = () => {
     clearTimeout(poll);
     if (current !== "drop_set" || failed || ctx.signal?.aborted) return;
@@ -81,13 +114,19 @@ async function resume(ctx, page, id) {
       if (ctx.signal?.aborted) return;
       try {
         const { data: r } = await get(`/api/domains/${id}`);
-        if (r.domain.stage !== current || r.failed) { current = r.domain.stage; failed = r.failed ?? null; await render(); return; }
+        if (r.domain.stage !== current || r.failed || (r.pending?.tries ?? 0) !== (pending?.tries ?? 0)) {
+          if ((r.pending?.tries ?? 0) !== triesSeen.tries) triesSeen = { tries: r.pending?.tries ?? 0, at: Date.now() };
+          current = r.domain.stage; failed = r.failed ?? null; pending = r.pending ?? null; await rerender(); return; }
       } catch { /* next tick */ }
       follow();
     }, 5000);
   };
+  // A render that fails after the state moved on (records fetch down) is retried, so the page never strands on the old view.
+  const rerender = async () => { try { await render(); } catch { if (!ctx.signal?.aborted) poll = setTimeout(rerender, 5000); } };
   const render = async () => {
+    clearInterval(tick);
     const { data: rec } = await get(`/api/domains/${id}/records`);
+    if (ctx.signal?.aborted) return;
     const content = html`<div class="stack grow"></div>`;
     const next = html`<button type="button" class="btn btn-primary"></button>`;
     const stageIdx = STAGES.findIndex((s) => s.key === current);
@@ -98,7 +137,7 @@ async function resume(ctx, page, id) {
     const errSlot = html`<div class="hidden"></div>`;
     const run = async () => {
       next.disabled = true; next.setAttribute("aria-busy", "true"); next.textContent = `${next.textContent.replace(/…$/, "")}…`;
-      try { const { data: r } = await post(`/api/domains/${id}/stage`); current = r.domain.stage; failed = r.failed ?? null; await render(); }
+      try { const { data: r } = await post(`/api/domains/${id}/stage`); current = r.domain.stage; failed = r.failed ?? null; pending = r.pending ?? null; await render(); }
       catch (err) { next.disabled = false; next.removeAttribute("aria-busy"); next.textContent = "Try again"; mount(errSlot, errorBox(err)); errSlot.classList.remove("hidden"); }
     };
     next.addEventListener("click", run);
@@ -107,7 +146,25 @@ async function resume(ctx, page, id) {
     } else {
       content.append(dnsTable(rec.records, { domain: d.name, postAdd: current !== "created" }));
       if (current === "records_added" || current === "dns_ready") content.append(html`<span class="help">Cloudflare checks the records on its own schedule; verification can take a few minutes after the records resolve. Checked ${absUtc(rec.checked_at)}.</span>`);
-      if (current === "drop_set") content.append(html`<span class="help">Courier sends a probe to you and to a suppressed address and waits for Cloudflare to drop the second one. Cloudflare honours the setting up to a minute after it is turned on, so Courier keeps probing every 30 s (up to 10 tries); this page follows along, and once confirmed the remaining stages run on their own.</span>`);
+      // Probe retrying from the queue: show where it is and keep the button off, so nobody re-runs what is already running.
+      const waiting = current === "drop_set" && !failed && pending;
+      clearInterval(tick);
+      if (waiting) {
+        if (pending.tries !== triesSeen.tries) triesSeen = { tries: pending.tries, at: Date.now() };
+        // When the try ran (server time) when known, else when this page first saw it.
+        const ranAt = pending.last_at ? Math.min(Date.parse(pending.last_at), Date.now()) : triesSeen.at;
+        next.disabled = true; next.setAttribute("aria-busy", "true");
+        const left = html`<span></span>`;
+        const paint = () => {
+          const s = Math.max(0, Math.ceil((ranAt + pending.retry_in_s * 1000 - Date.now()) / 1000));
+          next.textContent = s ? `Next try in ${s} s` : "Checking…";
+          left.textContent = s ? `The next try is in ${s} s.` : "Checking now.";
+        };
+        paint(); tick = setInterval(paint, 1000);
+        // The live region says what changed once per try; the ticking seconds stay out of it.
+        content.append(html`<div class="note plain">${icon("progress")}<span><span role="status">Try ${pending.tries} of ${pending.max_tries}: Cloudflare hasn’t applied the drop setting yet; it usually takes one or two minutes.</span> <span aria-hidden="true">${left}</span> This page moves on by itself.</span></div>`);
+      }
+      if (current === "drop_set" && !waiting) content.append(html`<span class="help">Courier sends a probe to you and to a suppressed address and waits for Cloudflare to drop the second one. Cloudflare honours the setting up to a minute after it is turned on, so Courier keeps probing every 30 s (up to 10 tries); this page follows along, and once confirmed the remaining stages run on their own.</span>`);
       if (current === "dns_ready") content.append(html`<span class="help">Set catch-all makes Courier own the domain’s catch-all rule in Email Routing (action: drop) so inbound rules can be added later. Existing routing rules are kept.</span>`);
       content.append(errSlot, html`<div class="row" style="justify-content: flex-end">${next}</div>`);
     }

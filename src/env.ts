@@ -4,10 +4,15 @@ declare global {
   namespace Cloudflare {
     interface Env {
       ENCRYPTION_KEY: string;
+      /** Set once Cloudflare Access protects the dashboard. */
+      TEAM_DOMAIN?: string;
+      POLICY_AUD?: string;
       WORKER_NAME: string;
       PUBLIC_HOST?: string; // set only for a custom domain; otherwise Courier remembers the host it is opened on
       /** Proof of control for passkey registration without Access: set in the dashboard to the code the page shows. */
       CLAIM_CODE?: string;
+      /** Set by the OAuth installer for one call to /app/install/bootstrap, then deleted. */
+      INSTALL_SECRET?: string;
       /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "courier". */
       D1_DATABASE_NAME?: string;
     }

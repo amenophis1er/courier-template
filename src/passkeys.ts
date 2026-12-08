@@ -183,13 +183,43 @@ export async function claim(env: Env, req: Request, ip: string): Promise<Respons
   return Response.json({ ok: true, expires_in_s: TICKET_TTL_S }, { headers: { "Set-Cookie": setCookie(COOKIE.ticket, tk, TICKET_TTL_S, secure), "Cache-Control": "no-store" } });
 }
 
+/** The installer's enrollment ticket this browser holds, if any. */
+export async function enrollmentOf(env: Env, req: Request): Promise<boolean> {
+  return !!(await ticketOf(env, req))?.email && !(await authState(env)).owner_sub;
+}
+
 /** The browser's ticket, if live and its code not spent meanwhile (two browsers may have claimed the same typed code). */
-async function ticketOf(env: Env, req: Request): Promise<{ raw: string; code: string } | null> {
+async function ticketOf(env: Env, req: Request): Promise<{ raw: string; code: string; email?: string } | null> {
   const t = cookie(req, COOKIE.ticket);
   if (!t) return null;
-  const rec = await peekToken<{ code: string }>(env, "ticket", t);
+  const rec = await peekToken<{ code: string; email?: string }>(env, "ticket", t);
   if (!rec || (await isSpent(env, rec.code))) return null;
-  return { raw: t, code: rec.code };
+  return { raw: t, code: rec.code, ...(rec.email ? { email: rec.email } : {}) };
+}
+
+// ---- Enrollment from the OAuth installer ------------------------------------------------------------------------------
+
+/**
+ * The installer proved control of the account (it uploaded this Worker), so it gets the same thing a claim code gives:
+ * one ticket for the first registration. Its code is random and single-use like a claim code; the owner's email (from
+ * the Cloudflare sign-in) travels with it so the registration does not ask again.
+ */
+export async function issueEnrollment(env: Env, email: string): Promise<{ raw: string; expires_in_s: number }> {
+  const raw = token();
+  await putToken(env, "ticket", raw, { code: `enroll:${token()}`, ip: "installer", email }, TICKET_TTL_S);
+  return { raw, expires_in_s: TICKET_TTL_S };
+}
+
+/** The browser arrives from the installer with the enrollment ticket (a form POST, so it is not left in the URL). */
+export async function acceptEnrollment(env: Env, req: Request): Promise<Response> {
+  const form = await req.formData().catch(() => null);
+  const raw = String(form?.get("t") ?? "");
+  const rec = raw ? await peekToken<{ code: string }>(env, "ticket", raw) : null;
+  if (!rec || (await isSpent(env, rec.code)) || (await authState(env)).owner_sub) {
+    return new Response("This enrollment link expired or was used. Open the installer again, or use the sign-in page's recovery.", { status: 410, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+  }
+  const { secure } = rp(req, env);
+  return new Response(null, { status: 303, headers: { Location: "/app/enroll", "Set-Cookie": setCookie(COOKIE.ticket, raw, TICKET_TTL_S, secure), "Cache-Control": "no-store" } });
 }
 
 // ---- Sessions ---------------------------------------------------------------------------------------------------------------
@@ -240,7 +270,7 @@ const transportsOf = (r: PasskeyRow): AuthenticatorTransport[] | undefined => { 
  * owner (enabling the layered mode, or adding a passkey). `accessOwner` is the gate's verified owner identity when the
  * request passed Access, null otherwise.
  */
-export type RegisterGrant = { kind: "ticket"; raw: string; code: string } | { kind: "session"; owner_sub: string } | { kind: "access"; owner_sub: string; email: string };
+export type RegisterGrant = { kind: "ticket"; raw: string; code: string; email?: string } | { kind: "session"; owner_sub: string } | { kind: "access"; owner_sub: string; email: string };
 
 export async function registerGrant(env: Env, req: Request, accessOwner: Identity | null): Promise<RegisterGrant> {
   const st = await authState(env);
@@ -250,7 +280,9 @@ export async function registerGrant(env: Env, req: Request, accessOwner: Identit
   // and adding one must itself be behind a passkey session (or the claim code, for recovery).
   if (accessOwner && st.mode === "access") return { kind: "access", owner_sub: accessOwner.sub, email: accessOwner.email };
   const t = await ticketOf(env, req);
-  if (t) return { kind: "ticket", ...t };
+  // An installer enrollment ticket (it carries the email) opens only the first registration: once an owner exists,
+  // any other ticket the installer issued (a retried bootstrap) is worthless.
+  if (t && !(t.email && st.owner_sub)) return { kind: "ticket", ...t };
   throw new HttpError(401, "registration_closed", "Registration needs the claim code (a fresh install or recovery), a signed-in session, or the Access owner.");
 }
 
@@ -283,7 +315,7 @@ export async function registerVerify(env: Env, req: Request, grant: RegisterGran
   sameOrigin(req, env);
   const body = await readJson(req);
   const name = (str(body, "name", { max: 60 }) ?? "").trim() || "Passkey";
-  const email = (str(body, "email", { max: 254 }) ?? "").trim().toLowerCase();
+  const email = ((str(body, "email", { max: 254 }) ?? "").trim() || (grant.kind === "ticket" ? grant.email ?? "" : "")).toLowerCase();
   const response = body.response as RegistrationResponseJSON | undefined;
   if (!response || typeof response !== "object") throw new HttpError(422, "validation_error", "response (the registration result) is required.");
   const { rpID, origin, secure } = rp(req, env);
@@ -447,5 +479,5 @@ export async function publicState(env: Env, req: Request, accessOwner: Identity 
   const s = await sessionOf(env, req);
   const { rpID } = rp(req, env);
   const here = st.owner_sub ? (await env.DB.prepare("SELECT count(*) AS n FROM passkeys WHERE owner_sub = ?1 AND rp_id = ?2").bind(st.owner_sub, rpID).first<{ n: number }>())?.n ?? 0 : 0;
-  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ticket: !!(await ticketOf(env, req)), version: env.COURIER_VERSION };
+  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ...(await (async () => { const t = await ticketOf(env, req); return { ticket: !!t, ...(t?.email && !st.owner_sub ? { enroll_email: t.email } : {}) }; })()), version: env.COURIER_VERSION };
 }

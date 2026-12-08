@@ -193,21 +193,48 @@ export async function render(ctx) {
     return about;
   };
   const uninstallPanel = () => {
-    // Uninstall (README "Uninstall") with this install's names; nothing here is automated.
+    // Uninstall. Made by the OAuth installer: one sign-in on the installer removes it. Made with the deploy button:
+    // the README checklist with this install's names, ending with the GitHub copy of courier-template.
     const u = s.uninstall;
     const mono = (x) => html`<span class="mono">${x}</span>`;
+    const domainsStep = () => html`<li>Remove every domain in Courier: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>`;
+    if (u.installer) {
+      const href = `${u.uninstall_url}${u.account_id ? `?account=${encodeURIComponent(u.account_id)}` : ""}`;
+      const go = u.domains_left
+        ? html`<button type="button" class="btn" disabled title="Remove the domains first.">Uninstall with Cloudflare</button>`
+        : html`<a class="btn btn-danger" href="${href}" target="_blank" rel="noopener">Uninstall with Cloudflare</a>`;
+      return panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
+        <p class="text-2">The installer made this Courier, and removes it the same way: sign in with Cloudflare once and it deletes Courier's token, Worker, queues, database, KV and bucket, then revokes the sign-in. Courier's own token cannot do this, by design.</p>
+        <ol class="inter-steps">
+          ${domainsStep()}
+          <li>Uninstall: it shows exactly what goes and asks you to confirm. Nothing else on the account is touched.</li>
+        </ol>
+        <div class="row">${go}</div>
+      </div>` });
+    }
     const queues = html`<span></span>`;
     u.queues.forEach((qn, i) => queues.append(i ? ", " : "", mono(qn)));
+    // Deploy-button install: the installer's page removes the Cloudflare side too; tokens and GitHub stay manual.
+    const dhref = `${u.uninstall_url}?${new URLSearchParams({ ...(u.account_id ? { account: u.account_id } : {}), ...(u.worker_known ? { worker: u.worker_name } : {}) })}`;
+    const dgo = u.domains_left
+      ? html`<button type="button" class="btn" disabled title="Remove the domains first.">Uninstall with Cloudflare</button>`
+      : html`<a class="btn btn-danger" href="${dhref}" target="_blank" rel="noopener">Uninstall with Cloudflare</a>`;
     const uninstall = panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
-      <p class="text-2">Courier cannot delete its own Worker or database, and its token reaches only email, DNS and a few reads. In this order:</p>
+      <p class="text-2">Courier's own token cannot delete its Worker or database, by design. Remove the domains, then sign in with Cloudflare once on Courier's uninstall page: it deletes the Worker ${mono(u.worker_name)}, its queues, database, KV, bucket and Access application, and lists what is left for you:</p>
       <ol class="inter-steps">
-        <li>Remove every domain in Courier: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>
-        <li>In Cloudflare Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
-        <li>Revoke the API token Courier used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}: Cloudflare profile › API Tokens.</li>
-        <li>Delete the Worker ${mono(u.worker_name)}, the D1 database ${mono(u.d1)}, the KV namespace ${mono(u.kv)}, the R2 bucket ${mono(u.r2)} and the queues ${queues}.</li>
-        <li>Delete the GitHub repository the deploy button created, if you no longer want it.</li>
+        ${domainsStep()}
+        <li>Uninstall with Cloudflare: it shows exactly what goes and asks you to type ${mono(u.worker_name)} to confirm.</li>
+        <li>Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Courier's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} and ${mono(`${u.worker_name} build token`)} (Cloudflare profile › API Tokens), and your GitHub copy of <span class="mono">courier-template</span> (usually ${mono(`github.com/<you>/${u.worker_name}`)}: Settings › Danger Zone › Delete this repository).</li>
       </ol>
-      <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span>
+      <div class="row">${dgo}</div>
+      <details><summary class="text-2">Or entirely by hand</summary><ol class="inter-steps">
+        ${domainsStep()}
+        <li>In Cloudflare Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
+        <li>Revoke the API tokens: the one Courier used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
+        <li>Delete the Worker ${mono(u.worker_name)}, the D1 database ${mono(u.d1)}, the KV namespace ${mono(u.kv)}, the R2 bucket ${mono(u.r2)} and the queues ${queues}.</li>
+        <li>On GitHub, delete your copy of <span class="mono">courier-template</span> that the deploy button created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
+      </ol>
+      <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span></details>
     </div>` });
     return uninstall;
   };

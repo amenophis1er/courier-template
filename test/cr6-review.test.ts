@@ -286,6 +286,14 @@ describe("queue.ts survivors", () => {
     expect(j).toMatchObject({ acked: false, retried: true });
   });
 
+  it("Q5: queues renamed by the deploy form dispatch by kind, and dead letters keep the real queue's name", async () => {
+    const bad = fakeMessage({} as never);
+    await queue({ queue: "courier-acme-jobs", messages: [bad], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+    expect(bad.acked).toBe(true);
+    const dl = await E.DB.prepare("SELECT queue FROM dead_letters ORDER BY rowid DESC").first<any>();
+    expect(dl.queue).toBe("courier-acme-jobs");
+  });
+
   it("Q4: DLQ batches are recorded under the source queue's name, with the app id, and acked", async () => {
     const m = fakeMessage({ kind: "webhook.deliver", delivery_id: "dl_x", app_id: appId });
     (m as any).attempts = 3;

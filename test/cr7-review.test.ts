@@ -579,8 +579,10 @@ describe("sync", () => {
     // No dns/status read for a domain parked at records_added (nothing to verify yet).
     expect(cf.calls.filter((c) => c.path.endsWith("/dns/status"))).toHaveLength(0);
     expect((await stage(id)).body.domain.stage).toBe("dns_ready");
-    // Resumed and mid-way (verified, not yet sendable) is not a failure: the alert resolves at once.
-    expect(await sync(E)).toMatchObject({ alerts_opened: 0, alerts_resolved: 1 });
+    // Resumed and mid-way (verified, not yet sendable) is not a failure: the successful stage resolves the alert at
+    // once, so the next sync neither reopens nor has anything left to resolve.
+    expect((await alerts()).body.alerts).toEqual([]);
+    expect(await sync(E)).toMatchObject({ alerts_opened: 0, alerts_resolved: 0 });
     expect((await alerts()).body.alerts).toEqual([]);
     confirmSend();
     for (let i = 0; i < 4; i++) await stage(id);

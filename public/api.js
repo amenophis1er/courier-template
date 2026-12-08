@@ -48,6 +48,7 @@ export async function request(method, path, body) {
   }
   if (!res.ok) {
     const err = new ApiError(res.status, data?.name ?? `http_${res.status}`, data?.message ?? `Request failed (${res.status}).`, requestId);
+    if (data?.details && typeof data.details === "object") err.details = data.details;
     if ((res.status === 401 && /^access_/.test(err.name)) || (res.status === 401 && err.name === "session_required") || (res.status === 403 && err.name === "not_owner") || (res.status === 503 && err.name === "owner_inconsistent")) {
       onAuthError?.(err);
     }

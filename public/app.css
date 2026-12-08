@@ -30,6 +30,10 @@ ul.plain, ol.plain { list-style: none; margin: 0; padding: 0; }
 .btn-xs { width: 24px; height: 24px; padding: 0; }
 .btn-28 { width: 28px; height: 28px; padding: 0; }
 .btn[aria-busy="true"] { cursor: progress; }
+/* A busy button shows a small spinner before its label. */
+.btn[aria-busy="true"]::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: btn-spin .8s linear infinite; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn[aria-busy="true"]::before { animation-duration: 2.4s; } }
 .btn.is-copied { color: var(--tone-good-fg); }
 a.btn { text-decoration: none; }
 a.btn:hover { color: var(--c-text); }
@@ -77,8 +81,9 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .cur { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .top-right { display: flex; align-items: center; gap: 16px; }
-.who { display: flex; flex-direction: column; align-items: flex-end; line-height: 16px; }
-.who span:first-child { font-size: 13px; line-height: 20px; }
+.who { display: flex; align-items: baseline; gap: 6px; line-height: 20px; white-space: nowrap; }
+.who span:first-child { font-size: 13px; }
+.who .meta { font-size: 12px; }
 .menu-btn { display: none; }
 .content { padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
 /* A rule removed in a staged edit, kept visible until Save. */
@@ -314,6 +319,12 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .outcome-head { display: flex; align-items: flex-start; }
 .outcome-btn { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 16px 240px minmax(0, 1fr) 88px 200px; gap: 16px; align-items: start; padding: 12px 8px 12px 12px; background: transparent; border: 0; text-align: left; color: inherit; cursor: pointer; }
 .outcome-btn .chev { display: flex; padding-top: 2px; color: var(--c-text-meta); }
+/* The five-column row needs about 720px: in a narrower container (the setup wizard's panel) it stacks like the narrow layout. */
+.outcome { container-type: inline-size; }
+@container (max-width: 720px) {
+  .outcome-btn { grid-template-columns: 16px minmax(0, 1fr); }
+  .outcome-btn .c3, .outcome-btn .c4, .outcome-btn .c5 { grid-column: 2; }
+}
 .outcome-btn[aria-expanded="true"] .chev svg { transform: rotate(90deg); }
 .outcome-btn .addr { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
 .fieldtag { font-size: 12px; line-height: 16px; color: var(--c-text-meta); font-family: var(--font-mono); border: 1px solid var(--c-border); border-radius: 2px; padding: 0 4px; }

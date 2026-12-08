@@ -621,3 +621,35 @@ describe("verification round (removal fence, lock lease, catch-all re-read, sibl
     expect((await row(id2))).toMatchObject({ sending_state: "pending", sending_reason: null });
   });
 });
+
+describe("Workers Free plan (10208, seen on the first fresh-account install)", () => {
+  it("the probe stops on the first refusal with the upgrade reason, and queues no further try", async () => {
+    const id = await created();
+    await stage(id); await stage(id);
+    cf.send = () => ({ status: 403, errors: [{ code: 10208, message: "email.sending.error.email.recipient_plan_restricted" }] });
+    const r = await runProbe(E, id, { fromQueue: true, tryNo: 1 });
+    expect(r).toBe("failed");
+    const d = await row(id);
+    expect(d.onboarding_stage).toBe("failed");
+    expect(d.onboarding_failed_stage).toBe("drop_confirmed");
+    expect(d.onboarding_error).toMatch(/Workers Free plan.*Workers Paid/);
+    expect(JSON.parse(d.probe_json).tries).toBe(1);
+    expect(cf.calls.filter((c) => c.path.endsWith("/email/sending/send"))).toHaveLength(1);
+  });
+});
+
+describe("the onboarding alert clears when the domain recovers (seen on 8 Dec 2026)", () => {
+  it("a Resume that confirms the drop resolves the domain_failed alert at once, without waiting for sync", async () => {
+    const { openAlert } = await import("../src/alerts");
+    const id = await created();
+    await stage(id); await stage(id);
+    cf.send = () => ({ status: 403, errors: [{ code: 10208, message: "email.sending.error.email.recipient_plan_restricted" }] });
+    await runProbe(E, id, { fromQueue: true, tryNo: 1 });
+    await openAlert(E, "domain_failed", id, { domain: "mail.example.com", failed_stage: "drop_confirmed", error: "plan" });
+    expect((await alerts()).some((a) => a.kind === "domain_failed")).toBe(true);
+    confirmSend();
+    const r = await stage(id);
+    expect(r.body.domain.stage).toBe("drop_confirmed");
+    expect((await alerts()).some((a) => a.kind === "domain_failed")).toBe(false);
+  });
+});

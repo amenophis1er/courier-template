@@ -1,6 +1,6 @@
 import { workerName } from "./attlinks";
 import type { Env } from "./env";
-import { cfCall, CfError, CfTransportError } from "./cf";
+import { cfCall, CfError, CfTransportError, PLAN_RESTRICTED, PLAN_RESTRICTED_TEXT } from "./cf";
 import { getCredentials } from "./token";
 import { HttpError } from "./http";
 import { newId, nowIso, plusMs, attemptId } from "./ids";
@@ -84,6 +84,7 @@ const isSendable = (r: DomainRow) => !r.removed_at && r.sending_state === "verif
 
 /** Error text for a failed stage: Cloudflare's code and message, never its whole body. */
 export function describe(e: unknown): string {
+  if (e instanceof CfError && e.code === PLAN_RESTRICTED) return PLAN_RESTRICTED_TEXT;
   if (e instanceof CfError) return `Cloudflare API ${e.status}${e.code ? ` (${e.code})` : ""}: ${e.message}`.slice(0, 1024);
   if (e instanceof CfTransportError) return `Cloudflare API unreachable: ${e.message}`.slice(0, 1024);
   if (e instanceof HttpError) return e.message;
@@ -392,10 +393,10 @@ export interface StageOut { domain: DomainView; records: RecordView[]; stages: t
 /** The probe is still being retried by the queue: not a failure, and not something to re-run by hand. Cloudflare usually refuses sends from a sending domain for its first minute. */
 function pendingProbe(r: DomainRow) {
   if (r.onboarding_stage !== "drop_set" || !r.probe_json) return null;
-  let p: { tries?: number; last?: string; confirmed_at?: string };
+  let p: { tries?: number; last?: string; confirmed_at?: string; at?: string };
   try { p = JSON.parse(r.probe_json); } catch { return null; }
   if (p.confirmed_at || !p.tries) return null;
-  return { key: "drop_confirmed" as const, tries: p.tries, max_tries: PROBE_MAX_TRIES, last: p.last ?? "", retry_in_s: PROBE_RETRY_S, note: `The confirmation send is retried automatically every ${PROBE_RETRY_S} s, up to ${PROBE_MAX_TRIES} times: Cloudflare often refuses mail from a sending domain in its first minute. Check the domain again in a minute rather than re-running the stage.` };
+  return { key: "drop_confirmed" as const, tries: p.tries, max_tries: PROBE_MAX_TRIES, last: p.last ?? "", last_at: p.at ?? null, retry_in_s: PROBE_RETRY_S, note: `The confirmation send is retried automatically every ${PROBE_RETRY_S} s, up to ${PROBE_MAX_TRIES} times: Cloudflare often refuses mail from a sending domain in its first minute. Check the domain again in a minute rather than re-running the stage.` };
 }
 
 async function out(env: Env, id: string): Promise<StageOut> {
@@ -438,6 +439,8 @@ export async function runStage(env: Env, id: string, actor: Actor | null, force?
     }
     const ok = target === "drop_confirmed" ? probeResult === "confirmed" : true;
     await env.DB.batch([auditStatement(env, who, "domain.stage", id, { stage: target, ok, ...(probeResult ? { probe: probeResult } : {}) }, ip)]);
+    // A stage that succeeds after a failure: the onboarding alert is stale now, not at the next sync.
+    if (ok) await resolveAlert(env, "domain_failed", id);
   } catch (e) {
     if (e instanceof StageConflict) { await unlock(env, id, token); return out(env, id); }
     const error = describe(e);
@@ -601,7 +604,7 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
   if (opts.fromQueue && opts.tryNo !== undefined && opts.tryNo <= p.tries) {
     // A replayed message, or a try the button already ran: keep the chain alive if nothing later is queued.
     if (r.onboarding_stage === "drop_set" && p.last !== "sending" && p.tries < PROBE_MAX_TRIES && (p.next_try ?? 0) <= p.tries) {
-      try { await write(env, id, { probe_json: JSON.stringify({ ...p, next_try: p.tries + 1 }) }, [], { expect: { probe_json: r.probe_json } }); await enqueueProbe(env, id, p.tries + 1); } catch (e) { if (!(e instanceof StageConflict)) throw e; }
+      try { await write(env, id, { probe_json: JSON.stringify({ ...p, next_try: p.tries + 1, at: nowIso() }) }, [], { expect: { probe_json: r.probe_json } }); await enqueueProbe(env, id, p.tries + 1); } catch (e) { if (!(e instanceof StageConflict)) throw e; }
     }
     return "skipped";
   }
@@ -626,7 +629,7 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
   const subject = `Courier: suppression check for ${r.name}`;
   let result: SendResult | null = null; let last: string;
   let state: "sent" | "partial" | "failed" | "unknown" = "unknown"; let cfCode: string | null = null; let responseJson: string | null = null;
-  let confirmed = false;
+  let confirmed = false; let planRestricted = false;
   try {
     const res = await cfCall<SendResult>(env, "POST", "/accounts/{account_id}/email/sending/send", {
       from: { address: from, name: "Courier" }, to: [{ address: owner }, { address: probeTo }], subject,
@@ -643,13 +646,18 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
     // Only Cloudflare's answer is a probe outcome; anything else (storage, a bug) propagates with the try claimed.
     if (!(e instanceof CfError) && !(e instanceof CfTransportError)) throw e;
     last = describe(e);
-    if (e instanceof CfError) { state = e.status >= 500 ? "unknown" : "failed"; cfCode = e.code !== null ? String(e.code) : null; responseJson = e.bodyText.slice(0, 16384); }
+    if (e instanceof CfError) { state = e.status >= 500 ? "unknown" : "failed"; cfCode = e.code !== null ? String(e.code) : null; responseJson = e.bodyText.slice(0, 16384); planRestricted = e.code === PLAN_RESTRICTED; }
   }
   await recordProbeAttempt(env, { aid, r, from, subject, owner, probeTo, now, state, result, responseJson, reason: result ? null : last, cfCode });
   const expect = { probe_json: claimJson };
   if (confirmed) {
     await write(env, r.id, { drop_suppressed_confirmed_at: now, onboarding_stage: "drop_confirmed", onboarding_error: null, onboarding_failed_stage: null, probe_json: JSON.stringify({ tries, last, confirmed_at: now }) }, [], { expect, unlock: opts.locked ? r.stage_lock_token : null });
     return "confirmed";
+  }
+  if (planRestricted) {
+    // Retrying cannot help until the plan changes: park now with the reason; Retry after upgrading starts a fresh probe.
+    await write(env, r.id, { onboarding_stage: "failed", onboarding_failed_stage: "drop_confirmed", onboarding_error: PLAN_RESTRICTED_TEXT, probe_json: JSON.stringify({ tries, last }) }, [], { expect, unlock: opts.locked ? r.stage_lock_token : null });
+    return "failed";
   }
   if (tries >= PROBE_MAX_TRIES) {
     await write(env, r.id, { onboarding_stage: "failed", onboarding_failed_stage: "drop_confirmed", onboarding_error: `Suppression handling not confirmed after ${tries} probes. Last: ${last}`, probe_json: JSON.stringify({ tries, last }) }, [], { expect, unlock: opts.locked ? r.stage_lock_token : null });
@@ -685,11 +693,30 @@ interface Subscription { id: string; name?: string; enabled?: boolean | string; 
 const truthy = (v: boolean | string | undefined) => v === true || v === "true";
 export const subscriptionHealthy = (s: Subscription | undefined | null) => !!s && EVENT_TYPES.every((t) => (s.events ?? []).includes(t)) && (s.enabled === undefined || truthy(s.enabled));
 
-/** The account's subscriptions into the courier-events queue (all pages). Throws queue_missing when the queue is gone. */
+export interface QueueRow { queue_id: string; queue_name: string; consumers?: { script?: string; script_name?: string; service?: string }[] }
+/**
+ * Courier's events queue. The deploy form prefixes resource names with the project's (`courier-acme-events`), so the
+ * name alone is not enough: the queue this Worker consumes whose name ends in "events" (not a dead-letter queue), else
+ * the template's name.
+ */
+export function pickEventsQueue(queues: QueueRow[], worker: string | string[]): QueueRow | undefined {
+  const names = new Set((Array.isArray(worker) ? worker : [worker]).filter(Boolean));
+  const mine = queues.filter((q) => (q.consumers ?? []).some((c) => names.has(c.script ?? c.script_name ?? c.service ?? "")) && /(^|-)events$/.test(q.queue_name));
+  return mine.find((q) => q.queue_name === EVENTS_QUEUE) ?? mine[0] ?? queues.find((q) => q.queue_name === EVENTS_QUEUE);
+}
+/** The names this Worker may run under: the learnt one, the variable (the deploy form sets it to the project name) and the
+ *  database's (the same prefix), so a Worker only ever opened on a custom domain still finds its queue. */
+export async function ownNames(env: Env): Promise<string[]> {
+  return [...new Set([await workerName(env), env.WORKER_NAME, env.D1_DATABASE_NAME].filter((x): x is string => !!x))];
+}
+async function eventsQueue(env: Env): Promise<QueueRow | undefined> {
+  return pickEventsQueue(await cfPages<QueueRow>(env, `/accounts/{account_id}/queues`), await ownNames(env));
+}
+
+/** The account's subscriptions into Courier's events queue (all pages). Throws queue_missing when the queue is gone. */
 export async function listEventSubscriptions(env: Env): Promise<Subscription[]> {
-  const queues = await cfPages<{ queue_id: string; queue_name: string }>(env, `/accounts/{account_id}/queues`);
-  const q = queues.find((x) => x.queue_name === EVENTS_QUEUE);
-  if (!q) throw new HttpError(409, "queue_missing", `Queue ${EVENTS_QUEUE} does not exist on the account. Run wrangler deploy, then resume.`);
+  const q = await eventsQueue(env);
+  if (!q) throw new HttpError(409, "queue_missing", `Courier's events queue (${EVENTS_QUEUE}, or the one this Worker consumes) does not exist on the account. Deploy the Worker again, then resume.`);
   const subs = await cfPages<Subscription>(env, `/accounts/{account_id}/event_subscriptions/subscriptions?queue_id=${encodeURIComponent(q.queue_id)}`);
   return subs.map((s) => ({ ...s, _queue: q.queue_id })) as (Subscription & { _queue: string })[];
 }
@@ -697,7 +724,7 @@ export async function listEventSubscriptions(env: Env): Promise<Subscription[]> 
 /** Stage subscribed: the domain's Email Sending events into the courier-events queue (one subscription per domain). */
 async function subscribe(env: Env, r: DomainRow) {
   const subs = (await listEventSubscriptions(env)) as (Subscription & { _queue?: string })[];
-  const queueId = subs[0]?._queue ?? (await cfPages<{ queue_id: string; queue_name: string }>(env, `/accounts/{account_id}/queues`)).find((x) => x.queue_name === EVENTS_QUEUE)!.queue_id;
+  const queueId = subs[0]?._queue ?? (await eventsQueue(env))!.queue_id;
   const own = owned(r);
   let found = subs.find((s) => s.id === r.event_subscription_id) ?? subs.find((s) => s.source?.type === "email.sending" && s.source.domain?.toLowerCase() === r.name);
   if (found && !subscriptionHealthy(found)) {

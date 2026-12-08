@@ -44,7 +44,7 @@ beforeEach(async () => {
 describe("fresh install without Access (mode undecided)", () => {
   it("serves the install page, the public state, and the auth helper; refuses the API", async () => {
     const b = browser(fresh());
-    expect((await b.req("GET", "/app/")).text).toContain("Or protect it with a passkey");
+    expect((await b.req("GET", "/app/")).text).toContain("How should the dashboard be protected?");
     const st = await b.req("GET", "/app/auth/state");
     expect(st.json).toMatchObject({ mode: null, access_configured: false, has_owner: false, logged_in: false, host: "courier.x.workers.dev" });
     expect(st.json).not.toHaveProperty("claim_code_set");

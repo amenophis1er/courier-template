@@ -42,7 +42,7 @@ const STEP_PERMISSION: Record<InstallStep, string | undefined> = {
 };
 
 export class InstallError extends HttpError {
-  constructor(status: number, name: string, message: string, public failure: InstallFailure) { super(status, name, message); }
+  constructor(status: number, name: string, message: string, public failure: InstallFailure, details?: Record<string, unknown>) { super(status, name, message, {}, details); }
 }
 
 const MANUAL = " The three steps by hand still work.";
@@ -110,7 +110,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
   // 1. The token: valid, active, one account.
   let account, call;
   try { ({ account, call } = await resolveToken(env, token, wanted, host)); }
-  catch (e) { if (e instanceof HttpError) throw new InstallError(e.statusCode, e.name, redact(e.message), { step: "token" }); throw e; }
+  catch (e) { if (e instanceof HttpError) throw new InstallError(e.statusCode, e.name, redact(e.message), { step: "token" }, e.details); throw e; }
   // Redaction comes before truncation, so a token straddling the cut cannot leave a prefix behind.
   const why = (e: unknown) => redact(describe(e)).slice(0, 600);
   const fail = (step: InstallStep, e: unknown, known: Partial<InstallFailure> = {}): never => {
@@ -217,7 +217,7 @@ export async function handleInstallAccess(env: Env, req: Request, host: string, 
   try {
     return Response.json(await setUpAccess(env, body, host, ip));
   } catch (e) {
-    if (e instanceof InstallError) return Response.json({ statusCode: e.statusCode, name: e.name, message: redact(e.message), failure: e.failure }, { status: e.statusCode });
+    if (e instanceof InstallError) return Response.json({ statusCode: e.statusCode, name: e.name, message: redact(e.message), failure: e.failure, ...(e.details ? { details: e.details } : {}) }, { status: e.statusCode });
     if (e instanceof HttpError) throw new HttpError(e.statusCode, e.name, redact(e.message));
     throw e;
   }

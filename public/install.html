@@ -38,12 +38,20 @@
   .hidden { display: none; }
   .form { display: grid; gap: 10px; margin-top: 12px; max-width: 460px; }
   .form label { font-size: 13px; color: var(--meta); }
-  .form input { font: inherit; width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .form input, .form select { font: inherit; width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
   .form button { margin-top: 0; justify-self: start; }
   button[disabled] { opacity: .6; cursor: default; }
   .auto { border-color: var(--accent); }
   .err { color: var(--bad); }
   .good { color: var(--good); }
+  .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 16px; border: 0; padding: 0; }
+  @media (max-width: 560px) { .choice { grid-template-columns: 1fr; } }
+  .choice legend { margin-bottom: 8px; }
+  .choice label { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .choice label:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .choice input { margin: 0; accent-color: var(--accent); }
+  .choice b { font-weight: 600; }
+  .choice .meta { grid-column: 2; }
 </style>
 </head>
 <body>
@@ -52,6 +60,13 @@
   <p class="lead">The Worker is deployed. Protect the dashboard with Cloudflare Access (one token, or three steps) or with a passkey; after that this address opens Courier.</p>
   <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
 
+  <fieldset class="choice" id="choice">
+    <legend class="meta">How should the dashboard be protected?</legend>
+    <label><input type="radio" name="how" value="pk"><b>A passkey</b><span class="meta">Touch ID, Windows Hello, a security key or a password manager. Nothing to set up in Zero Trust.</span></label>
+    <label><input type="radio" name="how" value="access"><b>Cloudflare Access</b><span class="meta">Single sign-on, device rules and more users. Needs Zero Trust (free plan) and one token.</span></label>
+  </fieldset>
+
+  <div id="opt-access" class="hidden">
   <section class="step auto" id="auto">
     <span class="n">★</span>
     <h2>Let Courier set it up</h2>
@@ -61,7 +76,7 @@
       <form id="form" class="form" autocomplete="off">
         <label>Your email<br><input id="email" type="email" required placeholder="you@example.com" autocomplete="email"></label>
         <label>API token<br><input id="token" type="password" required minlength="20" autocomplete="off" spellcheck="false"></label>
-        <label id="acctrow" class="hidden">Account id<br><input id="account" type="text" placeholder="32 hex characters" autocomplete="off"></label>
+        <label id="acctrow" class="hidden">Account (this token reaches several)<br><select id="account"><option value="">Choose…</option></select></label>
         <button type="submit" id="go" style="margin-top: 6px">Set up Access</button>
       </form>
       <p class="meta" id="result" style="margin-top: 10px"></p>
@@ -69,31 +84,7 @@
     </div>
   </section>
 
-  <section class="step" id="pk">
-    <span class="n">⚿</span>
-    <h2>Or protect it with a passkey, without Zero Trust</h2>
-    <div>
-      <p>No Access application: you sign in to <code class="hostc">…</code> with a passkey (Touch ID, Windows Hello, a security key, a password manager). To prove you control this Worker, set its variable <code>CLAIM_CODE</code> to the code Courier shows you, then register. <span class="meta">Access brings single sign-on, device rules and extra users without code; a passkey brings nothing to manage. Both can be layered later from Settings.</span></p>
-      <form id="pkform" class="form" autocomplete="off">
-        <label>Your email <span class="meta">(where alerts go)</span><br><input id="pkemail" type="email" required placeholder="you@example.com" autocomplete="email"></label>
-        <button type="button" id="getcode" style="margin-top: 6px">Get a claim code</button>
-        <div id="codebox" class="hidden">
-          <div class="code" id="code" style="font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all">…</div>
-          <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 14px">
-            <li>Cloudflare dashboard → Workers &amp; Pages → <b class="wname">courier</b> → Settings → Variables and Secrets</li>
-            <li>Add a variable named <code>CLAIM_CODE</code> with that code as its value, then <b>Deploy</b></li>
-            <li>Return here and press the button. <span class="meta">The code is for this browser and lasts an hour.</span></li>
-          </ol>
-          <label style="margin-top: 10px">Name for this passkey<br><input id="pkname" placeholder="This laptop" maxlength="60"></label>
-          <button type="submit" id="pkgo" style="margin-top: 8px">I set CLAIM_CODE: create my passkey</button>
-        </div>
-        <details style="font-size: 13px"><summary class="meta" style="cursor: pointer">Set CLAIM_CODE at deploy already? Type it instead</summary><label style="margin-top: 6px">CLAIM_CODE<br><input id="typed" placeholder="XXXX-XXXX-XXXX" autocomplete="off"></label><button type="button" id="typedgo" style="margin-top: 8px">Use this code</button></details>
-      </form>
-      <p class="meta" id="pkresult" style="margin-top: 10px"></p>
-    </div>
-  </section>
-
-  <p class="lead" style="margin: 18px 0 10px; font-size: 14px">Or do the three steps for Access by hand:</p>
+  <details id="byhand" style="margin: 18px 0 10px"><summary class="lead" style="font-size: 14px; cursor: pointer">Or do the three steps by hand</summary>
 
   <section class="step">
     <span class="n">1</span>
@@ -133,6 +124,34 @@
       <p class="meta">Secrets take effect at once and survive later deploys. From a terminal, <code>wrangler secret put POLICY_AUD</code> does the same.</p>
     </div>
   </section>
+  </details>
+  </div>
+
+  <div id="opt-pk" class="hidden">
+  <section class="step" id="pk">
+    <span class="n">⚿</span>
+    <h2>Protect it with a passkey</h2>
+    <div>
+      <p>No Access application: you sign in to <code class="hostc">…</code> with a passkey (Touch ID, Windows Hello, a security key, a password manager). To prove you control this Worker, set its variable <code>CLAIM_CODE</code> to the code Courier shows you, then register. <span class="meta">Access brings single sign-on, device rules and extra users without code; a passkey brings nothing to manage. Both can be layered later from Settings.</span></p>
+      <form id="pkform" class="form" autocomplete="off">
+        <label>Your email <span class="meta">(where alerts go)</span><br><input id="pkemail" type="email" required placeholder="you@example.com" autocomplete="email"></label>
+        <button type="button" id="getcode" style="margin-top: 6px">Get a claim code</button>
+        <div id="codebox" class="hidden">
+          <div class="code" id="code" style="font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all">…</div>
+          <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 14px">
+            <li>Cloudflare dashboard → Workers &amp; Pages → <b class="wname">courier</b> → Settings → Variables and Secrets</li>
+            <li>Add a variable named <code>CLAIM_CODE</code> with that code as its value, then <b>Deploy</b></li>
+            <li>Return here and press the button. <span class="meta">The code is for this browser and lasts an hour.</span></li>
+          </ol>
+          <label style="margin-top: 10px">Name for this passkey<br><input id="pkname" placeholder="This laptop" maxlength="60"></label>
+          <button type="submit" id="pkgo" style="margin-top: 8px">I set CLAIM_CODE: create my passkey</button>
+        </div>
+        <details style="font-size: 13px"><summary class="meta" style="cursor: pointer">Set CLAIM_CODE at deploy already? Type it instead</summary><label style="margin-top: 6px">CLAIM_CODE<br><input id="typed" placeholder="XXXX-XXXX-XXXX" autocomplete="off"></label><button type="button" id="typedgo" style="margin-top: 8px">Use this code</button></details>
+      </form>
+      <p class="meta" id="pkresult" style="margin-top: 10px"></p>
+    </div>
+  </section>
+  </div>
 
   <section class="step" id="pf">
     <span class="n">✓</span>
@@ -143,11 +162,21 @@
     </div>
   </section>
 
-  <button type="button" id="again">I set the secrets, open Courier</button>
+  <button type="button" id="again" class="hidden">I set the secrets, open Courier</button>
   <p class="meta" id="note" style="margin-top: 10px"></p>
 </main>
 <script>
   const el = (id) => document.getElementById(id);
+  // One way to protect the dashboard at a time: the choice shows only that option's steps (remembered for this tab).
+  function choose(how) {
+    for (const r of document.querySelectorAll('input[name="how"]')) r.checked = r.value === how;
+    el("opt-access").classList.toggle("hidden", how !== "access");
+    el("opt-pk").classList.toggle("hidden", how !== "pk");
+    el("again").classList.toggle("hidden", how !== "access");
+    if (how) sessionStorage.setItem("courier-install-how", how);
+  }
+  for (const r of document.querySelectorAll('input[name="how"]')) r.addEventListener("change", () => choose(r.value));
+  choose(sessionStorage.getItem("courier-install-how") || "");
   // Three answers are possible from /app/install.json: JSON with checks (secrets not set yet: stay here), JSON
   // access_required (secrets set, Access not in front yet), or a redirect to the Access login / a network error
   // because of it (Access is on: go to /app/, which now gates everything).
@@ -164,7 +193,7 @@
   async function load() {
     const st = await state();
     if (st.kind === "protected") { location.replace("/app/"); return; }
-    if (st.kind === "secrets_only") { el("auto").classList.add("hidden"); el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
+    if (st.kind === "secrets_only") { choose("access"); el("auto").classList.add("hidden"); el("byhand").open = true; el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
     const d = st.d;
     el("host").textContent = d.host; el("host2").textContent = d.host; el("wname").textContent = d.worker_name;
     for (const h of document.querySelectorAll(".hostc")) h.textContent = d.host;
@@ -195,16 +224,21 @@
     ev.preventDefault();
     const out = el("result"); out.className = "meta"; out.textContent = "Setting up… this takes a few seconds."; el("go").disabled = true; showKnown({});
     const body = { email: el("email").value.trim(), token: el("token").value.trim() };
-    if (el("account").value.trim()) body.account_id = el("account").value.trim();
+    if (el("account").value) body.account_id = el("account").value;
     let r, d;
     try { r = await fetch("/app/install/access", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }); d = await r.json(); }
     catch { out.className = "meta err"; out.textContent = "The request did not get through. Check the connection and try again."; el("go").disabled = false; return; }
-    el("token").value = "";
+    // Kept only when the next try needs the same token (choosing the account); otherwise it is dropped from the page.
+    if (d?.name !== "account_required") el("token").value = "";
     if (!r.ok) {
       out.className = "meta err";
       out.textContent = d.message || `Failed (${r.status}).`;
-      if (d.name === "account_required") el("acctrow").classList.remove("hidden");
-      if (d.failure) { showKnown(d.failure); if (d.failure.step !== "token" && d.failure.step !== "worker") out.textContent += " The values already obtained are below; the steps by hand finish the rest."; }
+      if (d.name === "account_required") {
+        const sel = el("account"), keep = sel.value;
+        sel.replaceChildren(new Option("Choose…", ""), ...(d.details?.accounts ?? []).map((a) => new Option(`${a.name} · ${a.id}`, a.id)));
+        sel.value = keep; el("acctrow").classList.remove("hidden");
+      }
+      if (d.failure) { showKnown(d.failure); if (d.failure.step !== "token" && d.failure.step !== "worker") { out.textContent += " The values already obtained are below; the steps by hand finish the rest."; el("byhand").open = true; } }
       el("go").disabled = false; return;
     }
     out.className = "meta good";

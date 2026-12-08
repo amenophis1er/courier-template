@@ -39,7 +39,7 @@ function windowStatement(env: Env, since: string) {
             (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status = 'delivered') AS delivered,
             (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status IN ('bounced_hard', 'bounced_soft')) AS bounced,
             (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status = 'complained') AS complained,
-            (SELECT count(*) FROM attempts WHERE created_at >= ?1 AND state IN ('failed', 'unknown')) AS failed_or_unknown,
+            (SELECT count(*) FROM attempts WHERE created_at >= ?1 AND state IN ('failed', 'unknown') AND coalesce(request_ip, '') <> 'probe') AS failed_or_unknown,
             (SELECT count(*) FROM inbound WHERE created_at >= ?1) AS inbound`,
   ).bind(since);
 }
@@ -97,7 +97,7 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
 export async function recentFailures(env: Env, now = Date.now()): Promise<LogRow[]> {
   const from = new Date(now - DAY_MS).toISOString();
   const [a, b, c] = await Promise.all([
-    queryLog(env, { direction: "out", attempt: ["failed", "unknown"], from, limit: 5 }),
+    queryLog(env, { direction: "out", attempt: ["failed", "unknown"], no_probes: true, from, limit: 5 }),
     queryLog(env, { direction: "out", recipient_outcome: ["bounced_hard", "complained"], from, limit: 5 }),
     queryLog(env, { direction: "in", inbound_outcome: ["forward_failed", "webhook_dead", "unknown"], from, limit: 5 }),
   ]);

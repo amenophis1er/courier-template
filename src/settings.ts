@@ -8,6 +8,7 @@ import { tokenStatus, getCredentials } from "./token";
 import { connectToken, testPermissions, storedPermissions, type PermissionCheck } from "./setup";
 import { openAlert, resolveAlert, listAlerts } from "./alerts";
 import { preflight } from "./preflight";
+import { bootstrapped } from "./bootstrap";
 
 /**
  * Settings (04 §11, 07 §3): the single settings row as the screen reads it, PATCH by section, the token re-test, and the
@@ -16,6 +17,8 @@ import { preflight } from "./preflight";
 
 export const RELEASES_URL = "https://github.com/amenophis1er/courier-template/releases";
 export const CONTRACT_URL = "https://courier.amenophis.dev/api";
+/** The OAuth installer's uninstall page: an installer-made Courier is removed there, with a fresh sign-in. */
+export const UNINSTALL_URL = "https://courier.amenophis.dev/install/uninstall/";
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
 export const QUEUES = ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] as const;
 const MB = 1024 * 1024;
@@ -42,7 +45,9 @@ async function row(env: Env): Promise<SettingsRow> {
 }
 
 export function teamHost(env: Env): string | null {
-  try { return new URL(env.TEAM_DOMAIN).host; } catch { return env.TEAM_DOMAIN || null; }
+  const t: string | undefined = env.TEAM_DOMAIN;
+  if (!t) return null;
+  try { return new URL(t).host; } catch { return t; }
 }
 
 export async function tokenView(env: Env, r?: SettingsRow): Promise<TokenView> {
@@ -78,6 +83,11 @@ export async function settingsView(env: Env) {
       uninstall: {
         worker_name: await workerName(env), host: env.PUBLIC_HOST || null, d1: "courier", kv: "courier", r2: "courier", queues: [...QUEUES],
         domains_left: left?.n ?? 0, token_fingerprint: token.fingerprint,
+        // Made by the OAuth installer: one sign-in on the installer removes it. Otherwise (deploy button) the checklist.
+        installer: await bootstrapped(env), uninstall_url: UNINSTALL_URL, account_id: token.account_id,
+        // The script name for the uninstall link only when Courier learnt it (a workers.dev host); the variable's default
+        // may name another Worker, and the page then asks instead.
+        worker_known: !!(await env.KV.get("worker:v1")),
       },
     },
   };

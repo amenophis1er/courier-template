@@ -83,8 +83,10 @@ function valueCell(r) {
   const copy = html`<button type="button" class="btn btn-ghost btn-icon btn-xs" aria-label="Copy value">${icon("copy")}</button>`;
   copy.addEventListener("click", () => copyWithFeedback(copy, r.value));
   const v = html`<div class="row" style="align-items: flex-start; gap: 6px"><span class="val">${r.value}</span>${copy}</div>`;
-  if (r.priority !== undefined && r.priority !== null) return html`<div class="row" style="align-items: baseline"><span class="meta tab" style="white-space: nowrap">priority ${r.priority}</span>${v}</div>`;
-  return v;
+  if (r.priority === undefined || r.priority === null) return v;
+  // Narrow column: the value wraps below the priority instead of being squeezed to a character per line.
+  v.style.flex = "1 1 16ch"; v.style.minWidth = "min(16ch, 100%)";
+  return html`<div class="row" style="align-items: baseline; flex-wrap: wrap; row-gap: 2px"><span class="meta tab" style="white-space: nowrap">priority ${r.priority}</span>${v}</div>`;
 }
 
 function note(tone, content) {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { dash, resetDb, seedDomain, OWNER } from "./dash";
 import { E, connect, resetFake, onCf, onOther, cfPlan, call, appWithKey, msg, ACCOUNT } from "./send";
 import { THRESHOLDS, judge, MIN_RECIPIENTS_JUDGED } from "../src/overview";
+import { BOOTSTRAP_KEY } from "../src/bootstrap";
 
 /** the last fixtures go live: Overview, the account panel, Settings (get, patch, token test), jobs, dead letters, diagnostics. */
 
@@ -76,9 +77,11 @@ describe("Overview", () => {
     await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, refunded_at, state, created_at, updated_at) VALUES ('em_REF', (SELECT id FROM apps WHERE name = 'shop'), 'dom_a', 'orders@a.example.com', 'Refunded', 2, 2, ?1, 'rejected', ?1, ?1)").bind(now).run();
     await E.DB.prepare("INSERT INTO recipients (id, attempt_id, address, address_norm, field, status, terminal, created_at, updated_at) VALUES ('rc_SOFT', 'em_REF', 's@example.org', 's@example.org', 'to', 'bounced_soft', 0, ?1, ?1)").bind(now).run();
     await E.DB.prepare("INSERT INTO inbound (id, domain_id, stage, envelope_from, envelope_to, subject, size_bytes, created_at, updated_at) VALUES ('in_live', 'dom_a', 'received', 'y@example.org', 'help@a.example.com', 'Processing', 100, ?1, ?1)").bind(now).run();
+    // A drop-suppressed probe refused while Cloudflare applies the setting: an attempt, but neither a failure nor listed.
+    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, request_ip, created_at, updated_at) VALUES ('em_PROBE', 'app_system', 'dom_a', 'courier@a.example.com', 'Courier: suppression check', 2, 0, 'failed', 'probe', ?1, ?1)").bind(now).run();
     const r = await dash("GET", "/api/overview");
-    expect(r.body.totals["24h"]).toEqual({ attempts: 3, recipients_charged: 3, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 1, inbound: 2 });
-    expect(r.body.totals["30d"]).toEqual({ attempts: 4, recipients_charged: 4, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 2, inbound: 2 });
+    expect(r.body.totals["24h"]).toEqual({ attempts: 4, recipients_charged: 3, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 1, inbound: 2 });
+    expect(r.body.totals["30d"]).toEqual({ attempts: 5, recipients_charged: 4, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 2, inbound: 2 });
     // Failures: the failed attempt (also carries the complaint), the bounced one, the inbound; the 3-day-old unknown attempt is outside 24 h.
     const f = r.body.recent_failures as { id: string; kind: string; state: [string, string]; at: string }[];
     expect(f.map((x) => x.kind).sort()).toEqual(["email", "email", "inbound"]);
@@ -87,6 +90,7 @@ describe("Overview", () => {
     expect(f.find((x) => x.id === "in_1")?.state).toEqual(["inbound", "forward_failed"]);
     expect(f.some((x) => x.id === "em_OLD")).toBe(false);
     expect(f.some((x) => x.id === "in_live")).toBe(false);
+    expect(f.some((x) => x.id === "em_PROBE")).toBe(false);
     for (let i = 1; i < f.length; i++) expect(f[i - 1].at >= f[i].at).toBe(true);
     expect(r.body.last_event_at).toBe(now);
   });
@@ -232,6 +236,11 @@ describe("Settings", () => {
     expect(s.about).toMatchObject({ releases_url: expect.stringContaining("courier-template/releases"), contract_url: "https://courier.amenophis.dev/api" });
     expect(s.uninstall).toMatchObject({ d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"], domains_left: 1, token_fingerprint: null });
     expect(typeof s.uninstall.worker_name).toBe("string");
+    // A deploy-button install: the checklist. One the OAuth installer made (bootstrap marker in KV): the installer's page.
+    expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://courier.amenophis.dev/install/uninstall/" });
+    await E.KV.put(BOOTSTRAP_KEY, "{}");
+    try { expect((await dash("GET", "/api/settings")).body.settings.uninstall.installer).toBe(true); }
+    finally { await E.KV.delete(BOOTSTRAP_KEY); }
   });
 
   it("validates each section by field and writes nothing on a refused patch", async () => {

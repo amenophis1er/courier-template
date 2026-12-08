@@ -7,6 +7,7 @@ import { preflight } from "../preflight";
 import { rememberHost, workerName } from "../attlinks";
 import { handleInstallAccess } from "../install";
 import * as pk from "../passkeys";
+import { bootstrap, bootstrapped } from "../bootstrap";
 
 /**
  * Dashboard: every request under /app/* passes the gate first (spec §1, §2, §8; A32 for passkeys), then a JSON route
@@ -46,16 +47,30 @@ async function authEndpoint(c: { env: Env; req: { raw: Request; method: string }
   return null;
 }
 
+/** The enroll page. auto-trailing-slash html_handling serves enroll.html at /enroll and answers /enroll.html with a redirect. */
+async function enrollPage(c: Parameters<typeof asset>[0]) {
+  for (const p of ["/enroll", "/enroll.html"]) { const r = await asset(c, p); if (r.status === 200) return r; }
+  throw new HttpError(500, "enroll_page_missing", "The enroll page is missing from the deployed assets.");
+}
+
 app.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname.replace(/^\/app\/?/, "/");
   const ip = clientIp(c);
   if (PUBLIC_ASSETS.has(path)) return asset(c, path);
+  // The OAuth installer, in every mode: each refuses by itself once there is an owner or the ticket is gone.
+  if (path === "/install/bootstrap" && c.req.method === "POST") return bootstrap(c.env, c.req.raw, ip);
+  if (path === "/install/enroll" && c.req.method === "POST") return pk.acceptEnrollment(c.env, c.req.raw);
   const state = await pk.authState(c.env);
   const mode = pk.effectiveMode(state);
+  if (path === "/enroll" && c.req.method === "GET" && !state.owner_sub) return enrollPage(c);
 
   if (mode === null) {
     // Nothing protects /app yet (a fresh deploy-button install): the public "finish the install" page, which offers
     // Access or a passkey (the claim code); it names the hostname and reveals nothing stored.
+    // Installed by the OAuth installer: the browser holding its enrollment ticket gets the passkey page. Any other
+    // browser gets the regular install page, whose ways in (a claim code set as a Worker secret, Access with an account
+    // token) each prove control of the Worker or the account: the way back when the installer's link has expired.
+    if ((path === "/" || path === "/index.html") && (await bootstrapped(c.env)) && (await pk.enrollmentOf(c.env, c.req.raw))) return enrollPage(c);
     if (path === "/install/access" && c.req.method === "POST") return handleInstallAccess(c.env, c.req.raw, c.env.PUBLIC_HOST || new URL(c.req.url).host, ip);
     if (path === "/install.json") {
       c.executionCtx.waitUntil(rememberHost(c.env, new URL(c.req.url).host).catch(() => {}));

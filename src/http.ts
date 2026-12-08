@@ -1,13 +1,13 @@
 import type { Context } from "hono";
 
 /** Error shape shared by /api/* and /app/api/* (spec §5). */
-export interface ApiError { statusCode: number; name: string; message: string }
+export interface ApiError { statusCode: number; name: string; message: string; details?: Record<string, unknown> }
 
 export class HttpError extends Error {
-  constructor(public statusCode: number, public name: string, message: string, public headers: Record<string, string> = {}) {
+  constructor(public statusCode: number, public name: string, message: string, public headers: Record<string, string> = {}, public details?: Record<string, unknown>) {
     super(message);
   }
-  body(): ApiError { return { statusCode: this.statusCode, name: this.name, message: this.message }; }
+  body(): ApiError { return { statusCode: this.statusCode, name: this.name, message: this.message, ...(this.details ? { details: this.details } : {}) }; }
 }
 
 export const notFound = (message = "No such route. See the compatibility contract page.") => new HttpError(404, "not_found", message);

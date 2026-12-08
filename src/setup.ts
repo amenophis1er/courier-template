@@ -1,3 +1,5 @@
+import { queueKind } from "./jobs/queue";
+import { pickEventsQueue, ownNames, type QueueRow } from "./domains";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { cfCall, CfError, CfTransportError, type CfEnvelope, CF_API, readCapped } from "./cf";
@@ -26,11 +28,13 @@ async function ownAccount(env: Env, token: string, accounts: Account[], host?: s
   const known = accounts.find((a) => a.id === remembered);
   if (known) return known;
   const name = await workerName(env, host);
+  // The deploy form sets WORKER_NAME and the database name to the project's name: either names the script too.
+  const names = new Set([name, env.WORKER_NAME, env.D1_DATABASE_NAME].filter((x): x is string => !!x));
   const runsHere = async (a: Account): Promise<boolean> => {
     const creds: Credentials = { token, accountId: a.id };
     try {
       const q = await cfCall<{ queue_name: string; consumers?: { script?: string; script_name?: string; service?: string }[] }[]>(env, "GET", `/accounts/${a.id}/queues?per_page=100`, undefined, { creds, timeoutMs: PROBE_TIMEOUT_MS });
-      return (q.result ?? []).some((x) => x.queue_name === "courier-jobs" && (x.consumers ?? []).some((c) => (c.script ?? c.script_name ?? c.service) === name));
+      return (q.result ?? []).some((x) => queueKind(x.queue_name) === "jobs" && (x.consumers ?? []).some((c) => names.has(c.script ?? c.script_name ?? c.service ?? "")));
     } catch { /* no Queues permission: try the script */ }
     try { await cfCall(env, "GET", `/accounts/${a.id}/workers/scripts/${encodeURIComponent(name)}/secrets`, undefined, { creds, timeoutMs: PROBE_TIMEOUT_MS }); return true; }
     catch { return false; }
@@ -255,8 +259,10 @@ export async function resolveToken(env: Env, token: string, wanted: string | nul
   else if (accounts.length > 1) account = await ownAccount(env, token, accounts, host);
   if (!account) {
     if (!accounts.length) throw new HttpError(422, "token_invalid", "This token reaches no account and no zone. On Cloudflare's form, check that the account is included under Account Resources and at least one zone under Zone Resources.");
-    if (wanted) throw new HttpError(422, "account_required", `This token does not reach account ${wanted}${truncated ? ` among the first ${accounts.length} accounts listed` : ""}. It reaches: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024));
-    throw new HttpError(422, "account_required", `This token reaches ${accounts.length} accounts; enter the account id to use. Choices: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024));
+    // The choices travel as data too, so the wizard offers them in a list instead of asking for an id.
+    const choices = { accounts: accounts.map((a) => ({ id: a.id, name: a.name })) };
+    if (wanted) throw new HttpError(422, "account_required", `This token does not reach account ${wanted}${truncated ? ` among the first ${accounts.length} accounts listed` : ""}. It reaches: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024), {}, choices);
+    throw new HttpError(422, "account_required", `This token reaches ${accounts.length} accounts. Choose the one Courier runs on.`, {}, choices);
   }
   probe.accountId = account.id;
   if ((await env.KV.get("account:v1")) !== account.id) await env.KV.put("account:v1", account.id); // pre-selects the account next time
@@ -333,8 +339,9 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
       return `records of ${zone.name} readable; DNS Write is proven when a domain is added`;
     }),
     run("Queues: Read", true, async () => {
-      const q = (await call<{ queue_name: string }[]>("GET", "/accounts/{account_id}/queues?per_page=100")).result ?? [];
-      return q.some((x) => x.queue_name === "courier-events") ? "courier-events found" : "readable; courier-events not found yet (wrangler deploy creates it)";
+      const q = (await call<QueueRow[]>("GET", "/accounts/{account_id}/queues?per_page=100")).result ?? [];
+      const ev = pickEventsQueue(q, await ownNames(env));
+      return ev ? `${ev.queue_name} found` : "readable; Courier's events queue not found yet (deploying the Worker creates it)";
     }),
     run("D1: Read", false, async () => {
       const db = await findDatabase(env, creds);

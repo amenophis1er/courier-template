@@ -5,7 +5,7 @@ import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get, post } from "../api.js";
 import { stageRail, panel, dl } from "../ui/bits.js";
-import { field, input, checkbox, isEmail } from "../ui/forms.js";
+import { field, input, checkbox, isEmail, select } from "../ui/forms.js";
 import { errorBox, keyReveal } from "../ui/dialog.js";
 import { outcomeRow, outcomeStack } from "../ui/outcome.js";
 import { relTime } from "../ui/format.js";
@@ -88,21 +88,23 @@ export function tokenFormUrl(host = location.host, accountId = null) {
 async function stepToken(setup, ctx) {
   const create = html`<a class="btn" href="${tokenFormUrl(location.host, setup.account_id)}" target="_blank" rel="noopener noreferrer">Create the token at Cloudflare ${icon("right")}</a>`;
   const tf = field({ label: "API token", block: true, control: input({ type: "password", mono: true }), help: "The button opens Cloudflare's token form with Courier's permissions filled in: Email Sending, Email Routing, Zone Settings, Queues and DNS (Edit), Zone, D1 and Account Analytics (Read). There, narrow \"All zones\" to the zones Courier will send from and set an expiry, create it, then paste it here. Courier tests each permission, stores the token encrypted and shows only its fingerprint." });
-  // Shown only when the token reaches several accounts (the server answers 422 account_required naming them).
-  const af = field({ label: "Account id", block: true, control: input({ mono: true, placeholder: "32 hex characters" }), help: "This token reaches several accounts; paste the id of the one Courier should use." });
-  af.el.classList.add("hidden");
+  // Shown only when the token reaches several accounts and Courier cannot tell which one it runs on (the server answers
+  // 422 account_required with the accounts as details).
+  let acctSel = null; // built from the server's list
+  const af = html`<div class="hidden"></div>`;
+  let afField = null;
   const next = html`<button type="submit" class="btn btn-primary" form="tok">Test and continue</button>`;
   const errSlot = html`<div class="hidden"></div>`;
   const results = html`<div class="hidden"></div>`;
-  const body = html`<form class="stack" id="tok" novalidate>${head("Connect Cloudflare", "Courier drives Email Sending, Email Routing and DNS on your account through one scoped API token. It is stored encrypted and never leaves this Worker.")}<div class="row">${create}</div>${tf.el}${af.el}${errSlot}${results}${setup.token.fingerprint ? html`<span class="meta">Current token fingerprint <span class="mono">${setup.token.fingerprint}</span>. Paste a new one to replace it, or continue.</span>` : ""}</form>`;
+  const body = html`<form class="stack" id="tok" novalidate>${head("Connect Cloudflare", "Courier drives Email Sending, Email Routing and DNS on your account through one scoped API token. It is stored encrypted and never leaves this Worker.")}<div class="row">${create}</div>${tf.el}${af}${errSlot}${results}${setup.token.fingerprint ? html`<span class="meta">Current token fingerprint <span class="mono">${setup.token.fingerprint}</span>. Paste a new one to replace it, or continue.</span>` : ""}</form>`;
   body.addEventListener("submit", async (e) => {
-    e.preventDefault(); errSlot.classList.add("hidden"); results.classList.add("hidden"); tf.setError(null); af.setError(null);
+    e.preventDefault(); errSlot.classList.add("hidden"); results.classList.add("hidden"); tf.setError(null); afField?.setError(null);
     const v = tf.control.value.trim();
     if (!v && setup.token.fingerprint) { ctx.navigate("/setup/3"); return; }
     if (v.length < 20) { tf.setError("Paste the whole token; Cloudflare tokens are 40 characters."); return; }
     busy(next, true, "Testing…");
     const payload = { token: v };
-    const acct = af.control.value.trim();
+    const acct = acctSel?.value ?? "";
     if (acct) payload.account_id = acct;
     try {
       const { data } = await post("/api/setup/token", payload);
@@ -112,7 +114,14 @@ async function stepToken(setup, ctx) {
       mount(results, permissionList(perms, html`<a class="btn btn-primary" href="/app/setup/3">Continue</a>`));
       results.classList.remove("hidden"); busy(next, false, "Test and continue");
     } catch (err) {
-      if (err?.name === "account_required") { af.el.classList.remove("hidden"); af.setError(acct ? "Not one of the accounts this token reaches." : null); }
+      const list = err?.name === "account_required" && Array.isArray(err.details?.accounts) ? err.details.accounts : null;
+      if (list?.length) {
+        acctSel = select({ options: list.map((a) => ({ value: a.id, label: `${a.name} · ${a.id}` })), value: list.some((a) => a.id === acct) ? acct : "", ariaLabel: "Account" });
+        afField = field({ label: "Account", block: true, control: acctSel, help: "This token reaches several accounts; choose the one this Courier runs on, then Test and continue." });
+        mount(af, afField.el); af.classList.remove("hidden");
+        if (acct && !list.some((a) => a.id === acct)) afField.setError("Not one of the accounts this token reaches.");
+        if (!acct) { acctSel.focus(); busy(next, false, "Test and continue"); return; } // the list is the message
+      }
       mount(errSlot, errorBox(err)); errSlot.classList.remove("hidden"); busy(next, false, "Test and continue");
     }
   });

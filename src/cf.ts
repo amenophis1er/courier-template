@@ -76,3 +76,7 @@ export async function readCapped(res: Response, cap: number): Promise<string> {
   for (const c of chunks) { out.set(c, o); o += c.length; }
   return new TextDecoder().decode(out);
 }
+
+/** Cloudflare 10208: the account is on Workers Free, where Email Sending delivers only to verified destination addresses. */
+export const PLAN_RESTRICTED = 10208;
+export const PLAN_RESTRICTED_TEXT = "This Cloudflare account is on the Workers Free plan, where Email Sending only delivers to verified destination addresses. Courier needs the Workers Paid plan (5 USD a month, 3,000 emails included) to send to anyone: upgrade under Workers & Pages → Plans, then retry.";

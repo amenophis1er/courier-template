@@ -5,7 +5,7 @@ import { RESEND_LOCK_MS, sendTest } from "../src/setup";
 
 /** the wizard backend (04 §1, A22): token verify + store, domain, test send, received, complete. */
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
-interface Cfg { accounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[][]; status?: string; verifyUser?: boolean; zones?: { id: string; name: string }[]; fail?: RegExp; failStatus?: number; transport?: RegExp; graphqlErrors?: boolean; graphqlTransport?: boolean; queues?: string[]; consumers?: Record<string, string> }
+interface Cfg { accounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[][]; status?: string; verifyUser?: boolean; zones?: { id: string; name: string }[]; fail?: RegExp; failStatus?: number; transport?: RegExp; graphqlErrors?: boolean; graphqlTransport?: boolean; queues?: string[]; consumers?: Record<string, string>; consumed?: Record<string, RegExp> }
 let cfg: Cfg;
 const log: string[] = [];
 const bodies: { path: string; body: any }[] = [];
@@ -44,7 +44,7 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined 
   if (/^\/zones\/[^/]+\/email\/routing\/rules$/.test(path)) return ok([]);
   if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
   if (/\/dns_records$/.test(path)) return ok([]);
-  if (/^\/accounts\/[^/]+\/queues$/.test(path)) { const acct = path.split("/")[2]; return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n, consumers: cfg.consumers?.[acct] ? [{ script: cfg.consumers[acct] }] : [] }))); }
+  if (/^\/accounts\/[^/]+\/queues$/.test(path)) { const acct = path.split("/")[2]; return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n, consumers: cfg.consumers?.[acct] && (!cfg.consumed?.[acct] || cfg.consumed[acct].test(n)) ? [{ script: cfg.consumers[acct] }] : [] }))); }
   if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok(url.searchParams.get("name") === "courier" ? [{ uuid: "d1-courier", name: "courier" }] : []);
   if (/^\/accounts\/[^/]+\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
   return err(404, 7000, `no route ${path}`);
@@ -78,11 +78,11 @@ describe("GET /app/api/setup", () => {
     await E.KV.delete("setup:v1");
     const s = await setup();
     expect(s.step).toBe(1); expect(s.claimed_at).toBeNull();
-    expect(s.owner).toMatchObject({ email: "owner@example.com", team: new URL(E.TEAM_DOMAIN).host });
+    expect(s.owner).toMatchObject({ email: "owner@example.com", team: new URL(E.TEAM_DOMAIN!).host });
     expect(s.token).toEqual({ fingerprint: null, account_id: null, checked_at: null, permissions: null });
     expect(s.domain).toBeNull(); expect(s.test.outcome).toBeNull(); expect(s.completed_at).toBeNull();
     expect((await settings()).wizard_step).toBe("1");
-    expect((await dash("GET", "/api/whoami")).body).toMatchObject({ setup_step: 1, team: new URL(E.TEAM_DOMAIN).host });
+    expect((await dash("GET", "/api/whoami")).body).toMatchObject({ setup_step: 1, team: new URL(E.TEAM_DOMAIN!).host });
     const c = await claim({ alert_to: "owner@example.com" });
     expect(c.status).toBe(200); expect(c.body.setup.step).toBe(2); expect(c.body.setup.claimed_at).toBeTruthy();
     expect((await settings()).wizard_step).toBe("2");
@@ -172,7 +172,7 @@ describe("POST /app/api/setup/token", () => {
   it("several accounts need account_id (the message names them); an unknown id is refused with its own message; a single account accepts its own id", async () => {
     cfg.accounts = [{ id: "acct1", name: "Main" }, { id: "acct2", name: "Other" }];
     let r = await post({ token: TOKEN });
-    expect(r.status).toBe(422); expect(r.body.name).toBe("account_required"); expect(r.body.message).toContain("acct2 (Other)"); expect(r.body.message).toContain("enter the account id");
+    expect(r.status).toBe(422); expect(r.body.name).toBe("account_required"); expect(r.body.details.accounts).toEqual([{ id: "acct1", name: "Main" }, { id: "acct2", name: "Other" }]); expect(r.body.message).toContain("Choose the one Courier runs on");
     r = await post({ token: TOKEN, account_id: "acct9" });
     expect(r.body.name).toBe("account_required"); expect(r.body.message).toContain("does not reach account acct9");
     r = await post({ token: TOKEN, account_id: "acct2" });
@@ -181,6 +181,14 @@ describe("POST /app/api/setup/token", () => {
     cfg = {};
     expect((await post({ token: TOKEN, account_id: "acct1" })).status).toBe(200);
     expect((await post({ token: TOKEN, account_id: "acct2" })).body.name).toBe("account_required");
+  });
+
+  it("several accounts: a jobs queue renamed by the deploy form (courier-acme-jobs) still tells which account runs this Worker", async () => {
+    cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
+    cfg.queues = ["courier-acme-events", "courier-acme-jobs"];
+    cfg.consumers = { acct2: "courier" };
+    const r = await post({ token: TOKEN });
+    expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
   });
 
   it("several accounts: the one whose courier-jobs queue this Worker consumes is picked without asking, then remembered", async () => {
@@ -288,6 +296,20 @@ describe("POST /app/api/setup/token", () => {
     expect(r.body.token.permissions.find((p: any) => p.name === "D1: Read")).toMatchObject({ ok: false, required: false, effect: expect.stringMatching(/storage guard stays off/) });
     expect(r.body.token.permissions.filter((p: any) => p.required).every((p: any) => p.ok)).toBe(true);
   });
+  it("a renamed events queue this Worker consumes is found by Queues: Read", async () => {
+    cfg.queues = ["courier-acme-events", "courier-acme-jobs"]; cfg.consumers = { acct1: "courier" };
+    const r = await post({ token: TOKEN });
+    expect(r.body.token.permissions.find((p: any) => p.name === "Queues: Read").detail).toBe("courier-acme-events found");
+  });
+
+  it("several accounts: only a consumed jobs queue tells the account, not another queue", async () => {
+    cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
+    cfg.queues = ["acme-events", "acme-jobs"]; cfg.consumers = { acct1: "courier", acct2: "courier" };
+    cfg.consumed = { acct1: /events$/, acct2: /jobs$/ }; // acct1's Worker consumes only an events queue: not enough
+    const r = await post({ token: TOKEN });
+    expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
+  });
+
   it("a missing courier-events queue passes Queues: Read with a note", async () => {
     cfg.queues = ["something-else"];
     const r = await post({ token: TOKEN });

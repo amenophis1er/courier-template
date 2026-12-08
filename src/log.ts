@@ -9,7 +9,9 @@ import { RANK, RESPONSE_STATUS, type RecipientStatus } from "./send/apply";
  */
 export interface LogFilter {
   direction?: "out" | "in" | "rejected" | null; app?: string[]; domain?: string[]; attempt?: string[]; recipient_outcome?: string[]; inbound_outcome?: string[];
-  from?: string | null; to?: string | null; q_type?: "recipient" | "sender" | "courier_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
+  from?: string | null; to?: string | null;
+  /** Internal (the Overview): leave out the drop-suppressed probes, whose refusals while Cloudflare applies the setting are expected. */
+  no_probes?: boolean; q_type?: "recipient" | "sender" | "courier_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
 }
 export interface LogRow {
   id: string; kind: "email" | "inbound" | "rejection"; at: string; direction: "out" | "in" | "rejected"; app: string | null; app_id: string | null; domain_id: string | null;
@@ -71,6 +73,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     if (appIds.length) w.push(inList("a.app_id", appIds));
     if (f.domain?.length) w.push(inList("a.domain_id", f.domain));
     if (f.attempt?.length) w.push(inList("a.state", f.attempt));
+    if (f.no_probes) w.push("coalesce(a.request_ip, '') <> 'probe'");
     if (f.recipient_outcome?.length) {
       const statuses = f.recipient_outcome.filter((v) => v !== "awaiting" && v !== "stale");
       const preds = [statuses.length ? inList("r.status", statuses) : null, f.recipient_outcome.includes("awaiting") ? "r.terminal = 0" : null, f.recipient_outcome.includes("stale") ? "r.stale = 1" : null].filter(Boolean);

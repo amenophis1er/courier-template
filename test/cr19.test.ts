@@ -128,7 +128,7 @@ describe("set up Access for me", () => {
     onCf(async (input) => { const p = new URL(String(input)).pathname; return p.endsWith("/accounts") ? ok([{ id: ACCT, name: "Acme" }, { id: "acct2", name: "Other" }], { result_info: { total_count: 2 } }) : err(404, 7000, "no"); });
     const r = await post({ email: "o@example.com", token: TOKEN });
     expect(r.body).toMatchObject({ statusCode: 422, name: "account_required", failure: { step: "token" } });
-    expect(r.body.message).toContain("acct2");
+    expect(r.body.details.accounts.map((a: any) => a.id)).toContain("acct2");
   });
 
   it("without a Zero Trust organization it says so and creates nothing", async () => {

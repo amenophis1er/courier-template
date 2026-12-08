@@ -4,7 +4,7 @@ import { attemptId, newId, nowIso, plusMs } from "../ids";
 import type { Authed } from "../keys";
 import { recordRejection } from "../rejections";
 import { suppressedAmong } from "../suppress";
-import { cfCall, CfError, CfTransportError, type FetchLike, type SendResult } from "../cf";
+import { cfCall, CfError, CfTransportError, PLAN_RESTRICTED, PLAN_RESTRICTED_TEXT, type FetchLike, type SendResult } from "../cf";
 import { parseSendRequest, MAX_MESSAGE_BYTES, type Addr, type SendRequest, type Attachment } from "./request";
 import { resolveAttachments } from "./attachments";
 import { apply, RESPONSE_STATUS, evidenceFromEvent, type RecipientState, type RecipientStatus } from "./apply";
@@ -416,6 +416,7 @@ export function mapRefusal(e: CfError): { status: number; name: string; body: { 
   if (code === 10205) return mk(422, "all_recipients_suppressed", "Cloudflare refused every recipient as suppressed.");
   if (code === 10200) return mk(422, "validation_error", "message exceeds Cloudflare's size limit.");
   if (code === 10001 || code === 10202) return mk(422, "validation_error", text);
+  if (code === PLAN_RESTRICTED) return mk(403, "plan_restricted", PLAN_RESTRICTED_TEXT);
   if (code === 10204 || code === 10206) return mk(403, "forbidden_sender", `The sending domain is not ready on Cloudflare (${code} ${machine}).`);
   return mk(502, "provider_error", text);
 }

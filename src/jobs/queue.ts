@@ -10,16 +10,24 @@ import { HttpError } from "../http";
  * Queue entry point. Consumers: courier-events (Email Sending events, §6.1), courier-jobs (webhooks, probes, token tests),
  * and the two DLQs, which record dead letters (spec §3.9).
  */
+/** Which of Courier's queues a batch is from. The deploy form prefixes the names with the project's (`courier-acme-events`),
+ *  so the kind is read from the end of the name. */
+export function queueKind(name: string): "events" | "jobs" | "dlq" | null {
+  if (/(^|-)(events|jobs)-dlq$/.test(name)) return "dlq";
+  if (/(^|-)events$/.test(name)) return "events";
+  if (/(^|-)jobs$/.test(name)) return "jobs";
+  return null;
+}
+
 export async function queue(batch: MessageBatch<unknown>, env: Env) {
-  switch (batch.queue) {
-    case "courier-events":
-      for (const m of batch.messages) { await onEvent(m as Message<EmailEventMessage>, env); }
+  switch (queueKind(batch.queue)) {
+    case "events":
+      for (const m of batch.messages) { await onEvent(m as Message<EmailEventMessage>, env, batch.queue); }
       return;
-    case "courier-jobs":
-      for (const m of batch.messages) { await onJob(m as Message<JobMessage>, env); }
+    case "jobs":
+      for (const m of batch.messages) { await onJob(m as Message<JobMessage>, env, batch.queue); }
       return;
-    case "courier-events-dlq":
-    case "courier-jobs-dlq":
+    case "dlq":
       for (const m of batch.messages) { await deadLetter(batch.queue, m, env); m.ack(); }
       return;
     default:
@@ -29,10 +37,10 @@ export async function queue(batch: MessageBatch<unknown>, env: Env) {
 }
 
 /** Malformed events are dead-lettered and acked (retrying cannot fix them); storage errors retry. */
-export async function onEvent(m: Message<EmailEventMessage>, env: Env) {
+export async function onEvent(m: Message<EmailEventMessage>, env: Env, queueName = "courier-events") {
   try {
     const r = await handleEvent(env, m.body);
-    if (r.malformed) await deadLetterStatement(env, "courier-events", m.body, `malformed: ${r.malformed}`).run();
+    if (r.malformed) await deadLetterStatement(env, queueName, m.body, `malformed: ${r.malformed}`).run();
     m.ack();
   } catch (e) {
     console.warn("event failed", e instanceof Error ? e.message : String(e));
@@ -40,10 +48,10 @@ export async function onEvent(m: Message<EmailEventMessage>, env: Env) {
   }
 }
 
-export async function onJob(m: Message<JobMessage>, env: Env) {
+export async function onJob(m: Message<JobMessage>, env: Env, queueName = "courier-jobs") {
   const b = m.body;
   try {
-    if (!b || typeof b !== "object" || typeof (b as { kind?: unknown }).kind !== "string") { await deadLetterStatement(env, "courier-jobs", b, "malformed: no kind").run(); m.ack(); return; }
+    if (!b || typeof b !== "object" || typeof (b as { kind?: unknown }).kind !== "string") { await deadLetterStatement(env, queueName, b, "malformed: no kind").run(); m.ack(); return; }
     switch (b.kind) {
       case "webhook.deliver":
       case "inbound.webhook":
@@ -64,7 +72,7 @@ export async function onJob(m: Message<JobMessage>, env: Env) {
       }
       default:
         // Unknown kinds (a newer Worker's messages, or garbage): dead-letter, do not loop.
-        await deadLetterStatement(env, "courier-jobs", b, `unknown kind: ${String((b as { kind: string }).kind).slice(0, 40)}`).run();
+        await deadLetterStatement(env, queueName, b, `unknown kind: ${String((b as { kind: string }).kind).slice(0, 40)}`).run();
         m.ack();
     }
   } catch (e) {

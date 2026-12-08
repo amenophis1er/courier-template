@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { isBase64Key } from "./crypto";
 
 /** Migrations this build expects to be applied. test/migrations.test.ts keeps it in step with the migrations directory. */
-export const EXPECTED_MIGRATIONS = ["0001_init", "0002_owner_tokens"];
+export const EXPECTED_MIGRATIONS = ["0001_init", "0002_owner_tokens", "0003_passkeys"];
 
 export interface PreflightCheck { item: string; kind: "binding" | "migration" | "secret" | "var"; ok: boolean; detail?: string; repair?: string }
 export interface Preflight { ok: boolean; checks: PreflightCheck[]; checked_at: string }
@@ -16,8 +16,16 @@ export async function preflight(env: Env): Promise<Preflight> {
   binding("R2 bucket R2", !!env.R2, "wrangler r2 bucket create courier, then redeploy.");
   binding("Queue JOBS (courier-jobs)", !!env.JOBS, "wrangler queues create courier-jobs\nwrangler deploy");
   binding("Static assets ASSETS", !!env.ASSETS, "Keep the assets block in wrangler.jsonc pointing at ./public, then redeploy.");
+  // Passkey sign-in (auth_mode passkey) needs neither Access secret; they are then reported as not needed.
+  let passkeyMode = false;
+  if (env.DB) { try { passkeyMode = (await env.DB.prepare("SELECT auth_mode FROM settings WHERE id = 1").first<{ auth_mode: string | null }>())?.auth_mode === "passkey"; } catch { passkeyMode = false; } }
+  if (passkeyMode) {
+    checks.push({ item: "Secret TEAM_DOMAIN", kind: "secret", ok: true, detail: env.TEAM_DOMAIN ? "set" : "not needed: the owner signs in with a passkey" });
+    checks.push({ item: "Secret POLICY_AUD", kind: "secret", ok: true, detail: env.POLICY_AUD ? "set" : "not needed: the owner signs in with a passkey" });
+  } else {
   checks.push({ item: "Secret TEAM_DOMAIN", kind: "secret", ok: !!env.TEAM_DOMAIN, repair: env.TEAM_DOMAIN ? undefined : "Set the secret TEAM_DOMAIN (https://<team>.cloudflareaccess.com) under the Worker's Variables and Secrets, or: wrangler secret put TEAM_DOMAIN" });
   checks.push({ item: "Secret POLICY_AUD", kind: "secret", ok: !!env.POLICY_AUD, repair: env.POLICY_AUD ? undefined : "Set the secret POLICY_AUD to the Access application's audience tag, or: wrangler secret put POLICY_AUD" });
+  }
   checks.push({ item: "Secret ENCRYPTION_KEY", kind: "secret", ok: validKey(env.ENCRYPTION_KEY), repair: validKey(env.ENCRYPTION_KEY) ? undefined : "openssl rand -base64 32 | wrangler secret put ENCRYPTION_KEY" });
   if (env.DB) {
     let applied: string[] = [];

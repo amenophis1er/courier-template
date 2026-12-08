@@ -10,3 +10,8 @@ ENCRYPTION_KEY=
 # application protecting the dashboard has been created: TEAM_DOMAIN (https://<team>.cloudflareaccess.com) and
 # POLICY_AUD (that application's audience tag). Courier's first page explains where to add them. For `wrangler dev`,
 # add both lines to .dev.vars.
+#
+# Without Access, the dashboard can be protected by a passkey instead. The first page then shows a claim code; set
+# the variable CLAIM_CODE to it (Settings → Variables and Secrets, then Deploy) to prove you control the Worker, and
+# register your passkey. The same variable, with a new code from the sign-in page, recovers a lost passkey.
+# CLAIM_CODE=

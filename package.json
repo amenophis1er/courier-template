@@ -12,6 +12,7 @@
     "deploy": "npm run migrate:remote && wrangler deploy"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
     "hono": "^4.13.23",
     "jose": "^6.3.0",
     "postal-mime": "^4.2.1"

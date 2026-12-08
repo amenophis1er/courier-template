@@ -8,9 +8,11 @@
   "workers_dev": true,
   // Everything passes through the Worker; /app/* is gated by the Access JWT before any asset is served.
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // Variables added in the dashboard (CLAIM_CODE for a passkey registration, Access secrets set by hand) survive a deploy.
+  "keep_vars": true,
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.4",
+    "COURIER_VERSION": "0.1.5",
     // The Worker's own name: the Email Routing catch-all Courier creates points at it.
     "WORKER_NAME": "courier",
     // The Worker's public hostname (courier.<zone>), set at install: attachment links in inbound webhooks and the own-host

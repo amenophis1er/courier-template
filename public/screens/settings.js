@@ -12,6 +12,7 @@ import { field, numberWithUnit, input, toggle } from "../ui/forms.js";
 import { confirm, formDialog, errorBox, openDialog, errorDialog, keyReveal } from "../ui/dialog.js";
 import { select } from "../ui/forms.js";
 import { refreshBanners } from "../app.js";
+import { registerPasskey, logout as authLogout, supported as passkeysSupported } from "../auth.js";
 
 export const title = () => "Settings";
 
@@ -30,6 +31,53 @@ export async function render(ctx) {
     else recBody.append(html`<span class="meta">The recovery steps could not be loaded; they are in the README under “Lost owner identity”.</span>`);
     const owner = panel({ title: "Owner", id: "owner", body: html`<div class="stack">${dl([{ label: "Identity", value: ctx.whoami?.email ?? s.owner.email }, { label: "Subject", id: ctx.whoami?.sub ?? s.owner.sub, keep: 8 }, { label: "Team", value: html`<span class="mono" style="font-size: 12px">${s.owner.team}</span>` }, { label: "Set at", value: html`<span title="${absUtc(s.owner.set_at)}">${absUtc(s.owner.set_at, { seconds: false })}</span>` }])}${rec}</div>` });
     return owner;
+  };
+  const passkeysPanel = () => {
+    // Passkeys and sessions (A32): sign-in without Access, or layered behind it.
+    const add = html`<button type="button" class="btn">Add a passkey</button>`;
+    const p = panel({ title: "Passkeys", id: "passkeys", right: [add], body: skeleton(3) });
+    const MODE = { access: "Cloudflare Access only", passkey: "Passkey only (no Zero Trust)", both: "Cloudflare Access, then a passkey" };
+    const load = async () => {
+      let d;
+      try { ({ data: d } = await get("/api/passkeys")); } catch (e) { p.setBody(panelError(e, load)); return; }
+      const rows = html`<div class="col" style="gap: 0"></div>`;
+      if (!d.passkeys.length) rows.append(html`<span class="meta">No passkey yet.${d.mode === "access" ? " Add one to require it after Access, to sign in without Zero Trust, or to keep a way in if Access ever goes away." : ""}</span>`);
+      for (const k of d.passkeys) {
+        const rm = html`<button type="button" class="btn btn-sm">Remove</button>`;
+        const row = html`<div class="row" style="justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--c-border)"><span class="col" style="gap: 2px; min-width: 0"><span class="row"><b>${k.name}</b>${k.current ? html`<span class="meta">· this session</span>` : ""}${k.rp_id !== d.host ? html`<span class="meta" title="Passkeys only work on the address they were made on">· for ${k.rp_id}</span>` : ""}</span><span class="meta">Added ${relTime(k.created_at)}${k.last_used_at ? ` · last used ${relTime(k.last_used_at)}` : " · never used"}${k.backed_up ? " · synced" : ""}</span></span>${rm}</div>`;
+        rm.addEventListener("click", async () => {
+          const ok = await confirm({ title: `Remove ${k.name}?`, consequences: ["Sessions signed in with it end now.", "The device keeps its copy, which stops working here."], verb: "Remove" });
+          if (!ok) return;
+          try { await post(`/api/passkeys/${encodeURIComponent(k.id)}/remove`); await load(); } catch (e) { errorDialog(e); }
+        });
+        rows.append(row);
+      }
+      const pkOwner = (ctx.whoami?.sub ?? "").startsWith("pk_");
+      const none = !d.passkeys.length;
+      // A mode that needs a passkey is offered only once one exists; a passkey owner has no Access identity to go back to.
+      const modeSel = select({ options: [{ value: "access", label: MODE.access, disabled: pkOwner, meta: pkOwner ? "no Access identity" : undefined }, { value: "both", label: MODE.both, disabled: pkOwner || none, meta: pkOwner ? "no Access identity" : none ? "add a passkey first" : undefined }, { value: "passkey", label: MODE.passkey, disabled: none, meta: none ? "add a passkey first" : undefined }], value: d.mode, ariaLabel: "Sign-in mode", onChange: async (v) => {
+        if (v === "passkey" && d.mode !== "passkey") {
+          const ok = await confirm({ title: "Sign in with a passkey only?", consequences: ["Courier stops requiring Cloudflare Access; your passkey is the only way in.", ...(d.access_at_edge ? ["Cloudflare Access is in front of this page right now. It keeps asking at the edge until you delete the Access application in Zero Trust; do that after this switch, not before. The secrets TEAM_DOMAIN and POLICY_AUD can then go."] : []), "You can come back to Access from here while its secrets exist."], verb: "Use passkey only", danger: false });
+          if (!ok) { modeSel.value = d.mode; modeSel.dispatchEvent(new Event("rerender")); return; }
+        }
+        try { await post("/api/auth/mode", { mode: v }); await load(); if (v !== "access") location.reload(); }
+        catch (e) { errorDialog(e); modeSel.value = d.mode; modeSel.dispatchEvent(new Event("rerender")); }
+      } });
+      const modeF = field({ label: "Sign-in mode", control: !d.access_configured ? html`<span>${MODE[d.mode] ?? d.mode}</span>` : modeSel, help: !d.access_configured ? "Cloudflare Access is not configured on this Worker, so the passkey is the way in. Access can be put in front at the edge later; the owner stays as it is." : d.mode === "passkey" ? (d.access_at_edge ? "Courier no longer requires Access, but Zero Trust still asks at the edge: delete the Access application there (Access → Applications), then the secrets TEAM_DOMAIN and POLICY_AUD can go." : "Courier no longer requires Access, and nothing asks at the edge any more.") : "Access, then a passkey: a second factor, and the owner stays the one Access identity even when the Access policy admits several people. Passkey only: leave Zero Trust." });
+      const others = html`<button type="button" class="btn btn-sm" disabled=${d.sessions <= 1}>Sign out everywhere else</button>`;
+      others.addEventListener("click", async () => { try { const { data: r } = await post("/api/sessions/revoke-others"); others.textContent = `Signed out ${plural(r.revoked, "session")}`; others.disabled = true; } catch (e) { errorDialog(e); } });
+      const out = html`<button type="button" class="btn btn-sm">Sign out</button>`;
+      out.addEventListener("click", async () => { try { await authLogout(); location.href = "/app/"; } catch (e) { errorDialog(e); } });
+      p.setBody(html`<div class="stack"><div class="col" style="gap: 0">${rows}<span class="help" style="margin-top: 8px">Passkeys are bound to the address they were made on (<span class="mono">${d.host}</span>). After a move to a custom domain, register one there through the sign-in page's recovery, which needs the Worker's CLAIM_CODE variable.</span></div>${modeF.el}${d.this_session ? html`<div class="row"><span class="meta">${plural(d.sessions, "signed-in session")}.</span>${others}${out}</div>` : ""}</div>`);
+    };
+    add.addEventListener("click", async () => {
+      if (!passkeysSupported()) { errorDialog(new Error("This browser does not support passkeys.")); return; }
+      const nameF = field({ label: "Name", control: input({ placeholder: "This laptop" }), help: "The device or manager that holds it." });
+      const { done } = formDialog({ title: "Add a passkey", submitLabel: "Create passkey", fields: [nameF.el], hint: "Your browser asks you to create it: Touch ID, Windows Hello, a security key or a password manager.", onSubmit: async () => { await registerPasskey({ name: nameF.control.value.trim() || "Passkey" }); return true; } });
+      try { if (await done) await load(); } catch { /* the dialog showed it */ }
+    });
+    load();
+    return p;
   };
   const tokenPanel = () => {
     // Token
@@ -223,7 +271,7 @@ export async function render(ctx) {
   };
   const TABS = [["account", "Account"], ["data", "Data"], ["agents", "Agents"], ["system", "System"]];
   const tab = TABS.some((t) => t[0] === ctx.params.tab) ? ctx.params.tab : "account";
-  const sections = { account: [ownerPanel, tokenPanel, killPanel], data: [retentionPanel, alertsPanel], agents: [agentsPanel], system: [diagPanel, aboutPanel, uninstallPanel] };
+  const sections = { account: [ownerPanel, passkeysPanel, tokenPanel, killPanel], data: [retentionPanel, alertsPanel], agents: [agentsPanel], system: [diagPanel, aboutPanel, uninstallPanel] };
   const content = html`<div class="stack"></div>`;
   page.append(tabs(TABS.map(([k, l]) => ({ key: k, label: l, href: `/app/settings${k === "account" ? "" : "/" + k}` })), tab, "Settings sections", content), content);
   // Only the shown tab is built, so the other tabs' requests (alerts, jobs, tokens) are not made.

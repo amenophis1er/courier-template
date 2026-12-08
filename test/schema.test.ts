@@ -8,8 +8,8 @@ describe("schema and seeds", () => {
   it("creates every table from spec §3", async () => {
     const r = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY name").all<{ name: string }>();
     expect(r.results.map((x) => x.name)).toEqual([
-      "alerts", "apps", "attempts", "audit", "budgets", "bursts", "dead_letters", "deliveries", "domains", "events", "grants",
-      "idem", "inbound", "inbound_seen", "jobs", "keys", "oauth_clients", "oauth_codes", "oauth_tokens", "owner_tokens", "recipients", "rejections", "rules", "settings", "suppressions", "webhook_secrets",
+      "alerts", "apps", "attempts", "audit", "auth_tokens", "budgets", "bursts", "dead_letters", "deliveries", "domains", "events", "grants",
+      "idem", "inbound", "inbound_seen", "jobs", "keys", "oauth_clients", "oauth_codes", "oauth_tokens", "owner_tokens", "passkeys", "recipients", "rejections", "rules", "sessions", "settings", "suppressions", "webhook_secrets",
     ]);
   });
 
@@ -35,7 +35,7 @@ describe("schema and seeds", () => {
     expect(p.checks.filter((c) => !c.ok)).toEqual([]);
     expect(p.ok).toBe(true);
     expect(p.checks.find((c) => c.kind === "migration")).toMatchObject({ ok: true });
-    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens"]);
+    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys"]);
   });
 
   it("job leases are exclusive and released only by their run token", async () => {

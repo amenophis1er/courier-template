@@ -13,6 +13,7 @@ import { inboundDetail, inboundObject } from "../inbound";
 import { getRules, putRules, addDestination, destinationsView } from "../rules";
 import { listSuppressions, addSuppression, removeSuppression, refreshSuppressions } from "../suppressions";
 import * as setup from "../setup";
+import * as passkeys from "../passkeys";
 import * as apptest from "../apptest";
 import { overview, accountView, refreshAccount } from "../overview";
 import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics } from "../settings";
@@ -48,7 +49,25 @@ routes.use("/api/*", async (c, next) => {
 
 const actor = (c: { get: (k: "identity" | "ip") => unknown }) => ({ sub: (c.get("identity") as { sub: string }).sub, ip: (c.get("ip") as string) ?? "" });
 
-routes.get("/api/whoami", async (c) => c.json({ email: c.get("identity").email, sub: c.get("identity").sub, team: setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env) }));
+routes.get("/api/whoami", async (c) => {
+  const st = await passkeys.authState(c.env);
+  const session = st.mode === "access" ? null : await passkeys.sessionOf(c.env, c.req.raw);
+  return c.json({
+    email: c.get("identity").email, sub: c.get("identity").sub, team: st.mode === "passkey" ? null : setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env),
+    auth: { mode: st.mode, session: !!session },
+  });
+});
+
+// Passkeys and sessions (A32): the owner's own; the ceremonies are the public /app/auth/* endpoints.
+routes.get("/api/passkeys", async (c) => c.json(await passkeys.listPasskeys(c.env, c.get("identity").sub, c.req.raw)));
+routes.post("/api/passkeys/:id/remove", async (c) => { await passkeys.removePasskey(c.env, c.get("identity").sub, c.req.param("id"), actor(c).ip); return c.json({ ok: true }); });
+routes.post("/api/passkeys/:id/rename", async (c) => {
+  const name = (str(await readJson(c.req.raw), "name", { required: true, max: 60 }) ?? "").trim();
+  if (!name) throw new HttpError(422, "validation_error", "name is required.");
+  await passkeys.renamePasskey(c.env, c.get("identity").sub, c.req.param("id"), name); return c.json({ ok: true });
+});
+routes.post("/api/auth/mode", async (c) => c.json({ mode: await passkeys.setMode(c.env, c.get("identity").sub, String((await readJson(c.req.raw)).mode ?? ""), actor(c).ip) }));
+routes.post("/api/sessions/revoke-others", async (c) => c.json({ revoked: await passkeys.revokeOtherSessions(c.env, c.req.raw, c.get("identity").sub) }));
 routes.get("/api/preflight", async (c) => c.json(await preflight(c.env)));
 routes.get("/api/recovery", (c) => c.json(RECOVERY));
 

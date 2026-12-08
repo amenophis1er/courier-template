@@ -49,7 +49,7 @@
 <body>
 <main>
   <h1>Finish installing Courier</h1>
-  <p class="lead">The Worker is deployed. One token or three steps protect the dashboard with Cloudflare Access; after that this address opens Courier.</p>
+  <p class="lead">The Worker is deployed. Protect the dashboard with Cloudflare Access (one token, or three steps) or with a passkey; after that this address opens Courier.</p>
   <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
 
   <section class="step auto" id="auto">
@@ -69,7 +69,31 @@
     </div>
   </section>
 
-  <p class="lead" style="margin: 18px 0 10px; font-size: 14px">Or do the three steps by hand:</p>
+  <section class="step" id="pk">
+    <span class="n">⚿</span>
+    <h2>Or protect it with a passkey, without Zero Trust</h2>
+    <div>
+      <p>No Access application: you sign in to <code class="hostc">…</code> with a passkey (Touch ID, Windows Hello, a security key, a password manager). To prove you control this Worker, set its variable <code>CLAIM_CODE</code> to the code Courier shows you, then register. <span class="meta">Access brings single sign-on, device rules and extra users without code; a passkey brings nothing to manage. Both can be layered later from Settings.</span></p>
+      <form id="pkform" class="form" autocomplete="off">
+        <label>Your email <span class="meta">(where alerts go)</span><br><input id="pkemail" type="email" required placeholder="you@example.com" autocomplete="email"></label>
+        <button type="button" id="getcode" style="margin-top: 6px">Get a claim code</button>
+        <div id="codebox" class="hidden">
+          <div class="code" id="code" style="font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all">…</div>
+          <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 14px">
+            <li>Cloudflare dashboard → Workers &amp; Pages → <b class="wname">courier</b> → Settings → Variables and Secrets</li>
+            <li>Add a variable named <code>CLAIM_CODE</code> with that code as its value, then <b>Deploy</b></li>
+            <li>Return here and press the button. <span class="meta">The code is for this browser and lasts an hour.</span></li>
+          </ol>
+          <label style="margin-top: 10px">Name for this passkey<br><input id="pkname" placeholder="This laptop" maxlength="60"></label>
+          <button type="submit" id="pkgo" style="margin-top: 8px">I set CLAIM_CODE: create my passkey</button>
+        </div>
+        <details style="font-size: 13px"><summary class="meta" style="cursor: pointer">Set CLAIM_CODE at deploy already? Type it instead</summary><label style="margin-top: 6px">CLAIM_CODE<br><input id="typed" placeholder="XXXX-XXXX-XXXX" autocomplete="off"></label><button type="button" id="typedgo" style="margin-top: 8px">Use this code</button></details>
+      </form>
+      <p class="meta" id="pkresult" style="margin-top: 10px"></p>
+    </div>
+  </section>
+
+  <p class="lead" style="margin: 18px 0 10px; font-size: 14px">Or do the three steps for Access by hand:</p>
 
   <section class="step">
     <span class="n">1</span>
@@ -198,6 +222,34 @@
     location.href = "/app/";
   });
   load();
+</script>
+<script type="module">
+  // Passkey mode: claim code, then registration (public/auth.js does the ceremony).
+  import { claimCode, claim, registerPasskey, supported } from "/app/auth.js";
+  const el = (id) => document.getElementById(id);
+  const out = (msg, cls = "meta") => { const o = el("pkresult"); o.className = cls; o.textContent = msg; };
+  for (const w of document.querySelectorAll(".wname")) w.textContent = el("wname").textContent;
+  if (!supported()) out("This browser does not support passkeys; use Access, or open this page in a current Chrome, Safari, Firefox or Edge.", "meta err");
+  const emailOk = () => { const v = el("pkemail").value.trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { out("Enter your email first: it is where Courier sends alerts.", "meta err"); el("pkemail").focus(); return null; } return v; };
+  el("getcode").addEventListener("click", async () => {
+    if (!emailOk()) return; out("");
+    el("getcode").disabled = true;
+    try { const c = await claimCode(); el("code").textContent = c.code; el("codebox").classList.remove("hidden"); for (const w of document.querySelectorAll(".wname")) w.textContent = el("wname").textContent; }
+    catch (e) { out(e.message, "meta err"); el("getcode").disabled = false; }
+  });
+  async function register(typed) {
+    const email = emailOk(); if (!email) return;
+    out("Checking the code…"); el("pkgo").disabled = true; el("typedgo").disabled = true;
+    try {
+      await claim(typed);
+      out("Code accepted. Your browser now asks you to create the passkey…");
+      const r = await registerPasskey({ name: el("pkname").value.trim() || "First passkey", email });
+      out(`Done: this Courier is yours, signed in with ${r.name}. Opening the dashboard…`, "meta good");
+      location.href = "/app/";
+    } catch (e) { out(e.message, "meta err"); el("pkgo").disabled = false; el("typedgo").disabled = false; }
+  }
+  el("pkform").addEventListener("submit", (ev) => { ev.preventDefault(); register(); });
+  el("typedgo").addEventListener("click", () => { const v = el("typed").value.trim(); if (!v) { out("Type the CLAIM_CODE you set.", "meta err"); return; } register(v); });
 </script>
 </body>
 </html>

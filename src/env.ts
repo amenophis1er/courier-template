@@ -6,6 +6,8 @@ declare global {
       ENCRYPTION_KEY: string;
       WORKER_NAME: string;
       PUBLIC_HOST: string;
+      /** Proof of control for passkey registration without Access: set in the dashboard to the code the page shows. */
+      CLAIM_CODE?: string;
       /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "courier". */
       D1_DATABASE_NAME?: string;
     }

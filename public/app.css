@@ -213,6 +213,9 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .pop.listbox { width: max(300px, var(--anchor-w, 0px)); max-width: calc(100vw - 16px); padding: 8px; max-height: 360px; overflow: auto; }
 .pop .option { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 6px 8px; line-height: 18px; overflow-wrap: anywhere; border-radius: 4px; cursor: pointer; width: 100%; border: 0; background: transparent; text-align: left; color: var(--c-text); }
 .pop .option:hover, .pop .option:focus-visible { background: var(--c-surface-2); }
+.pop .option[disabled] { color: var(--c-text-meta); cursor: not-allowed; }
+.pop .option[disabled]:hover { background: transparent; }
+.pop .option[disabled] .key { opacity: .7; }
 .pop .option .box { width: 14px; height: 14px; border-radius: 2px; border: 1.5px solid var(--c-border-strong); display: flex; align-items: center; justify-content: center; flex: none; color: var(--c-accent-text); }
 .pop .option[aria-selected="true"] .box { border-color: var(--c-accent); background: var(--c-accent); }
 .pop .option[aria-selected="false"] .box svg { display: none; }

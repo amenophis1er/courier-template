@@ -198,7 +198,7 @@ function ensureShell() {
         <div class="row min0"><button type="button" class="btn btn-ghost btn-icon menu-btn" aria-label="Open navigation" aria-expanded="false">${icon("menu")}</button><nav aria-label="Breadcrumb" class="crumbs"></nav></div>
         <div class="top-right">
           <button type="button" class="btn btn-ghost search" style="font-weight: 400" aria-label="Search the Log" aria-keyshortcuts="/"><span class="kbd">/</span><span class="search-label">Search the Log</span></button>
-          <div class="who"><span>${who?.email ?? ""}</span>${who?.team ? html`<span class="meta">${who.team}</span>` : ""}</div>
+          <div class="who"><span>${who?.email ?? ""}</span>${who?.team ? html`<span class="meta">${who.team}</span>` : who?.auth?.mode === "passkey" ? html`<span class="meta">passkey</span>` : ""}</div>
         </div>
       </header>
       <div role="region" aria-label="Notices" class="banners"></div>
@@ -310,6 +310,7 @@ export const refreshBanners = loadBanners;
 function showInterstitial(err) {
   state.shellEl = null;
   const root = q(document, "#root");
+  if (err.status === 401 && err.name === "session_required") { location.reload(); return; } // the gate serves the passkey sign-in page
   if (err.status === 401) {
     const b = html`<a class="btn btn-primary" href="${location.href}">Sign in again</a>`;
     mount(root, interstitial({ title: "Your session expired", lead: "Cloudflare Access needs you to sign in again. Nothing was lost; this page reloads where you were.", body: html`<div>${b}</div>`, requestId: err.requestId }));

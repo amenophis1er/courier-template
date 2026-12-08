@@ -47,12 +47,14 @@ routes.use("/api/*", async (c, next) => {
 
 const actor = (c: { get: (k: "identity" | "ip") => unknown }) => ({ sub: (c.get("identity") as { sub: string }).sub, ip: (c.get("ip") as string) ?? "" });
 
-routes.get("/api/whoami", async (c) => c.json({ email: c.get("identity").email, sub: c.get("identity").sub, version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env) }));
+routes.get("/api/whoami", async (c) => c.json({ email: c.get("identity").email, sub: c.get("identity").sub, team: setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env) }));
 routes.get("/api/preflight", async (c) => c.json(await preflight(c.env)));
 routes.get("/api/recovery", (c) => c.json(RECOVERY));
 
 // First-run wizard (04 §1): each step saves on its own; the step is derived server-side.
 routes.get("/api/setup", async (c) => c.json(await setup.setupView(c.env)));
+routes.post("/api/setup/claim", async (c) => c.json(await setup.claimSetup(c.env, await readJson(c.req.raw), { ...actor(c), email: c.get("identity").email })));
+routes.post("/api/setup/app", async (c) => c.json(await setup.createFirstApp(c.env, await readJson(c.req.raw), actor(c))));
 routes.post("/api/setup/token", async (c) => c.json(await setup.connectToken(c.env, await readJson(c.req.raw), actor(c))));
 routes.post("/api/setup/domain", async (c) => c.json(await setup.chooseDomain(c.env, await readJson(c.req.raw), actor(c))));
 routes.post("/api/setup/test", async (c) => c.json(await setup.sendTest(c.env, await readJson(c.req.raw), actor(c), new URL(c.req.url).host)));

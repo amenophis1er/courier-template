@@ -61,30 +61,54 @@ const audits = (action: string) => E.DB.prepare("SELECT count(*) AS n FROM audit
 const attemptRows = () => E.DB.prepare("SELECT id, app_id, idem_key, key_id FROM attempts ORDER BY created_at").all<any>().then((r) => r.results);
 const unlock = async () => { const s = await state(); s.lock_until = null; await putState(s); };
 const actor = { sub: "sub-owner", ip: IP };
+const claim = (body: unknown = {}) => dash("POST", "/api/setup/claim", body);
+const skipApp = () => dash("POST", "/api/setup/app", { skip: true });
+const chooseA = async () => { await dash("POST", "/api/setup/domain", { domain_id: "dom_a" }); await skipApp(); };
 
 beforeEach(async () => {
   await resetDb(); resetFake(); log.length = 0; bodies.length = 0; cfg = {};
   await E.KV.delete("token:v1"); await E.KV.delete("setup:v1");
   await E.DB.prepare("UPDATE settings SET wizard_step = NULL, token_permissions_json = NULL, token_fingerprint = NULL, owner_email = 'owner@example.com' WHERE id = 1").run();
   onCf((i, init) => Promise.resolve(cf(i, init)) as Promise<Response>);
+  await claim(); // step 1 is the owner's acknowledgement; every later step assumes it
 });
 
 describe("GET /app/api/setup", () => {
-  it("a fresh install is at step 1 with the owner and team, and wizard_step mirrors the step", async () => {
+  it("a fresh install is at step 1 (claim) with the owner and team; the claim moves it to 2 and wizard_step mirrors the step", async () => {
+    await E.KV.delete("setup:v1");
     const s = await setup();
-    expect(s.step).toBe(1);
-    expect(s.owner).toEqual({ email: "owner@example.com", team: new URL(E.TEAM_DOMAIN).host });
+    expect(s.step).toBe(1); expect(s.claimed_at).toBeNull();
+    expect(s.owner).toMatchObject({ email: "owner@example.com", team: new URL(E.TEAM_DOMAIN).host });
     expect(s.token).toEqual({ fingerprint: null, account_id: null, checked_at: null, permissions: null });
     expect(s.domain).toBeNull(); expect(s.test.outcome).toBeNull(); expect(s.completed_at).toBeNull();
     expect((await settings()).wizard_step).toBe("1");
-    expect((await dash("GET", "/api/whoami")).body.setup_step).toBe(1);
+    expect((await dash("GET", "/api/whoami")).body).toMatchObject({ setup_step: 1, team: new URL(E.TEAM_DOMAIN).host });
+    const c = await claim({ alert_to: "owner@example.com" });
+    expect(c.status).toBe(200); expect(c.body.setup.step).toBe(2); expect(c.body.setup.claimed_at).toBeTruthy();
+    expect((await settings()).wizard_step).toBe("2");
+  });
+
+  it("the claim validates the alert address, stores it as given (untouched when absent), audits once and is idempotent", async () => {
+    await E.KV.delete("setup:v1"); await E.DB.prepare("DELETE FROM audit WHERE action = 'setup.claim'").run();
+    expect((await claim({ alert_to: "Ops <ops@example.org>" })).status).toBe(422);
+    expect((await claim({ alert_to: "nope" })).status).toBe(422);
+    let c = await claim({ alert_to: "ops@example.org" });
+    expect(c.body.setup.owner.alert_to).toBe("ops@example.org");
+    expect(await audits("setup.claim")).toBe(1);
+    const at = c.body.setup.claimed_at;
+    c = await claim({});
+    expect(c.body.setup.owner.alert_to).toBe("ops@example.org"); expect(c.body.setup.claimed_at).toBe(at);
+    c = await claim({ alert_to: "owner@example.com" });
+    expect(c.body.setup.owner.alert_to).toBe("owner@example.com"); expect(c.body.setup.claimed_at).toBe(at);
+    expect(await audits("setup.claim")).toBe(1);
+    expect((await dash("POST", "/api/setup/claim", {}, { origin: null })).status).toBe(403);
   });
 
   it("a corrupt token_permissions_json shows as no permissions, not an error", async () => {
     await connect();
     await E.DB.prepare("UPDATE settings SET token_permissions_json = '{not json' WHERE id = 1").run();
     const r = await dash("GET", "/api/setup");
-    expect(r.status).toBe(200); expect(r.body.setup.token.permissions).toBeNull(); expect(r.body.setup.step).toBe(2);
+    expect(r.status).toBe(200); expect(r.body.setup.token.permissions).toBeNull(); expect(r.body.setup.step).toBe(3);
   });
 });
 
@@ -118,8 +142,8 @@ describe("POST /app/api/setup/token", () => {
     expect(JSON.parse(st.token_permissions_json).checks).toHaveLength(10);
     expect(await audits("token.set")).toBe(1);
     const s = await setup();
-    expect(s.step).toBe(2); expect(s.token.fingerprint).toBe(r.body.token.fingerprint); expect(s.token.permissions).toHaveLength(10);
-    expect((await settings()).wizard_step).toBe("2");
+    expect(s.step).toBe(3); expect(s.token.fingerprint).toBe(r.body.token.fingerprint); expect(s.token.permissions).toHaveLength(10);
+    expect((await settings()).wizard_step).toBe("3");
     // The response never carries the token.
     expect(JSON.stringify(r.body)).not.toContain(TOKEN);
   });
@@ -269,21 +293,21 @@ describe("POST /app/api/setup/token", () => {
   });
 });
 
-describe("steps 2 to 4", () => {
+describe("steps 3 to 5", () => {
   beforeEach(async () => { await connect(); await seedDomain("dom_a", "a.example.com"); await seedDomain("dom_p", "p.example.com", false); });
 
-  it("step 2 takes a sendable domain only and moves to step 3", async () => {
-    expect((await setup()).step).toBe(2);
+  it("step 3 takes a sendable domain only and moves to step 4 (the app)", async () => {
+    expect((await setup()).step).toBe(3);
     expect((await dash("POST", "/api/setup/domain", { domain_id: "dom_x" })).status).toBe(404);
     const p = await dash("POST", "/api/setup/domain", { domain_id: "dom_p" });
     expect(p.status).toBe(409); expect(p.body.name).toBe("domain_not_sendable");
     const r = await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
-    expect(r.status).toBe(200); expect(r.body.setup.domain).toEqual({ id: "dom_a", name: "a.example.com" }); expect(r.body.setup.step).toBe(3);
-    expect((await settings()).wizard_step).toBe("3");
+    expect(r.status).toBe(200); expect(r.body.setup.domain).toEqual({ id: "dom_a", name: "a.example.com" }); expect(r.body.setup.step).toBe(4);
+    expect((await settings()).wizard_step).toBe("4");
     expect(await audits("setup.domain")).toBe(1);
   });
 
-  it("step 3 sends through the system app from courier@<domain> with a derived key, locks 60 s, and the outcome is the log's", async () => {
+  it("step 5 without a first app sends through the system app from courier@<domain> with a derived key, locks 60 s, and the outcome is the log's", async () => {
     let r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect(r.status).toBe(409); expect(r.body.name).toBe("domain_required");
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
@@ -379,23 +403,23 @@ describe("steps 2 to 4", () => {
     expect(await audits("setup.test")).toBe(1);
   });
 
-  it("step 3 continues only once Cloudflare reports delivered and the owner ticks received; a swept attempt reopens the step", async () => {
-    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+  it("step 5 finishes only once Cloudflare reports delivered and the owner ticks received; a swept attempt reopens the step", async () => {
+    await chooseA();
     expect((await dash("POST", "/api/setup/received", { confirmed: true })).body.name).toBe("test_required");
     await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     const id = (await attemptRows())[0].id;
     expect((await dash("POST", "/api/setup/received", { confirmed: "yes" })).status).toBe(422);
     let c = await dash("POST", "/api/setup/received", { confirmed: true });
-    expect(c.body.setup.test.received_confirmed).toBe(true); expect(c.body.setup.step).toBe(3); // sent, not delivered
+    expect(c.body.setup.test.received_confirmed).toBe(true); expect(c.body.setup.step).toBe(5); expect(c.body.setup.app_skipped).toBe(true); // sent, not delivered
     await E.DB.prepare("UPDATE recipients SET status = 'delivered', terminal = 1, last_event_at = ?1 WHERE attempt_id = ?2").bind(new Date().toISOString(), id).run();
-    expect((await setup()).step).toBe(4);
-    expect((await settings()).wizard_step).toBe("4");
+    expect((await setup()).step).toBe(5);
+    expect((await settings()).wizard_step).toBe("5");
     c = await dash("POST", "/api/setup/received", { confirmed: false });
-    expect(c.body.setup.step).toBe(3);
+    expect(c.body.setup.step).toBe(5);
     await dash("POST", "/api/setup/received", { confirmed: true });
     await E.DB.prepare("DELETE FROM recipients WHERE attempt_id = ?1").bind(id).run(); await E.DB.prepare("DELETE FROM attempts WHERE id = ?1").bind(id).run();
     const s = await setup();
-    expect(s.test.outcome).toBeNull(); expect(s.step).toBe(3);
+    expect(s.test.outcome).toBeNull(); expect(s.step).toBe(5);
     // The swept test is sent again as a new message.
     await unlock();
     const again = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
@@ -404,22 +428,22 @@ describe("steps 2 to 4", () => {
 
   it("changing the domain resets the test but keeps the lock; the same domain again changes nothing", async () => {
     await seedDomain("dom_b", "b.example.com");
-    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    await chooseA();
     const t1 = (await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.setup.test;
     let r = await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
     expect(r.body.setup.test).toMatchObject({ sent_at: t1.sent_at, idempotency_key: t1.idempotency_key });
     expect(await audits("setup.domain")).toBe(1);
     r = await dash("POST", "/api/setup/domain", { domain_id: "dom_b" });
-    expect(r.body.setup.test.outcome).toBeNull(); expect(r.body.setup.test.sent_at).toBeNull(); expect(r.body.setup.step).toBe(3);
+    expect(r.body.setup.test.outcome).toBeNull(); expect(r.body.setup.test.sent_at).toBeNull(); expect(r.body.setup.step).toBe(5);
     expect(r.body.setup.test.lock_until).toBe(t1.lock_until);
     expect((await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.name).toBe("too_soon");
   });
 
-  it("a domain that stopped being sendable drops out of the state: GET says step 2, send and complete refuse", async () => {
+  it("a domain that stopped being sendable drops out of the state: GET says step 3, send and complete refuse", async () => {
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
     await E.DB.prepare("UPDATE domains SET sending_state = 'pending' WHERE id = 'dom_a'").run();
     const s = await setup();
-    expect(s.step).toBe(2); expect(s.domain).toBeNull();
+    expect(s.step).toBe(3); expect(s.domain).toBeNull();
     const r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect(r.status).toBe(409); expect(r.body.name).toBe("domain_not_sendable");
     expect(calls).toHaveLength(0);
@@ -427,7 +451,7 @@ describe("steps 2 to 4", () => {
     // The choice is kept: once the domain is sendable again the test is where it was, no re-choose, no reset.
     expect((await state()).domain).toEqual({ id: "dom_a", name: "a.example.com" });
     await E.DB.prepare("UPDATE domains SET sending_state = 'verified' WHERE id = 'dom_a'").run();
-    expect((await setup()).step).toBe(3);
+    expect((await setup()).step).toBe(4);
   });
 
   it("a refusal after an earlier success, to a new or the same address, releases the lock and burns only that key", async () => {
@@ -493,14 +517,14 @@ describe("steps 2 to 4", () => {
     const { app } = await appWithKey({ name: "billing", grants: ["dom_a"] });
     r = await dash("POST", "/api/setup/complete", { app: { id: app.id, name: "renamed-by-client" } });
     expect(r.status).toBe(200);
-    expect(r.body.setup.app).toEqual({ id: app.id, name: "billing" });
+    expect(r.body.setup.app).toMatchObject({ id: app.id, name: "billing" });
     expect(r.body.setup.step).toBeNull(); expect(r.body.setup.completed_at).toBeTruthy();
     expect((await settings()).wizard_step).toBeNull();
     expect((await dash("GET", "/api/whoami")).body.setup_step).toBeNull();
     expect(await audits("setup.complete")).toBe(1);
     // Complete again (Skip, or a retry) keeps the first completion time and the app, and audits nothing more.
     const again = await dash("POST", "/api/setup/complete", {});
-    expect(again.body.setup.completed_at).toBe(r.body.setup.completed_at); expect(again.body.setup.app).toEqual({ id: app.id, name: "billing" });
+    expect(again.body.setup.completed_at).toBe(r.body.setup.completed_at); expect(again.body.setup.app).toMatchObject({ id: app.id, name: "billing" });
     expect(await audits("setup.complete")).toBe(1);
     // Completion wins over a token removed later: the dashboard stays open; re-completing needs a token.
     await E.KV.delete("token:v1");
@@ -516,5 +540,123 @@ describe("steps 2 to 4", () => {
     const r = await dash("POST", "/api/setup/complete", {});
     expect(r.status).toBe(200); expect(r.body.setup.app).toBeNull(); expect(r.body.setup.step).toBeNull();
     expect((await dash("GET", "/api/whoami")).body.setup_step).toBeNull();
+  });
+});
+
+describe("step 4 (first app and key) and the test sent with it", () => {
+  beforeEach(async () => { await connect(); await seedDomain("dom_a", "a.example.com"); await seedDomain("dom_b", "b.example.com"); });
+  const keyRows = (appId: string) => E.DB.prepare("SELECT id, prefix, state FROM keys WHERE app_id = ?1").bind(appId).all<any>().then((r) => r.results);
+  const grantsOf = (appId: string) => E.DB.prepare("SELECT domain_id FROM grants WHERE app_id = ?1 ORDER BY domain_id").bind(appId).all<any>().then((r) => r.results.map((x) => x.domain_id));
+
+  it("needs the domain; creates the app granted to it with a key shown once; a second create is refused; skip after an app changes nothing", async () => {
+    let r = await dash("POST", "/api/setup/app", { name: "Billing" });
+    expect(r.status).toBe(409); expect(r.body.name).toBe("domain_required");
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    expect((await setup()).step).toBe(4);
+    expect((await dash("POST", "/api/setup/app", { name: "courier" })).status).toBe(422);
+    r = await dash("POST", "/api/setup/app", { name: "Billing" });
+    expect(r.status).toBe(200);
+    expect(r.body.key).toMatch(/^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
+    const secret = r.body.key as string;
+    expect(r.body.app).toEqual({ id: r.body.setup.app.id, name: "Billing" }); expect(r.body.warning).toBeNull();
+    const app = r.body.setup.app;
+    expect(app).toMatchObject({ name: "Billing", key_prefix: r.body.key.slice(0, 16) });
+    expect(r.body.setup.step).toBe(5); expect(r.body.setup.app_skipped).toBe(false);
+    expect(r.body.setup.test.from).toEqual({ address: "billing@a.example.com", name: "Billing" });
+    expect(await grantsOf(app.id)).toEqual(["dom_a"]);
+    expect((await state()).app_key_id).toBe((await keyRows(app.id))[0].id);
+    r = await dash("POST", "/api/setup/app", { name: "Other" });
+    expect(r.status).toBe(409); expect(r.body.name).toBe("app_exists");
+    r = await skipApp();
+    expect(r.status).toBe(200); expect(r.body.setup.app.id).toBe(app.id); expect(r.body.setup.app_skipped).toBe(false); expect(r.body.key).toBeNull();
+    // GET carries the key's prefix, never the key.
+    const got = JSON.stringify((await dash("GET", "/api/setup")).body);
+    expect(got).toContain(app.key_prefix); expect(got).not.toContain(secret);
+  });
+
+  it("skip moves to the test with no app; the test then goes through the system app", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const r = await skipApp();
+    expect(r.body.setup.step).toBe(5); expect(r.body.setup.app).toBeNull(); expect(r.body.setup.app_skipped).toBe(true);
+    expect(r.body.setup.test.from).toEqual({ address: "courier@a.example.com", name: "Courier" });
+    await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect((await attemptRows())[0]).toMatchObject({ app_id: "app_system", key_id: null });
+  });
+
+  it("with a first app the test is that app's send with its key: From is the app on the domain, the attempt carries app and key, the audit names the app", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const { setup: st } = (await dash("POST", "/api/setup/app", { name: "Shop Mail" })).body;
+    const r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect(r.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.from).toEqual({ address: "shop-mail@a.example.com", name: "Shop Mail" });
+    expect(calls[0].body.text).toContain("sent by the app Shop Mail with its key");
+    const keys = await keyRows(st.app.id);
+    expect((await attemptRows())[0]).toMatchObject({ app_id: st.app.id, key_id: keys[0].id });
+    const au = await E.DB.prepare("SELECT detail_json FROM audit WHERE action = 'setup.test'").first<any>();
+    expect(JSON.parse(au.detail_json)).toMatchObject({ app: "Shop Mail", domain: "a.example.com" });
+    // A paused app cannot send the test; resumed, the same key replays (no second mail).
+    await dash("POST", `/api/apps/${st.app.id}/pause`, { reason: "hold" });
+    await unlock();
+    let p = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect(p.status).toBe(409); expect(p.body.name).toBe("app_paused");
+    await dash("POST", `/api/apps/${st.app.id}/resume`);
+    p = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect(p.status).toBe(200); expect(calls).toHaveLength(1);
+  });
+
+  it("an archived first app drops out: the step goes back to 4, and a new test goes through the system app under its own key", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const { setup: st } = (await dash("POST", "/api/setup/app", { name: "Billing" })).body;
+    const first = (await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.setup.test;
+    await dash("POST", `/api/apps/${st.app.id}/archive`);
+    const s = await setup();
+    expect(s.app).toBeNull(); expect(s.step).toBe(4);
+    await skipApp(); await unlock();
+    const second = (await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.setup.test;
+    expect(second.idempotency_key).not.toBe(first.idempotency_key);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].body.from).toEqual({ address: "courier@a.example.com", name: "Courier" });
+  });
+
+  it("choosing another domain grants it to the first app, so the test still sends as the app", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const { setup: st } = (await dash("POST", "/api/setup/app", { name: "Billing" })).body;
+    const r = await dash("POST", "/api/setup/domain", { domain_id: "dom_b" });
+    expect(r.body.setup.step).toBe(5); expect(r.body.setup.test.from).toEqual({ address: "billing@b.example.com", name: "Billing" });
+    expect(await grantsOf(st.app.id)).toEqual(["dom_a", "dom_b"]);
+    await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect(calls[0].body.from.address).toBe("billing@b.example.com");
+  });
+
+  it("a key in grace still sends the test as the app; once revoked the shown sender and the send both fall back to the system app", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const { setup: st } = (await dash("POST", "/api/setup/app", { name: "Billing" })).body;
+    const kid = (await keyRows(st.app.id))[0].id;
+    await E.DB.prepare("UPDATE keys SET state = 'grace', grace_until = ?1 WHERE id = ?2").bind(new Date(Date.now() + 3600_000).toISOString(), kid).run();
+    expect((await setup()).test.from.address).toBe("billing@a.example.com");
+    await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect((await attemptRows())[0]).toMatchObject({ app_id: st.app.id, key_id: kid });
+    await E.DB.prepare("UPDATE keys SET state = 'revoked', grace_until = NULL WHERE id = ?1").bind(kid).run();
+    const s = await setup();
+    expect(s.test.from.address).toBe("courier@a.example.com"); expect(s.app.key_prefix).toBeNull(); expect(s.step).toBe(5);
+    await unlock();
+    await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect(calls).toHaveLength(2); expect(calls[1].body.from.address).toBe("courier@a.example.com");
+  });
+
+  it("complete after the keyed test records the first app without a body; complete needs the claim", async () => {
+    await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
+    const { setup: st } = (await dash("POST", "/api/setup/app", { name: "Billing" })).body;
+    await dash("POST", "/api/setup/test", { to: "owner@example.org" });
+    expect((await attemptRows())[0].app_id).toBe(st.app.id);
+    const kv = await state(); const claimedAt = kv.claimed_at; kv.claimed_at = null; await putState(kv);
+    const refused = await dash("POST", "/api/setup/complete", {});
+    expect(refused.status).toBe(409); expect(refused.body.name).toBe("claim_required");
+    kv.claimed_at = claimedAt; await putState(kv);
+    const r = await dash("POST", "/api/setup/complete", {});
+    expect(r.status).toBe(200); expect(r.body.setup.app).toMatchObject({ id: st.app.id, name: "Billing" }); expect(r.body.setup.step).toBeNull();
+    const au = await E.DB.prepare("SELECT detail_json FROM audit WHERE action = 'setup.complete'").first<any>();
+    expect(JSON.parse(au.detail_json)).toEqual({ domain: "a.example.com", app: "Billing" });
   });
 });

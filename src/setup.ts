@@ -12,15 +12,18 @@ import { resolveAlert } from "./alerts";
 import { sendEmail } from "./send/send";
 import { dashboardEmail } from "./log";
 import { parseAddress, type Body, str, bool } from "./validate";
+import { createApp } from "./apps";
+import { keyIsLive, type AppRow, type KeyRow } from "./keys";
 
 /**
- * First-run wizard backend (04 §1, spec §2 "Protect", A7, A22). Four steps, each saved on its own and resumable:
- * 1 token (verified at Cloudflare, every permission group tested with a read or a dry run, stored encrypted),
- * 2 sending domain (one of the sendable domains), 3 test send (the system app; the Idempotency-Key is derived from
- * domain + recipient + a generation, so two clicks or two tabs collapse into one mail and "Send again" within the key's
- * day replays unless the earlier outcome is final and not delivered), 4 first app (created through the live apps route;
- * `complete` records it). The step is derived from what is saved and from the live domain, never trusted from the
- * client; `settings.wizard_step` mirrors it (null once complete) for the shell.
+ * First-run wizard backend (04 §1, spec §2 "Protect", A7, A22, A30). Five steps, each saved on its own and resumable:
+ * 1 claim (the Access identity that owns the install acknowledges it and sets the alert address), 2 token (verified at
+ * Cloudflare, every permission group tested with a read or a dry run, stored encrypted), 3 sending domain (one of the
+ * sendable domains), 4 first app and key (created here, granted the domain; skippable), 5 test send (with the first app's
+ * key when there is one, else the system app; the Idempotency-Key is derived from domain + recipient + a generation, so
+ * two clicks or two tabs collapse into one mail and "Send again" within the key's day replays unless the earlier outcome
+ * is final and not delivered). `complete` ends the wizard. The step is derived from what is saved and from the live
+ * domain, never trusted from the client; `settings.wizard_step` mirrors it (null once complete) for the shell.
  * State that has no column lives in KV `setup:v1` (owner-only, one writer at a time is assumed; the send itself is
  * made safe by the idempotency claim, not by KV).
  */
@@ -39,6 +42,8 @@ export interface TestRec {
 /** A send that was claimed (key saved) and not yet recorded as completed: a crash or a lost response resumes it. */
 export interface Claim { key: string; hash: string; to: string; generation: number }
 export interface SetupState {
+  /** Step 1: the owner acknowledged the identity that owns the install (the gate made it owner on its first request). */
+  claimed_at: string | null;
   domain: { id: string; name: string } | null;
   /** One record per (domain, recipient), keyed by `sha256(domain id | address)[:24]`; `current` names the one the screen shows. */
   tests: Record<string, TestRec>;
@@ -47,9 +52,12 @@ export interface SetupState {
   /** The resend lock, kept apart from the tests so a domain change does not lift it. */
   lock_until: string | null;
   app: { id: string; name: string } | null;
+  /** The key minted with the first app in step 4: the test in step 5 sends with it. */
+  app_key_id: string | null;
+  app_skipped_at: string | null;
   completed_at: string | null;
 }
-const EMPTY: SetupState = { domain: null, tests: {}, current: null, claim: null, lock_until: null, app: null, completed_at: null };
+const EMPTY: SetupState = { claimed_at: null, domain: null, tests: {}, current: null, claim: null, lock_until: null, app: null, app_key_id: null, app_skipped_at: null, completed_at: null };
 const hashFor = async (domainId: string, address: string) => (await sha256Hex(`${domainId}|${address}`)).slice(0, 24);
 
 export interface PermissionCheck { name: string; ok: boolean; required: boolean; detail: string | null; effect?: string }
@@ -68,6 +76,26 @@ async function liveDomain(env: Env, s: SetupState): Promise<DomainView | null> {
   if (!s.domain) return null;
   const d = (await listDomainViews(env)).find((x) => x.id === s.domain!.id && !x.removed_at);
   return d && d.sendable ? d : null;
+}
+
+/** The first app as it is now (null when archived or gone), with its wizard key when that key still works. */
+async function liveApp(env: Env, s: SetupState): Promise<{ app: AppRow; key: KeyRow | null } | null> {
+  if (!s.app) return null;
+  const app = await env.DB.prepare("SELECT * FROM apps WHERE id = ?1 AND is_system = 0 AND archived_at IS NULL").bind(s.app.id).first<AppRow>();
+  if (!app) return null;
+  const key = s.app_key_id ? await env.DB.prepare("SELECT * FROM keys WHERE id = ?1 AND app_id = ?2").bind(s.app_key_id, app.id).first<KeyRow>() : null;
+  return { app, key: key && keyIsLive(key) ? key : null };
+}
+
+/** The Access team domain as a host (whoami, the claim step); the raw value when it is not a URL. */
+export function teamHost(v: string | undefined): string | null { if (!v) return null; try { return new URL(v).host; } catch { return v; }
+}
+
+/** The test's From: the first app's name as a local part on the chosen domain, or the system app's courier@. */
+export function testSender(app: AppRow | null, domain: string): { address: string; name: string } {
+  if (!app) return { address: `courier@${domain}`, name: "Courier" };
+  const local = app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "test";
+  return { address: `${local}@${domain}`, name: app.name };
 }
 
 async function testOutcome(env: Env, rec: TestRec | undefined): Promise<Outcome | null> {
@@ -108,25 +136,27 @@ export function storedPermissions(json: string | null | undefined, fingerprint: 
 export async function setupView(env: Env) {
   const [s, tok, settings] = await Promise.all([
     load(env), tokenStatus(env),
-    env.DB.prepare("SELECT owner_email, token_permissions_json, wizard_step FROM settings WHERE id = 1").first<{ owner_email: string | null; token_permissions_json: string | null; wizard_step: string | null }>(),
+    env.DB.prepare("SELECT owner_email, owner_set_at, alert_to, token_permissions_json, wizard_step FROM settings WHERE id = 1").first<{ owner_email: string | null; owner_set_at: string | null; alert_to: string | null; token_permissions_json: string | null; wizard_step: string | null }>(),
   ]);
   const rec = currentTest(s);
-  const [domain, outcome] = await Promise.all([liveDomain(env, s), testOutcome(env, rec)]);
+  const [domain, outcome, wizardApp] = await Promise.all([liveDomain(env, s), testOutcome(env, rec), liveApp(env, s)]);
   const delivered = outcome?.status === "delivered";
-  const step = s.completed_at ? null : !tok.connected ? "1" : !domain ? "2" : !(delivered && rec?.received_confirmed) ? "3" : "4";
+  // Claim → token → domain → app (or skipped) → test. The test step stays current until `complete`: its Finish is the end.
+  const step = s.completed_at ? null : !s.claimed_at ? "1" : !tok.connected ? "2" : !domain ? "3" : !wizardApp && !s.app_skipped_at ? "4" : "5";
   if ((settings?.wizard_step ?? null) !== step) await env.DB.prepare("UPDATE settings SET wizard_step = ?1 WHERE id = 1").bind(step).run();
-  let team: string | null = null;
-  try { team = new URL(env.TEAM_DOMAIN).host; } catch { team = env.TEAM_DOMAIN || null; }
+  const team = teamHost(env.TEAM_DOMAIN);
   // The permission results are shown only for the token they were measured on (the two stores are written one after the other).
   const permissions = tok.connected ? storedPermissions(settings?.token_permissions_json, tok.fingerprint) : null;
   return {
     setup: {
       step: step === null ? null : Number(step),
-      owner: { email: settings?.owner_email ?? null, team },
+      claimed_at: s.claimed_at,
+      owner: { email: settings?.owner_email ?? null, team, set_at: settings?.owner_set_at ?? null, alert_to: settings?.alert_to ?? null },
       token: { fingerprint: tok.connected ? tok.fingerprint : null, account_id: tok.connected ? tok.account_id : null, checked_at: tok.checked_at ?? null, permissions },
       domain: domain ? { id: domain.id, name: domain.name } : null,
-      test: { sent_at: rec?.sent_at ?? null, idempotency_key: rec?.idempotency_key ?? null, to: rec?.to ?? s.claim?.to ?? null, received_confirmed: rec?.received_confirmed ?? false, pending: !!s.claim, lock_until: s.lock_until, outcome },
-      app: s.app,
+      test: { sent_at: rec?.sent_at ?? null, idempotency_key: rec?.idempotency_key ?? null, to: rec?.to ?? s.claim?.to ?? null, received_confirmed: rec?.received_confirmed ?? false, pending: !!s.claim, lock_until: s.lock_until, outcome, from: domain ? testSender(wizardApp?.key ? wizardApp.app : null, domain.name) : null },
+      app: wizardApp ? { id: wizardApp.app.id, name: wizardApp.app.name, key_prefix: wizardApp.key?.prefix ?? null } : null,
+      app_skipped: !!s.app_skipped_at,
       completed_at: s.completed_at,
     },
   };
@@ -304,18 +334,81 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
 
 // ---- steps 2 to 4 ---------------------------------------------------------------------------------------------------
 
+/**
+ * Step 1: the owner acknowledges the identity that owns the install and names the alert address (defaults to the Access
+ * e-mail). The gate already made this identity the owner on its first request (spec §2); the step records consent and is
+ * where a passkey mode would register. Idempotent: a second claim only updates the alert address.
+ */
+export async function claimSetup(env: Env, body: Body, actor: { sub: string; ip: string; email: string }) {
+  let alertTo: string | null | undefined; // undefined: not in the body, leave the setting alone
+  if ("alert_to" in body) {
+    const raw = body.alert_to === null ? "" : str(body, "alert_to", { max: 320 }) ?? "";
+    if (!raw) alertTo = null;
+    else { const p = parseAddress(raw); if (!p || p.name) throw new HttpError(422, "validation_error", "alert_to must be one bare email address."); alertTo = p.address; }
+  }
+  const s = await load(env);
+  const at = nowIso();
+  // The audit is written once per install, guarded in D1 (not by the KV flag): a retry after a failed KV write audits nothing more.
+  const stmts = [
+    env.DB.prepare("INSERT INTO audit (id, actor, action, target, detail_json, ip, created_at) SELECT ?1, ?2, 'setup.claim', NULL, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM audit WHERE action = 'setup.claim')")
+      .bind(newId("au"), actor.sub, JSON.stringify({ email: actor.email, alert_to: alertTo ?? null }), actor.ip || null, at),
+  ];
+  if (alertTo !== undefined) stmts.push(env.DB.prepare("UPDATE settings SET alert_to = ?1, updated_at = ?2 WHERE id = 1").bind(alertTo, at));
+  await env.DB.batch(stmts);
+  if (!s.claimed_at) { s.claimed_at = at; await save(env, s); }
+  return setupView(env);
+}
+
+/**
+ * Step 4: the first app, granted the chosen domain, with its key (returned once). `{skip: true}` records that the owner
+ * went on without one; the test then uses the system app. A second create while an app exists is refused: the wizard
+ * holds one app, more are made under Apps.
+ */
+export async function createFirstApp(env: Env, body: Body, actor: { sub: string; ip: string }) {
+  const s = await load(env);
+  const d = await liveDomain(env, s);
+  if (!d) throw new HttpError(409, "domain_required", "Pick a sendable domain first (step 3).");
+  if (bool(body, "skip") === true) {
+    if (!s.app_skipped_at && !(await liveApp(env, s))) {
+      s.app_skipped_at = nowIso();
+      s.current = null; // the test is the system app's now: an earlier app's result no longer stands for it
+      await save(env, s);
+    }
+    return { ...(await setupView(env)), key: null };
+  }
+  if (await liveApp(env, s)) throw new HttpError(409, "app_exists", "The first app exists; add more under Apps.");
+  const name = str(body, "name", { required: true, max: 64 })!;
+  const made = await createApp(env, { name, grants: [d.id] }, actor);
+  // The app and its key exist from here on; whatever fails next, the key is handed over (it is shown once).
+  let warning: string | null = null;
+  try {
+    const cur = await load(env);
+    cur.app = { id: made.app.id, name: made.app.name }; cur.app_key_id = made.key_id; cur.app_skipped_at = null;
+    cur.current = null; // the test is this app's now
+    await save(env, cur);
+  } catch (e) { warning = `The app and its key were created, but the setup state could not be saved (${describe(e)}). Copy the key; the app is under Apps.`; }
+  let view: Awaited<ReturnType<typeof setupView>>;
+  try { view = await setupView(env); } catch (e) { if (!warning) warning = `The app and its key were created; the setup state could not be read back (${describe(e)}).`; view = { setup: null } as unknown as Awaited<ReturnType<typeof setupView>>; }
+  return { ...view, key: made.key, app: { id: made.app.id, name: made.app.name }, warning };
+}
+
 export async function chooseDomain(env: Env, body: Body, actor: { sub: string; ip: string }) {
   const id = str(body, "domain_id", { required: true, max: 64 })!;
   const d = (await listDomainViews(env)).find((x) => x.id === id && !x.removed_at);
   if (!d) throw new HttpError(404, "not_found", "No such domain.");
   if (!d.sendable) throw new HttpError(409, "domain_not_sendable", `${d.name} is not verified for sending yet. Finish adding it, then come back.`);
   const s = await load(env);
-  if (s.domain?.id !== d.id) {
+  const changed = s.domain?.id !== d.id;
+  if (changed) {
     s.current = null; // a new domain means a new test (earlier ones stay on record per domain); the resend lock stays
     s.domain = { id: d.id, name: d.name };
     await save(env, s);
-    await env.DB.batch([auditStatement(env, actor.sub, "setup.domain", d.id, { name: d.name }, actor.ip)]);
   }
+  // The first app sends from the chosen domain: the grant is ensured on every choice (a retry after a failed write included).
+  const wiz = await liveApp(env, s);
+  const stmts = wiz ? [env.DB.prepare("INSERT OR IGNORE INTO grants (app_id, domain_id, created_at) VALUES (?1, ?2, ?3)").bind(wiz.app.id, d.id, nowIso())] : [];
+  if (changed) stmts.push(auditStatement(env, actor.sub, "setup.domain", d.id, { name: d.name, granted_to: wiz?.app.name ?? null }, actor.ip));
+  if (stmts.length) await env.DB.batch(stmts);
   return setupView(env);
 }
 
@@ -323,18 +416,22 @@ export async function sendTest(env: Env, body: Body, actor: { sub: string; ip: s
   const to = parseAddress(str(body, "to", { required: true, max: 254 })!);
   if (!to || to.name) throw new HttpError(422, "validation_error", "to must be one bare address you can read.");
   const s = await load(env);
-  if (!s.domain) throw new HttpError(409, "domain_required", "Pick a sending domain first (step 2).");
+  if (!s.domain) throw new HttpError(409, "domain_required", "Pick a sending domain first (step 3).");
   if (s.lock_until && Date.now() < Date.parse(s.lock_until)) throw new HttpError(409, "too_soon", "Send again unlocks at 60 s.");
   // The domain must still be sendable and granted to the system app (sync grants it; a fresh domain may not have had a sync yet).
   await systemGrantsSync(env);
   const d = await liveDomain(env, s);
-  if (!d) throw new HttpError(409, "domain_not_sendable", "The chosen domain is not sendable right now. Check it under Domains, or pick another (step 2).");
-  const authed = await systemAuthed(env);
+  if (!d) throw new HttpError(409, "domain_not_sendable", "The chosen domain is not sendable right now. Check it under Domains, or pick another (step 3).");
+  // With a first app whose wizard key still works, the test is that app's send, with that key: what the owner will run.
+  const wiz = await liveApp(env, s);
+  const authed = wiz?.key ? { app: wiz.app, key: wiz.key } : await systemAuthed(env);
   if (!authed) throw new HttpError(500, "internal_error", "The system app is missing.");
+  if (authed.app.state === "paused") throw new HttpError(409, "app_paused", `${authed.app.name} is paused; resume it under Apps, then send the test.`);
+  const sender = testSender(wiz?.key ? wiz.app : null, d.name);
   // The key is derived, not random: two clicks or two tabs make the same key and the idempotency claim lets one mail out.
   // Per (domain, recipient): the same key replays (no second mail) unless the recorded outcome is final and not delivered,
   // stale or swept, or the key was burnt by a refusal: then the generation moves on and a real message goes out.
-  const hash = await hashFor(d.id, to.address);
+  const hash = await hashFor(`${d.id}|${authed.app.id}`, to.address);
   const rec = s.tests[hash];
   let generation: number;
   if (s.claim && s.claim.hash === hash) generation = s.claim.generation; // a send claimed earlier and never recorded: resume its exact key
@@ -352,8 +449,8 @@ export async function sendTest(env: Env, body: Body, actor: { sub: string; ip: s
   const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({
-      from: `Courier <courier@${d.name}>`, to: [to.address], subject: "Courier test message",
-      text: `This is the test message from your Courier.\n\nIf you can read this, the domain ${d.name}, the API token and the event subscription work end to end. Tick "I received it" in the wizard to continue.`,
+      from: `${sender.name} <${sender.address}>`, to: [to.address], subject: "Courier test message",
+      text: `This is the test message from your Courier${wiz?.key ? `, sent by the app ${authed.app.name} with its key` : ""}.\n\nIf you can read this, the domain ${d.name}, the API token and the event subscription work end to end. Tick "I received it" in the wizard to finish.`,
       tags: [{ name: "courier", value: "setup-test" }],
     }),
   });
@@ -373,7 +470,7 @@ export async function sendTest(env: Env, body: Body, actor: { sub: string; ip: s
   const replayed = out.headers?.["Idempotent-Replayed"] === "true" && cur.tests[hash]?.attempt_id === id;
   if (!replayed) cur.tests[hash] = { to: to.address, sent_at: nowIso(), idempotency_key: key, attempt_id: id, received_confirmed: false, generation, next: cur.tests[hash]?.next ?? 0 };
   await save(env, cur);
-  if (!replayed) await env.DB.batch([auditStatement(env, actor.sub, "setup.test", id, { to: to.address, domain: d.name }, actor.ip)]);
+  if (!replayed) await env.DB.batch([auditStatement(env, actor.sub, "setup.test", id, { to: to.address, domain: d.name, app: authed.app.name }, actor.ip)]);
   return setupView(env);
 }
 
@@ -409,9 +506,10 @@ export async function completeSetup(env: Env, body: Body, actor: { sub: string; 
     appId = (app as { id: string }).id;
   }
   const s = await load(env);
-  if (!(await tokenStatus(env)).connected) throw new HttpError(409, "token_required", "Connect a Cloudflare token first (step 1).");
+  if (!s.claimed_at && !s.completed_at) throw new HttpError(409, "claim_required", "Claim the install first (step 1).");
+  if (!(await tokenStatus(env)).connected) throw new HttpError(409, "token_required", "Connect a Cloudflare token first (step 2).");
   const d = await liveDomain(env, s);
-  if (!d) throw new HttpError(409, "domain_required", "Pick a sendable domain first (step 2).");
+  if (!d) throw new HttpError(409, "domain_required", "Pick a sendable domain first (step 3).");
   if (appId) {
     const row = await env.DB.prepare("SELECT id, name FROM apps WHERE id = ?1 AND is_system = 0 AND archived_at IS NULL").bind(appId).first<{ id: string; name: string }>();
     if (!row) throw new HttpError(404, "not_found", "No such app.");

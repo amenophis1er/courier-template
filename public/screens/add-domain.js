@@ -94,7 +94,7 @@ async function resume(ctx, page, id) {
     };
     next.addEventListener("click", run);
     if (current === "done") {
-      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> is verified and receiving is enabled. Grant it to an app to start sending.</span></div>`, html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
+      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> is verified and receiving is enabled. Grant it to an app to start sending.</span></div>`, ctx.whoami?.setup_step ? html`<div class="row"><a class="btn btn-primary" href="/app/setup/3">Back to setup</a><a class="btn" href="/app/domains/${id}">Open domain</a></div>` : html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
     } else {
       content.append(dnsTable(rec.records, { domain: d.name, postAdd: current !== "created" }));
       if (current === "records_added" || current === "dns_ready") content.append(html`<span class="help">Cloudflare checks the records on its own schedule; verification can take a few minutes after the records resolve. Checked ${absUtc(rec.checked_at)}.</span>`);

@@ -14,7 +14,7 @@ Site and install guide: [courier.amenophis.dev](https://courier.amenophis.dev).
 
 1. Click **Deploy to Cloudflare** above. Cloudflare copies the template into a repository of yours, creates the D1 database, the KV namespace, the R2 bucket and the queues, and deploys the Worker. On the setup page paste any random string of 32+ characters as `ENCRYPTION_KEY` (`openssl rand -base64 32`).
 2. Open the Worker's address with `/app/` at the end. Courier's first page sets up Cloudflare Access for you: paste a token (pre-filled link: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit) and your email, and Courier creates the Access application, allows you and sets the two secrets; the token is used for those calls and dropped. The same page lists the three steps for doing it by hand: create a Cloudflare Access self-hosted application for `<worker host>` with path `app` (and `app/*`) allowing your email, copy its audience tag and your team domain, and add them to the Worker as the secrets `POLICY_AUD` and `TEAM_DOMAIN` (Settings → Variables and Secrets; no redeploy needed).
-3. Open `/app/` again, sign in through Access: you are the owner, and the wizard takes over (Cloudflare API token, first sending domain, test send, first app and key).
+3. Open `/app/` again, sign in through Access: you are the owner, and the first-run page takes over (claim, Cloudflare API token, first sending domain, first app and key, a test send with that key). It is one card without the dashboard around it; afterwards it stays reachable as the recap behind "Setup" in the sidebar footer.
 
 A custom domain (`courier.<your zone>`) can be added any time under the Worker's Settings → Domains & Routes; update the Access application's domain to match.
 

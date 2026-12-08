@@ -81,7 +81,7 @@ function checkDefaultFrom(raw: string | undefined, granted: DomainLite[]): strin
 export interface CreateInput { name: string; description?: string; grants: string[]; default_from?: string }
 
 /** New app (screen 4.2): name, ≥ 1 grant, optional default from; the first key is issued in the same batch. */
-export async function createApp(env: Env, input: CreateInput, actor: Actor): Promise<{ app: AppView; key: string }> {
+export async function createApp(env: Env, input: CreateInput, actor: Actor): Promise<{ app: AppView; key: string; key_id: string }> {
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(input.name)) throw invalid("name", "must be 1 to 64 characters: letters, digits, space, dot, underscore or dash");
   if (input.name.toLowerCase() === "courier") throw invalid("name", "is reserved for the system app");
   if (!input.grants.length) throw invalid("grants", "must name at least one domain");
@@ -103,7 +103,7 @@ export async function createApp(env: Env, input: CreateInput, actor: Actor): Pro
     if (e instanceof Error && /UNIQUE constraint failed: (index 'apps_name'|apps\.name)/.test(e.message)) throw new HttpError(409, "name_taken", `An app named ${input.name} already exists.`);
     throw e;
   }
-  return { app: await getApp(env, id), key: minted.full };
+  return { app: await getApp(env, id), key: minted.full, key_id: key.id };
 }
 
 export interface Patch {

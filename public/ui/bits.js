@@ -118,7 +118,7 @@ export function totals(rows, { windows = ["24 h", "30 d"], loading = false } = {
  */
 export function stageRail(stages, { current, failed, onResume, horizontal = false, label = "Stages" }) {
   const el = html`<ol aria-label="${label}" class="rail panel ${horizontal ? "horizontal" : ""}"></ol>`;
-  const idx = stages.findIndex((s) => s.key === current);
+  const idx = current === "end" ? stages.length : stages.findIndex((s) => s.key === current);
   stages.forEach((s, i) => {
     const isFailed = failed && failed.key === s.key;
     const state = isFailed ? "failed" : i < idx ? "done" : i === idx ? "cur" : "later";

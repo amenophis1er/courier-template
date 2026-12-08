@@ -19,7 +19,7 @@ const IP = "203.0.113.9";
 const ok = (result: unknown, extra: Record<string, unknown> = {}) => Response.json({ success: true, errors: [], messages: [], result, ...extra });
 const err = (status: number, code: number, message: string) => Response.json({ success: false, errors: [{ code, message }], messages: [], result: null }, { status });
 
-interface Cfg { deny?: RegExp; down?: RegExp; noWorker?: boolean; noOrg?: boolean; apps?: any[]; policies?: Record<string, any[]>; echoToken?: RegExp }
+interface Cfg { notEnabled?: boolean; deny?: RegExp; down?: RegExp; noWorker?: boolean; noOrg?: boolean; apps?: any[]; policies?: Record<string, any[]>; echoToken?: RegExp }
 let log: { method: string; path: string; body: any }[] = [];
 let cfg: Cfg = {};
 function fakeCf() {
@@ -29,6 +29,7 @@ function fakeCf() {
     const body = init?.body ? JSON.parse(init.body as string) : null;
     log.push({ method, path, body });
     if (cfg.down?.test(path)) return err(503, 10000, "down");
+    if (cfg.notEnabled && path === `/accounts/${ACCT}/access/organizations`) return err(403, 9999, "access.api.error.not_enabled: Access is not enabled. Visit the Access dashboard at https://dash.cloudflare.com/ and click the 'Enable Access' button.");
     if (cfg.deny?.test(`${method} ${path}`)) return err(403, 10000, "Authentication error");
     if (cfg.echoToken?.test(path)) return err(400, 10000, `bad request for ${(init?.headers as Record<string, string>)?.Authorization ?? ""}`);
     if (path === "/accounts") return ok([{ id: ACCT, name: "Acme" }], { result_info: { total_count: 1, page: 1, per_page: 50 } });
@@ -56,7 +57,7 @@ const secretsPut = () => log.filter((l) => l.method === "PUT" && l.path.endsWith
 const auditRows = () => E.DB.prepare("SELECT action, target, detail_json FROM audit WHERE action = 'install_access'").all<{ action: string; target: string; detail_json: string }>().then((r) => r.results);
 
 beforeEach(async () => {
-  resetFake(); cfg = {}; fakeCf();
+  resetFake(); cfg = {}; fakeCf(); await E.KV.delete("account:v1"); await E.KV.delete("worker:v1");
   await E.DB.prepare("DELETE FROM audit WHERE action = 'install_access'").run();
   const keys = await E.KV.list({ prefix: "install:rl:" }); for (const k of keys.keys) await E.KV.delete(k.name);
 });
@@ -99,6 +100,15 @@ describe("set up Access for me", () => {
     const j = await (await worker.fetch(new Request(`https://courier-acme.acme.workers.dev/app/install.json`), fresh, ctx)).json() as any;
     expect(j.worker_name).toBe("courier-acme");
     expect(await fresh.KV.get("worker:v1")).toBe("courier-acme");
+  });
+
+  it("a fresh account where Zero Trust was never enabled: says so, not that the token lacks a permission", async () => {
+    cfg.notEnabled = true;
+    const r = await post({ email: "o@example.com", token: TOKEN });
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ name: "zero_trust_not_set_up", failure: { step: "organization" } });
+    expect(r.body.message).toContain("pick a team name");
+    expect(r.body.message).not.toContain("The token needs");
   });
 
   it("refuses a token whose account does not own this Worker, before any Access call", async () => {

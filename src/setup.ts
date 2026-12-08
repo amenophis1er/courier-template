@@ -14,6 +14,30 @@ import { dashboardEmail } from "./log";
 import { parseAddress, type Body, str, bool } from "./validate";
 import { createApp } from "./apps";
 import { keyIsLive, type AppRow, type KeyRow } from "./keys";
+import { workerName } from "./attlinks";
+
+/**
+ * Of several accounts a token reaches, the one this Worker runs in: its `courier-jobs` queue is consumed by this Worker's
+ * script (needs Queues Read, which Courier's token has), or a script by this name exists there (Workers Scripts, which the
+ * install token has). Exactly one match wins; none or several, and the owner is asked. Remembered once known.
+ */
+async function ownAccount(env: Env, token: string, accounts: Account[], host?: string): Promise<Account | undefined> {
+  const remembered = await env.KV.get("account:v1");
+  const known = accounts.find((a) => a.id === remembered);
+  if (known) return known;
+  const name = await workerName(env, host);
+  const runsHere = async (a: Account): Promise<boolean> => {
+    const creds: Credentials = { token, accountId: a.id };
+    try {
+      const q = await cfCall<{ queue_name: string; consumers?: { script?: string; script_name?: string; service?: string }[] }[]>(env, "GET", `/accounts/${a.id}/queues?per_page=100`, undefined, { creds, timeoutMs: PROBE_TIMEOUT_MS });
+      return (q.result ?? []).some((x) => x.queue_name === "courier-jobs" && (x.consumers ?? []).some((c) => (c.script ?? c.script_name ?? c.service) === name));
+    } catch { /* no Queues permission: try the script */ }
+    try { await cfCall(env, "GET", `/accounts/${a.id}/workers/scripts/${encodeURIComponent(name)}/secrets`, undefined, { creds, timeoutMs: PROBE_TIMEOUT_MS }); return true; }
+    catch { return false; }
+  };
+  const hits = (await Promise.all(accounts.slice(0, 10).map(async (a) => ((await runsHere(a)) ? a : null)))).filter((a): a is Account => !!a);
+  return hits.length === 1 ? hits[0] : undefined;
+}
 
 /**
  * First-run wizard backend (04 §1, spec §2 "Protect", A7, A22, A30). Five steps, each saved on its own and resumable:
@@ -147,8 +171,10 @@ export async function setupView(env: Env) {
   const team = teamHost(env.TEAM_DOMAIN);
   // The permission results are shown only for the token they were measured on (the two stores are written one after the other).
   const permissions = tok.connected ? storedPermissions(settings?.token_permissions_json, tok.fingerprint) : null;
+  const accountId = await env.KV.get("account:v1");
   return {
     setup: {
+      account_id: accountId,
       step: step === null ? null : Number(step),
       claimed_at: s.claimed_at,
       owner: { email: settings?.owner_email ?? null, team, set_at: settings?.owner_set_at ?? null, alert_to: settings?.alert_to ?? null },
@@ -194,7 +220,7 @@ const unavailable = (e: unknown) => new HttpError(502, "provider_error", `Cloudf
  * Verifies a pasted token without storing it: 40ish characters, reaches exactly one account (or the one named) and is
  * active. Shared by the wizard (connectToken) and the pre-Access install flow (install.ts). Cloudflare unreachable → 502.
  */
-export async function resolveToken(env: Env, token: string, wanted: string | null): Promise<{ probe: Credentials; account: Account; call: <T>(method: string, path: string, b?: unknown) => Promise<{ status: number; result: T; raw: CfEnvelope<T> }> }> {
+export async function resolveToken(env: Env, token: string, wanted: string | null, host?: string): Promise<{ probe: Credentials; account: Account; call: <T>(method: string, path: string, b?: unknown) => Promise<{ status: number; result: T; raw: CfEnvelope<T> }> }> {
   if (token.length < 20 || !/^[A-Za-z0-9_-]+$/.test(token)) throw new HttpError(422, "token_invalid", "Paste the whole token: Cloudflare API tokens are 40 characters of letters, digits, - and _.");
   const probe: Credentials = { token, accountId: wanted ?? "" };
   const call = <T>(method: string, path: string, b?: unknown) => cfCall<T>(env, method, path, b, { creds: probe, timeoutMs: PROBE_TIMEOUT_MS });
@@ -226,12 +252,14 @@ export async function resolveToken(env: Env, token: string, wanted: string | nul
   let account: Account | undefined;
   if (wanted) account = accounts.find((a) => a.id === wanted);
   else if (accounts.length === 1) account = accounts[0];
+  else if (accounts.length > 1) account = await ownAccount(env, token, accounts, host);
   if (!account) {
     if (!accounts.length) throw new HttpError(422, "token_invalid", "This token reaches no account and no zone. On Cloudflare's form, check that the account is included under Account Resources and at least one zone under Zone Resources.");
     if (wanted) throw new HttpError(422, "account_required", `This token does not reach account ${wanted}${truncated ? ` among the first ${accounts.length} accounts listed` : ""}. It reaches: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024));
     throw new HttpError(422, "account_required", `This token reaches ${accounts.length} accounts; enter the account id to use. Choices: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024));
   }
   probe.accountId = account.id;
+  if ((await env.KV.get("account:v1")) !== account.id) await env.KV.put("account:v1", account.id); // pre-selects the account next time
 
   // Active? User tokens answer at /user/tokens/verify; account-owned tokens get a 4xx there and answer at the account.
   let active = false; let verifyDetail = "";

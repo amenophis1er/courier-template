@@ -5,7 +5,7 @@ import { RESEND_LOCK_MS, sendTest } from "../src/setup";
 
 /** the wizard backend (04 §1, A22): token verify + store, domain, test send, received, complete. */
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
-interface Cfg { accounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[][]; status?: string; verifyUser?: boolean; zones?: { id: string; name: string }[]; fail?: RegExp; failStatus?: number; transport?: RegExp; graphqlErrors?: boolean; graphqlTransport?: boolean; queues?: string[] }
+interface Cfg { accounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[][]; status?: string; verifyUser?: boolean; zones?: { id: string; name: string }[]; fail?: RegExp; failStatus?: number; transport?: RegExp; graphqlErrors?: boolean; graphqlTransport?: boolean; queues?: string[]; consumers?: Record<string, string> }
 let cfg: Cfg;
 const log: string[] = [];
 const bodies: { path: string; body: any }[] = [];
@@ -44,7 +44,7 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined 
   if (/^\/zones\/[^/]+\/email\/routing\/rules$/.test(path)) return ok([]);
   if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
   if (/\/dns_records$/.test(path)) return ok([]);
-  if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n })));
+  if (/^\/accounts\/[^/]+\/queues$/.test(path)) { const acct = path.split("/")[2]; return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n, consumers: cfg.consumers?.[acct] ? [{ script: cfg.consumers[acct] }] : [] }))); }
   if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok(url.searchParams.get("name") === "courier" ? [{ uuid: "d1-courier", name: "courier" }] : []);
   if (/^\/accounts\/[^/]+\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
   return err(404, 7000, `no route ${path}`);
@@ -67,7 +67,7 @@ const chooseA = async () => { await dash("POST", "/api/setup/domain", { domain_i
 
 beforeEach(async () => {
   await resetDb(); resetFake(); log.length = 0; bodies.length = 0; cfg = {};
-  await E.KV.delete("token:v1"); await E.KV.delete("setup:v1");
+  await E.KV.delete("token:v1"); await E.KV.delete("setup:v1"); await E.KV.delete("account:v1"); await E.KV.delete("worker:v1");
   await E.DB.prepare("UPDATE settings SET wizard_step = NULL, token_permissions_json = NULL, token_fingerprint = NULL, owner_email = 'owner@example.com' WHERE id = 1").run();
   onCf((i, init) => Promise.resolve(cf(i, init)) as Promise<Response>);
   await claim(); // step 1 is the owner's acknowledgement; every later step assumes it
@@ -181,6 +181,25 @@ describe("POST /app/api/setup/token", () => {
     cfg = {};
     expect((await post({ token: TOKEN, account_id: "acct1" })).status).toBe(200);
     expect((await post({ token: TOKEN, account_id: "acct2" })).body.name).toBe("account_required");
+  });
+
+  it("several accounts: the one whose courier-jobs queue this Worker consumes is picked without asking, then remembered", async () => {
+    cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
+    cfg.consumers = { acct1: "courier-live", acct2: "courier" }; // this Worker's name is the default "courier"
+    let r = await post({ token: TOKEN });
+    expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
+    expect(await E.KV.get("account:v1")).toBe("acct2");
+    // Remembered: picked again when the queues no longer tell.
+    cfg.consumers = {};
+    r = await post({ token: TOKEN });
+    expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
+    // Both accounts run a Worker by this name: ambiguous, the owner is asked.
+    await E.KV.delete("account:v1"); cfg.consumers = { acct1: "courier", acct2: "courier" };
+    r = await post({ token: TOKEN });
+    expect(r.status).toBe(422); expect(r.body.name).toBe("account_required");
+    // The setup view hands the remembered account to the token link.
+    await E.KV.put("account:v1", "0123456789abcdef0123456789abcdef");
+    expect((await setup()).account_id).toBe("0123456789abcdef0123456789abcdef");
   });
 
   it("a zone-only token (no account at /accounts) finds its account through its zones; none at all is refused", async () => {

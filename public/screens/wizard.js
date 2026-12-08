@@ -29,7 +29,7 @@ export async function render(ctx) {
   const root = html`<div class="fr">
     <header class="fr-top"><span class="fr-brand"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span></header>
     <main class="fr-main"><div class="fr-card">
-      <aside class="fr-rail">${stageRail(STEPS, { current: complete && step === "done" ? "end" : step, label: "Steps", horizontal: ctx.isNarrow() })}</aside>
+      <aside class="fr-rail">${stageRail(STEPS, { current: step, label: "Steps", horizontal: ctx.isNarrow() })}</aside>
       <section class="fr-body" tabindex="-1"></section>
       <div class="fr-foot"></div>
     </div></main>
@@ -57,7 +57,7 @@ async function stepClaim(setup, ctx) {
   const alertF = field({ label: "Address for alerts and the test send", block: true, control: input({ type: "email", value: setup.owner.alert_to || email, placeholder: "you@example.com" }), help: "Alerts (a failing token, bounce rates, retention) and the test message in step 5 go here. Change it later under Settings › Data." });
   const errSlot = html`<div class="hidden"></div>`;
   const next = html`<button type="submit" class="btn btn-primary">${setup.claimed_at ? "Continue" : "This is me: claim and continue"}</button>`;
-  const body = html`<form class="stack" id="claim" novalidate>${head("Welcome to your Courier", html`<span>This install at <span class="mono">${location.host}</span> is yours: the identity you signed in with is its owner, the only one who can open the dashboard, approve agents and change settings.</span>`)}${identity}<div class="warnbox">${icon("warning")}<span>Ownership is permanent. Only this identity gets in; another identity in the Access policy is refused and the attempt recorded. Changing the owner later is a recovery procedure in Settings › Account.</span></div>${alertF.el}${errSlot}</form>`;
+  const body = html`<form class="stack" id="claim" novalidate>${head("Welcome to your Courier", html`<span>This install at <span class="mono">${location.host}</span> is yours: the identity you signed in with is its owner, the only one who can open the dashboard, approve agents and change settings.</span>`)}${identity}<div class="warnbox">${icon("warning")}<span>${ctx.whoami?.auth?.mode === "passkey" ? "Ownership is permanent. Only your passkeys get in. If you lose them, the sign-in page's recovery registers a new one with the Worker's CLAIM_CODE variable." : "Ownership is permanent. Only this identity gets in; another identity in the Access policy is refused and the attempt recorded. Changing the owner later is a recovery procedure in Settings › Account."}</span></div>${alertF.el}${errSlot}</form>`;
   body.addEventListener("submit", async (e) => {
     e.preventDefault(); alertF.setError(null); errSlot.classList.add("hidden");
     const v = alertF.control.value.trim();
@@ -79,13 +79,14 @@ const TOKEN_PERMISSIONS = [
   ["email_sending", "edit"], ["email_routing_rule", "edit"], ["email_routing_address", "edit"], ["zone_settings", "edit"],
   ["queues", "edit"], ["dns", "edit"], ["zone", "read"], ["account_analytics", "read"], ["d1", "read"],
 ];
-export function tokenFormUrl(host = location.host) {
+export function tokenFormUrl(host = location.host, accountId = null) {
   const keys = JSON.stringify(TOKEN_PERMISSIONS.map(([key, type]) => ({ key, type })));
-  return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=*&zoneId=all&name=${encodeURIComponent(`Courier (${host})`)}`;
+  const acct = /^[0-9a-f]{32}$/.test(accountId ?? "") ? accountId : "*"; // known once a token resolved it: the form opens on that account
+  return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=${acct}&zoneId=all&name=${encodeURIComponent(`Courier (${host})`)}`;
 }
 
 async function stepToken(setup, ctx) {
-  const create = html`<a class="btn" href="${tokenFormUrl()}" target="_blank" rel="noopener noreferrer">Create the token at Cloudflare ${icon("right")}</a>`;
+  const create = html`<a class="btn" href="${tokenFormUrl(location.host, setup.account_id)}" target="_blank" rel="noopener noreferrer">Create the token at Cloudflare ${icon("right")}</a>`;
   const tf = field({ label: "API token", block: true, control: input({ type: "password", mono: true }), help: "The button opens Cloudflare's token form with Courier's permissions filled in: Email Sending, Email Routing, Zone Settings, Queues and DNS (Edit), Zone, D1 and Account Analytics (Read). There, narrow \"All zones\" to the zones Courier will send from and set an expiry, create it, then paste it here. Courier tests each permission, stores the token encrypted and shows only its fingerprint." });
   // Shown only when the token reaches several accounts (the server answers 422 account_required naming them).
   const af = field({ label: "Account id", block: true, control: input({ mono: true, placeholder: "32 hex characters" }), help: "This token reaches several accounts; paste the id of the one Courier should use." });
@@ -129,8 +130,8 @@ async function stepDomain(setup, ctx) {
   let domains = [];
   try { const { data } = await get("/api/domains"); domains = data.domains.filter((d) => !d.removed_at); } catch { /* empty */ }
   const list = html`<div class="col" style="gap: 0"></div>`;
-  const back = ctx.query.domain && domains.some((d) => d.id === ctx.query.domain && d.sendable) ? ctx.query.domain : null;
-  let chosen = back ?? setup.domain?.id ?? domains.find((d) => d.sendable)?.id ?? null;
+  const returned = ctx.query.domain && domains.some((d) => d.id === ctx.query.domain && d.sendable) ? ctx.query.domain : null; // back from Add a domain
+  let chosen = returned ?? setup.domain?.id ?? domains.find((d) => d.sendable)?.id ?? null;
   const next = html`<button type="button" class="btn btn-primary" disabled=${!chosen}>Continue</button>`;
   const renderList = () => {
     list.replaceChildren();

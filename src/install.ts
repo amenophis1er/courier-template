@@ -109,7 +109,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
 
   // 1. The token: valid, active, one account.
   let account, call;
-  try { ({ account, call } = await resolveToken(env, token, wanted)); }
+  try { ({ account, call } = await resolveToken(env, token, wanted, host)); }
   catch (e) { if (e instanceof HttpError) throw new InstallError(e.statusCode, e.name, redact(e.message), { step: "token" }); throw e; }
   // Redaction comes before truncation, so a token straddling the cut cannot leave a prefix behind.
   const why = (e: unknown) => redact(describe(e)).slice(0, 600);
@@ -137,7 +137,8 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
     teamDomain = `https://${ad}`;
   } catch (e) {
     if (e instanceof InstallError) throw e;
-    if (e instanceof CfError && e.status === 404) throw new InstallError(422, "zero_trust_not_set_up", "This account has no Zero Trust organization yet. Open https://one.dash.cloudflare.com/ once, pick a team name on the free plan, then try again.", { step: "organization" });
+    // A fresh account answers 404, or 403 "access.api.error.not_enabled" (seen 8 Dec 2026): Zero Trust was never switched on.
+    if (e instanceof CfError && (e.status === 404 || /not_enabled/i.test(e.message))) throw new InstallError(422, "zero_trust_not_set_up", "This account has no Zero Trust organization yet. Open https://one.dash.cloudflare.com/ once, pick a team name on the free plan, then try again.", { step: "organization" });
     fail("organization", e);
   }
 

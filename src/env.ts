@@ -5,7 +5,7 @@ declare global {
     interface Env {
       ENCRYPTION_KEY: string;
       WORKER_NAME: string;
-      PUBLIC_HOST: string;
+      PUBLIC_HOST?: string; // set only for a custom domain; otherwise Courier remembers the host it is opened on
       /** Proof of control for passkey registration without Access: set in the dashboard to the code the page shows. */
       CLAIM_CODE?: string;
       /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "courier". */

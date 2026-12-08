@@ -85,6 +85,22 @@ describe("set up Access for me", () => {
     expect(JSON.stringify(r.body)).not.toContain(TOKEN);
   });
 
+  it("a renamed project: the script name comes from the workers.dev host, not from WORKER_NAME", async () => {
+    const { workerNameFromHost } = await import("../src/attlinks");
+    expect(workerNameFromHost("courier-acme.acme-1a2.workers.dev")).toBe("courier-acme");
+    expect(workerNameFromHost("courier.example.com")).toBeUndefined();
+    expect(workerNameFromHost("abc1234-courier.acme.workers.dev")).toBe("abc1234-courier"); // a preview host names the preview, which is why the template turns previews off
+    cfg.noWorker = true; // the fake account has only a script named "courier"
+    const r = await worker.fetch(new Request(`https://courier-acme.acme.workers.dev/app/install/access`, { method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": IP }, body: JSON.stringify({ email: "o@example.com", token: TOKEN }) }), fresh, ctx);
+    const body = await r.json() as any;
+    expect(r.status).toBe(422); expect(body.message).toContain("no Worker named courier-acme");
+    expect(log.some((l) => l.path === `/accounts/${ACCT}/workers/scripts/courier-acme/secrets`)).toBe(true);
+    // The install page's JSON names it too, and the name is remembered for requests on other hosts.
+    const j = await (await worker.fetch(new Request(`https://courier-acme.acme.workers.dev/app/install.json`), fresh, ctx)).json() as any;
+    expect(j.worker_name).toBe("courier-acme");
+    expect(await fresh.KV.get("worker:v1")).toBe("courier-acme");
+  });
+
   it("refuses a token whose account does not own this Worker, before any Access call", async () => {
     cfg.noWorker = true;
     const r = await post({ email: "o@example.com", token: TOKEN });

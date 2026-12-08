@@ -40,9 +40,27 @@ export async function publicHost(env: Env): Promise<string | undefined> {
   return (await env.KV.get("host:v1")) ?? undefined;
 }
 
-/** Remembers the dashboard's host for publicHost(); a no-op when PUBLIC_HOST is set or the value is unchanged. */
+/**
+ * The Worker's own script name. The deploy form lets the project be renamed (`courier-acme` when the repo name `courier`
+ * is taken) while the variable WORKER_NAME keeps its default, so the name is learnt from the workers.dev address when
+ * there is one: `<script>.<subdomain>.workers.dev`. The Access setup checks the script exists under it and the Email
+ * Routing catch-all points at it. Precedence: the workers.dev host of this request, the one remembered from an earlier
+ * request, then the variable.
+ */
+export function workerNameFromHost(host: string | undefined): string | undefined {
+  const m = host?.toLowerCase().match(/^([a-z0-9][a-z0-9-]*)\.[a-z0-9-]+\.workers\.dev$/);
+  return m?.[1];
+}
+export async function workerName(env: Env, host?: string): Promise<string> {
+  return workerNameFromHost(host) ?? (await env.KV.get("worker:v1")) ?? env.WORKER_NAME ?? "courier";
+}
+
+/** Remembers the dashboard's host for publicHost() (a no-op when PUBLIC_HOST is set) and the script name a workers.dev host reveals. */
 export async function rememberHost(env: Env, host: string): Promise<void> {
-  if (env.PUBLIC_HOST || !host || host.startsWith("localhost")) return;
+  if (!host || host.startsWith("localhost")) return;
+  const name = workerNameFromHost(host);
+  if (name && (await env.KV.get("worker:v1")) !== name) await env.KV.put("worker:v1", name);
+  if (env.PUBLIC_HOST) return;
   if ((await env.KV.get("host:v1")) !== host) await env.KV.put("host:v1", host);
 }
 

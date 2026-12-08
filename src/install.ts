@@ -1,3 +1,4 @@
+import { workerName as workerNameOf } from "./attlinks";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { readJson, str, type Body } from "./validate";
@@ -103,7 +104,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
   if (env.TEAM_DOMAIN && env.POLICY_AUD) throw new HttpError(409, "already_configured", "Access is already configured for this install.");
   const { email, token, wanted } = validateInstallBody(body);
   const redact = (m: string) => m.split(token).join("[token]");
-  const workerName = env.WORKER_NAME || "courier";
+  const workerName = await workerNameOf(env, host);
   const domain = `${host}/app`;
 
   // 1. The token: valid, active, one account.

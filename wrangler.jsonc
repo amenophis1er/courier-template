@@ -5,14 +5,16 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   // The deploy button gives the Worker a workers.dev address; add a custom domain under Settings → Domains & Routes later.
+  // No preview URLs: a `<tag>-courier….workers.dev` host would be remembered as the address of the dashboard and break passkeys.
   "workers_dev": true,
+  "preview_urls": false,
   // Everything passes through the Worker; /app/* is gated by the Access JWT before any asset is served.
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   // Variables added in the dashboard (CLAIM_CODE for a passkey registration, Access secrets set by hand) survive a deploy.
   "keep_vars": true,
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.6",
+    "COURIER_VERSION": "0.1.7",
     // The Worker's own name: the Email Routing catch-all Courier creates points at it.
     "WORKER_NAME": "courier",
     "D1_DATABASE_NAME": "courier"

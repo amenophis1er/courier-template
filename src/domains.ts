@@ -1,3 +1,4 @@
+import { workerName } from "./attlinks";
 import type { Env } from "./env";
 import { cfCall, CfError, CfTransportError } from "./cf";
 import { getCredentials } from "./token";
@@ -844,7 +845,7 @@ export async function enableReceiving(env: Env, id: string, defaultAction: "forw
   const plan = await receivingPlan(env, id);
   if (!plan.can_enable) throw new HttpError(409, "mx_in_use", plan.refusal ?? "MX in use.");
   const own = owned(r);
-  const worker = env.WORKER_NAME || "courier";
+  const worker = await workerName(env);
   const current = await cfCall<CatchAll>(env, "GET", `/zones/${r.zone_id}/email/routing/rules/catch_all`).then((x) => x.result).catch(not404(null as CatchAll | null)).catch((e) => { throw new HttpError(502, "provider_error", describe(e)); });
   const ours = pointsAtWorker(current, worker);
   if (!ours && current && (truthy(current.enabled) || own.catch_all_by_us)) {
@@ -910,7 +911,7 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
   }
   if (own.catch_all_by_us) {
     // Re-read first: a catch-all the owner has since pointed elsewhere is theirs, left as it is, and no longer Courier's to restore.
-    const worker = env.WORKER_NAME || "courier";
+    const worker = await workerName(env);
     let current: CatchAll | null | undefined;
     try { current = (await cfCall<CatchAll>(env, "GET", `/zones/${r.zone_id}/email/routing/rules/catch_all`)).result ?? null; } catch (e) { if (e instanceof CfError && e.status === 404) current = null; else { errors.push(`catch-all: ${describe(e)}`); current = undefined; } }
     if (current === null || (current && !pointsAtWorker(current, worker))) { own.catch_all_by_us = false; own.catch_all_prev = null; }

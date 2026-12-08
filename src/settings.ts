@@ -1,3 +1,4 @@
+import { workerName } from "./attlinks";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { nowIso } from "./ids";
@@ -75,7 +76,7 @@ export async function settingsView(env: Env) {
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
       // names are the template's; an install that renamed them in the deploy form knows its own.
       uninstall: {
-        worker_name: env.WORKER_NAME || "courier", host: env.PUBLIC_HOST || null, d1: "courier", kv: "courier", r2: "courier", queues: [...QUEUES],
+        worker_name: await workerName(env), host: env.PUBLIC_HOST || null, d1: "courier", kv: "courier", r2: "courier", queues: [...QUEUES],
         domains_left: left?.n ?? 0, token_fingerprint: token.fingerprint,
       },
     },

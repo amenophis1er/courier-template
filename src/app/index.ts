@@ -4,7 +4,7 @@ import { verifyAccess, checkOwner, type Identity } from "../access";
 import { HttpError, clientIp } from "../http";
 import { routes, RECOVERY, type AppEnv } from "./routes";
 import { preflight } from "../preflight";
-import { rememberHost } from "../attlinks";
+import { rememberHost, workerName } from "../attlinks";
 import { handleInstallAccess } from "../install";
 import * as pk from "../passkeys";
 
@@ -58,8 +58,9 @@ app.use("*", async (c, next) => {
     // Access or a passkey (the claim code); it names the hostname and reveals nothing stored.
     if (path === "/install/access" && c.req.method === "POST") return handleInstallAccess(c.env, c.req.raw, c.env.PUBLIC_HOST || new URL(c.req.url).host, ip);
     if (path === "/install.json") {
+      c.executionCtx.waitUntil(rememberHost(c.env, new URL(c.req.url).host).catch(() => {}));
       const pf = await preflight(c.env);
-      return c.json({ host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: c.env.WORKER_NAME || "courier", version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
+      return c.json({ host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: await workerName(c.env, new URL(c.req.url).host), version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
     }
     const r = await authEndpoint(c, path, ip, null);
     if (r) return r;

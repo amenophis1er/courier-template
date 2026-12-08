@@ -21,6 +21,8 @@ export const crumbs = () => [{ label: "Domains", href: "/app/domains" }, { label
 export async function render(ctx) {
   const page = html`<div class="stack"></div>`;
   if (ctx.params.id) { await resume(ctx, page, ctx.params.id); return page; }
+  // A fresh start not sent here by the add-app wizard (?return=1) forgets any return path it left behind.
+  if (!ctx.query.return) { try { sessionStorage.removeItem("courier:return-to"); } catch { /* private mode */ } }
   // Stage 0: name the domain, preview the records.
   const nameF = field({ label: "Domain", control: input({ placeholder: "mail.example.com", mono: true }), help: "A host in a zone of this Cloudflare account. A subdomain keeps your root domain’s mail untouched." });
   const preview = html`<button type="submit" class="btn btn-primary">Check records</button>`;
@@ -50,6 +52,13 @@ export async function render(ctx) {
   });
   page.append(form, result);
   return page;
+}
+
+/** Where Done leads back to: the first run while it is open, else the page that linked here (the add-app wizard), read once. */
+function returnTo(ctx) {
+  if (ctx.whoami?.setup_step) return "/app/setup/3";
+  try { const v = sessionStorage.getItem("courier:return-to"); if (v && v.startsWith("/app/")) { return v; } } catch { /* private mode */ }
+  return null;
 }
 
 async function resume(ctx, page, id) {
@@ -94,7 +103,7 @@ async function resume(ctx, page, id) {
     };
     next.addEventListener("click", run);
     if (current === "done") {
-      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> is verified and receiving is enabled. Grant it to an app to start sending.</span></div>`, ctx.whoami?.setup_step ? html`<div class="row"><a class="btn btn-primary" href="/app/setup/3">Back to setup</a><a class="btn" href="/app/domains/${id}">Open domain</a></div>` : html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
+      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> is verified and receiving is enabled. Grant it to an app to start sending.</span></div>`, returnTo(ctx) ? html`<div class="row"><a class="btn btn-primary" href="${returnTo(ctx)}?domain=${encodeURIComponent(id)}">${ctx.whoami?.setup_step ? "Back to setup" : "Back to Add an app"}</a><a class="btn" href="/app/domains/${id}">Open domain</a></div>` : html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
     } else {
       content.append(dnsTable(rec.records, { domain: d.name, postAdd: current !== "created" }));
       if (current === "records_added" || current === "dns_ready") content.append(html`<span class="help">Cloudflare checks the records on its own schedule; verification can take a few minutes after the records resolve. Checked ${absUtc(rec.checked_at)}.</span>`);

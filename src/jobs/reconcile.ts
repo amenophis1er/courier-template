@@ -133,7 +133,9 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
   await env.DB.prepare("UPDATE inbound SET outcome = 'unknown', reason = COALESCE(reason, 'processing did not finish'), updated_at = ?1 WHERE stage = 'received' AND outcome IS NULL AND updated_at < ?2").bind(now, plusMs(now, -10 * 60_000)).run();
   await env.DB.prepare("DELETE FROM inbound_seen WHERE expires_at <= ?1").bind(now).run();
 
-  const lag = await env.DB.prepare("SELECT min(r.created_at) AS m FROM recipients r JOIN attempts a ON a.id = r.attempt_id WHERE r.terminal = 0 AND a.cf_message_id IS NOT NULL").first<{ m: string | null }>();
+  // Oldest recipient still being checked. A row already marked stale is reported as stale and excluded: Cloudflare has nothing
+  // for it, so counting it made the lag grow without bound (seen at 25 h on a domain probe that never got an event).
+  const lag = await env.DB.prepare("SELECT min(r.created_at) AS m FROM recipients r JOIN attempts a ON a.id = r.attempt_id WHERE r.terminal = 0 AND r.stale = 0 AND a.cf_message_id IS NOT NULL").first<{ m: string | null }>();
   report.lag_ms = lag?.m ? Date.now() - Date.parse(lag.m) : null;
   return report;
 }

@@ -13,6 +13,7 @@ import { inboundDetail, inboundObject } from "../inbound";
 import { getRules, putRules, addDestination, destinationsView } from "../rules";
 import { listSuppressions, addSuppression, removeSuppression, refreshSuppressions } from "../suppressions";
 import * as setup from "../setup";
+import * as apptest from "../apptest";
 import { overview, accountView, refreshAccount } from "../overview";
 import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics } from "../settings";
 import { listOwnerTokens, mintOwnerToken, revokeOwnerToken } from "../ownertokens";
@@ -192,6 +193,8 @@ routes.post("/api/apps/:id/keys/:keyId/revoke", async (c) => c.json(await apps.r
 
 routes.post("/api/apps/:id/webhook/rotate", async (c) => c.json({ ...(await apps.rotateWebhookSecret(c.env, c.req.param("id"), actor(c))), shown_once: true }));
 
+routes.get("/api/apps/:id/test", async (c) => c.json(await apptest.appTestView(c.env, c.req.param("id"))));
+routes.post("/api/apps/:id/test", async (c) => c.json(await apptest.sendAppTest(c.env, c.req.param("id"), await readJson(c.req.raw), actor(c), new URL(c.req.url).host)));
 routes.get("/api/apps/:id/archive", async (c) => c.json(await apps.archivePlan(c.env, c.req.param("id"))));
 routes.post("/api/apps/:id/archive", async (c) => c.json(await apps.archiveApp(c.env, c.req.param("id"), actor(c))));
 routes.post("/api/apps/:id/unarchive", async (c) => c.json({ app: await apps.unarchiveApp(c.env, c.req.param("id"), actor(c)) }));

@@ -438,6 +438,9 @@ describe("reconciliation §6.3", () => {
     await E.DB.prepare("UPDATE recipients SET created_at = ?2 WHERE attempt_id = ?1").bind(id, ago(60_000)).run();
     const r = await reconcile(E);
     expect(r.lag_ms).toBeGreaterThan(50_000);
+    // A row already marked stale is not lag: nothing will ever finish it, and it is reported as stale instead.
+    await E.DB.prepare("UPDATE recipients SET stale = 1, next_check_at = ?2 WHERE attempt_id = ?1").bind(id, ago(-3_600_000)).run();
+    expect((await reconcile(E)).lag_ms).toBeNull();
     onOther(async () => new Response("{", { status: 200 }));
     await expect(fetchEvents({ token: "t", accountId: "a" }, "m", now())).rejects.toThrow();
   });

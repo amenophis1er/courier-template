@@ -27,16 +27,16 @@ export async function render(ctx) {
   let showArchived = ctx.query.archived === "1";
   const page = html`<div class="stack"><div class="page-head"><div class="col"><h1 class="page">Apps</h1><span class="meta">Each app has its own keys, sender grants, budget and webhook.</span></div></div></div>`;
   const showArchivedBox = html`<label class="check"><input type="checkbox" checked=${showArchived}><span class="box" aria-hidden="true">${icon("check", 12)}</span><span>Show archived</span></label>`;
-  const newBtn = html`<button type="button" class="btn btn-primary">New app</button>`;
-  // The empty-state button is created and wired here, once; the table mounts it when there are no rows.
-  const emptyBtn = html`<button type="button" class="btn btn-primary">New app</button>`;
-  emptyBtn.addEventListener("click", () => create());
+  // The guided path (domain, app and key, test send) is the primary action; the quick dialog stays for an app with several grants or a default from.
+  const newBtn = html`<a class="btn btn-primary" href="/app/apps/new">${icon("plus")}Add an app</a>`;
+  const quickBtn = html`<button type="button" class="btn">New app (quick)</button>`;
+  const emptyBtn = html`<a class="btn btn-primary" href="/app/apps/new">${icon("plus")}Add an app</a>`;
   const t = table({
     columns: [
       { label: "Name" }, { label: "State" }, { label: "Grants" }, { label: "Budget today", num: true }, { label: "Webhook", narrowHide: true },
       { label: "24 h sent", num: true, narrowHide: true }, { label: "Delivered", num: true, narrowHide: true }, { label: "Bounced", num: true, narrowHide: true }, { label: "Last send", narrowHide: true }, { label: "", cls: "actions" },
     ],
-    toolbar: { title: "Apps", right: [showArchivedBox, newBtn] },
+    toolbar: { title: "Apps", right: [showArchivedBox, quickBtn, newBtn] },
     empty: { text: "Apps you create appear here, each with its own keys and sender grants.", action: emptyBtn },
     renderRow: (a) => row(a, ctx, load),
   });
@@ -52,7 +52,7 @@ export async function render(ctx) {
     } catch (e) { t.setError(e, load); }
   }
   showArchivedBox.querySelector("input").addEventListener("change", (e) => { showArchived = e.target.checked; history.replaceState(null, "", `/app/apps${showArchived ? "?archived=1" : ""}`); load(); });
-  newBtn.addEventListener("click", () => create());
+  quickBtn.addEventListener("click", () => create());
 
   async function create() {
     let domains = [];

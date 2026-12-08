@@ -1,6 +1,6 @@
 // First run (04 §1, A30): Claim · Cloudflare token · Sending domain · First app and key · Test send. One card, no shell: the
 // install is being claimed, not operated. Live: GET /api/setup, POST /api/setup/{claim,token,domain,app,test,received,complete}.
-// Once complete the same route shows the recap (reachable from the sidebar footer).
+// Once complete the route redirects to the dashboard, which owns everything it set up.
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get, post } from "../api.js";
@@ -16,15 +16,16 @@ export const title = () => "Set up Courier";
 const STEPS = [{ key: "1", name: "Claim" }, { key: "2", name: "Cloudflare token" }, { key: "3", name: "Sending domain" }, { key: "4", name: "First app and key" }, { key: "5", name: "Test send" }];
 
 export async function render(ctx) {
+  try { sessionStorage.removeItem("courier:return-to"); } catch { /* private mode */ }
   const { data } = await get("/api/setup");
   const setup = data.setup;
   // The URL may not run ahead of what is saved: the server derives the step, and a later step would show earlier ones as
-  // done when they are not. Once complete every step is open again (a re-run shows what is saved and lets it change).
+  // done when they are not. Once complete the page is closed: the dashboard owns everything it set up.
   const serverStep = setup.step === null ? null : String(setup.step);
   const requested = ctx.params.step ? String(ctx.params.step) : null;
   if (requested && serverStep && Number(requested) > Number(serverStep)) { ctx.navigate(`/setup/${serverStep}`, { replace: true }); return html`<div></div>`; }
-  const step = requested ?? serverStep ?? "done";
-  const complete = serverStep === null;
+  if (serverStep === null) { ctx.navigate("/", { replace: true }); return html`<div></div>`; } // complete: the dashboard owns everything it set up
+  const step = requested ?? serverStep;
   const root = html`<div class="fr">
     <header class="fr-top"><span class="fr-brand"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span></header>
     <main class="fr-main"><div class="fr-card">
@@ -32,19 +33,10 @@ export async function render(ctx) {
       <section class="fr-body" tabindex="-1"></section>
       <div class="fr-foot"></div>
     </div></main>
-    <footer class="fr-bottom"><span>Courier <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://courier.amenophis.dev/api/" target="_blank" rel="noopener noreferrer">API reference</a>${complete ? html`<span><span aria-hidden="true">·</span> <a href="/app/">Dashboard</a></span>` : ""}</footer>
+    <footer class="fr-bottom"><span>Courier <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://courier.amenophis.dev/api/" target="_blank" rel="noopener noreferrer">API reference</a></footer>
   </div>`;
-  if (complete) {
-    // Every step is open again: the rail's items lead to them.
-    q(root, ".fr-rail .rail").querySelectorAll("li").forEach((li, i) => {
-      li.setAttribute("role", "link"); li.tabIndex = 0; li.style.cursor = "pointer"; li.title = `Open step ${i + 1}`;
-      const go = () => ctx.navigate(`/setup/${i + 1}`);
-      li.addEventListener("click", go);
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
-    });
-  }
-  const views = { 1: stepClaim, 2: stepToken, 3: stepDomain, 4: stepApp, 5: stepTest, done: recap };
-  const { body, foot } = await (views[step] ?? stepClaim)(setup, ctx, complete);
+  const views = { 1: stepClaim, 2: stepToken, 3: stepDomain, 4: stepApp, 5: stepTest };
+  const { body, foot } = await (views[step] ?? stepClaim)(setup, ctx);
   mount(q(root, ".fr-body"), body);
   mount(q(root, ".fr-foot"), foot);
   return root;
@@ -57,7 +49,7 @@ const busy = (btn, on, label) => { btn.disabled = on; if (on) btn.setAttribute("
 
 // ---- 1 · Claim ----------------------------------------------------------------------------------------------------------
 
-async function stepClaim(setup, ctx, complete) {
+async function stepClaim(setup, ctx) {
   const email = ctx.whoami?.email || setup.owner.email || "";
   const team = ctx.whoami?.team || setup.owner.team || "Cloudflare Access";
   const initial = (email.trim()[0] || "?").toUpperCase();
@@ -137,7 +129,8 @@ async function stepDomain(setup, ctx) {
   let domains = [];
   try { const { data } = await get("/api/domains"); domains = data.domains.filter((d) => !d.removed_at); } catch { /* empty */ }
   const list = html`<div class="col" style="gap: 0"></div>`;
-  let chosen = setup.domain?.id ?? domains.find((d) => d.sendable)?.id ?? null;
+  const back = ctx.query.domain && domains.some((d) => d.id === ctx.query.domain && d.sendable) ? ctx.query.domain : null;
+  let chosen = back ?? setup.domain?.id ?? domains.find((d) => d.sendable)?.id ?? null;
   const next = html`<button type="button" class="btn btn-primary" disabled=${!chosen}>Continue</button>`;
   const renderList = () => {
     list.replaceChildren();
@@ -266,21 +259,4 @@ async function stepTest(setup, ctx) {
   if (setup.test.sent_at || setup.test.lock_until || setup.test.pending) update();
   const body = html`<div class="stack">${head("Send the first message", "One real message proves the domain, the token, the key and the event subscription work end to end.")}<div class="row" style="align-items: flex-end; flex-wrap: wrap">${toF.el}${send}</div>${sendMeta}${outcome}<fieldset class="panel" style="margin: 0; padding: 16px; border: 1px solid var(--c-border)"><legend class="lbl" style="padding: 0 6px">Both open the dashboard</legend><div class="stack">${delivered}${received}</div></fieldset>${errSlot}</div>`;
   return { body, foot: foot(back(4), skip, finish) };
-}
-
-// ---- Recap (complete) ---------------------------------------------------------------------------------------------------
-
-async function recap(setup, ctx) {
-  const t = setup.test;
-  const rows = [
-    { label: "Owner", value: html`<span><span>${ctx.whoami?.email ?? setup.owner.email}</span> <span class="meta">via ${setup.owner.team ?? "Cloudflare Access"}${setup.owner.set_at ? `, since ${relTime(setup.owner.set_at)}` : ""}</span></span>` },
-    { label: "Alerts go to", value: html`<span>${setup.owner.alert_to || setup.owner.email || "—"} <a href="/app/setup/1">Change</a></span>` },
-    { label: "Cloudflare token", value: setup.token.fingerprint ? html`<span><span class="mono">${setup.token.fingerprint}</span> <a href="/app/settings/account">Re-test or replace</a></span>` : html`<span><span class="err-x">No token connected.</span> <a href="/app/setup/2">Connect one</a></span>` },
-    { label: "Sending domain", value: setup.domain ? html`<a href="/app/domains/${setup.domain.id}" class="mono">${setup.domain.name}</a>` : html`<span><span class="meta">none chosen</span> <a href="/app/setup/3">Pick one</a></span>` },
-    { label: "First app", value: setup.app ? html`<a href="/app/apps/${setup.app.id}">${setup.app.name}</a>` : html`<span><span class="meta">skipped</span> <a href="/app/apps">Apps</a></span>` },
-    { label: "Test message", value: t.outcome ? html`<span class="row">${chip("recipient", t.outcome.status)}<span class="meta">${t.sent_at ? relTime(t.sent_at) : ""}${t.received_confirmed ? ", received" : ""}</span> <a href="/app/setup/5">Send again</a></span>` : html`<span><span class="meta">not sent</span> <a href="/app/setup/5">Send one</a></span>` },
-    { label: "Completed", value: setup.completed_at ? relTime(setup.completed_at) : "—" },
-  ];
-  const body = html`<div class="stack">${head("Courier is set up", "What the first run recorded. Each line links to where it is managed now; the steps on the left reopen to change something.")}${dl(rows)}</div>`;
-  return { body, foot: foot(null, html`<a class="btn btn-primary" href="/app/">Open the dashboard</a>`) };
 }

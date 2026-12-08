@@ -20,6 +20,8 @@ const ROUTES = [
   ["/log/inbound/:id", () => import("./screens/inbound.js")],
   ["/log/rejections/:id", () => import("./screens/log.js"), "rejection"],
   ["/apps", () => import("./screens/apps.js")],
+  ["/apps/new", () => import("./screens/new-app.js")],
+  ["/apps/new/:id", () => import("./screens/new-app.js")],
   ["/apps/:id", () => import("./screens/app-detail.js")],
   ["/apps/:id/:tab", () => import("./screens/app-detail.js")],
   ["/domains", () => import("./screens/domains.js")],
@@ -189,7 +191,7 @@ function ensureShell() {
     <nav aria-label="Main" class="nav">
       <div class="nav-brand"><span class="brand-full"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span><span class="brand-short" aria-hidden="true">${icon("mail", 18)}</span></div>
       <div class="nav-links"></div>
-      <div class="nav-foot"><span class="meta"><span class="mono" title="Installed version">v${who?.version ?? VERSION_FALLBACK}</span> <span aria-hidden="true">·</span> <a href="/app/setup" title="First-run recap: owner, token, domain, first app, test">Setup</a></span><button type="button" class="btn btn-ghost btn-icon theme" aria-label="Theme">${icon("moon")}</button><button type="button" class="btn btn-ghost btn-icon nav-toggle" aria-label="Collapse navigation">${icon("collapse")}</button></div>
+      <div class="nav-foot"><span class="meta mono" title="Installed version">v${who?.version ?? VERSION_FALLBACK}</span><button type="button" class="btn btn-ghost btn-icon theme" aria-label="Theme">${icon("moon")}</button><button type="button" class="btn btn-ghost btn-icon nav-toggle" aria-label="Collapse navigation">${icon("collapse")}</button></div>
     </nav>
     <div class="main">
       <header class="top">

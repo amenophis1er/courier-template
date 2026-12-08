@@ -13,18 +13,19 @@ import { openLogRow } from "./log.js";
 export const title = () => "Overview";
 
 export async function render(ctx) {
-  const page = html`<div class="stack"><div class="page-head"><div class="col"><h1 class="page">Overview</h1><span class="meta" role="status"></span></div><div class="page-actions"><a class="btn" href="/app/log">${icon("log")}Open the Log</a></div></div></div>`;
+  const page = html`<div class="stack"><div class="page-head"><div class="col"><h1 class="page">Overview</h1><span class="meta" role="status"></span></div><div class="page-actions"><a class="btn" href="/app/log">${icon("log")}Open the Log</a><a class="btn btn-primary" href="/app/apps/new">${icon("plus")}Add an app</a></div></div></div>`;
   const stamp = q(page, ".page-head .meta");
   const totalsPanel = panel({ title: "Totals", body: totals(rowsFor(null), { loading: true }), bodyPadding: false });
   const accountPanel = panel({ title: "Cloudflare account", body: skeleton(4) });
   const attention = panel({ title: "Needs attention", body: skeleton(3), bodyPadding: false });
   const failures = table({
-    dense: true,
-    columns: [{ label: "Time" }, { label: "Direction · App or domain" }, { label: "Recipient", narrowHide: true }, { label: "Subject", narrowHide: true }, { label: "State" }],
+    dense: true, fixed: true,
+    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "180px", narrowHide: true }, { label: "Subject", narrowHide: true }, { label: "State", width: "300px", cls: "state-cell" }],
     toolbar: { title: "Last failures", right: [html`<a class="btn btn-ghost btn-sm" href="/app/log?direction=out&recipient_outcome=bounced_hard,complained,failed,unknown">All in the Log</a>`] },
     empty: { text: "No failed send or inbound message in the last 24 hours." },
     renderRow: (r) => failureRow(r, ctx),
   });
+  failures.el.classList.add("log-tbl"); // the State cell clips its reason like the Log's
   failures.setLoading(4);
   page.append(html`<div class="two-col">${totalsPanel}${accountPanel}</div>`, attention, failures.el);
 

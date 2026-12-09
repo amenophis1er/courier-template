@@ -7,7 +7,8 @@ import { preflight } from "../preflight";
 import { rememberHost, workerName } from "../attlinks";
 import { handleInstallAccess } from "../install";
 import * as pk from "../passkeys";
-import { bootstrap, bootstrapped } from "../bootstrap";
+import { bootstrap, bootstrapped, reenroll, recover } from "../bootstrap";
+import { UPDATE_URL } from "../settings";
 
 /**
  * Dashboard: every request under /app/* passes the gate first (spec §1, §2, §8; A32 for passkeys), then a JSON route
@@ -33,7 +34,8 @@ async function accessOwner(c: { env: Env; req: { raw: Request } }, ip: string): 
 /** The passkey endpoints, reachable in every mode; what each allows depends on the mode and on who asks. */
 async function authEndpoint(c: { env: Env; req: { raw: Request; method: string } }, path: string, ip: string, viaAccess: Identity | null): Promise<Response | null> {
   const env = c.env, req = c.req.raw, m = c.req.method;
-  if (path === "/auth/state" && m === "GET") return Response.json(await pk.publicState(env, req, viaAccess), { headers: { "Cache-Control": "no-store" } });
+  // installer/recover_url: the sign-in page offers "Recover with Cloudflare" for a Courier the installer made.
+  if (path === "/auth/state" && m === "GET") return Response.json({ ...(await pk.publicState(env, req, viaAccess)), installer: await bootstrapped(env), recover_url: new URL("/install/", UPDATE_URL).href }, { headers: { "Cache-Control": "no-store" } });
   if (m !== "POST") return null;
   switch (path) {
     case "/auth/claim/code": return pk.issueClaimCode(env, req, ip);
@@ -59,7 +61,11 @@ app.use("*", async (c, next) => {
   if (PUBLIC_ASSETS.has(path)) return asset(c, path);
   // The OAuth installer, in every mode: each refuses by itself once there is an owner or the ticket is gone.
   if (path === "/install/bootstrap" && c.req.method === "POST") return bootstrap(c.env, c.req.raw, ip);
+  if (path === "/install/reenroll" && c.req.method === "POST") return reenroll(c.env, c.req.raw, ip);
+  if (path === "/install/recover" && c.req.method === "POST") return recover(c.env, c.req.raw, ip);
   if (path === "/install/enroll" && c.req.method === "POST") return pk.acceptEnrollment(c.env, c.req.raw);
+  // The installer posts here; a reload or a typed address arrives as GET, which has no ticket: the install page is the way on.
+  if (path === "/install/enroll" && c.req.method === "GET") return c.redirect("/app/", 303);
   const state = await pk.authState(c.env);
   const mode = pk.effectiveMode(state);
   if (path === "/enroll" && c.req.method === "GET" && !state.owner_sub) return enrollPage(c);
@@ -75,7 +81,7 @@ app.use("*", async (c, next) => {
     if (path === "/install.json") {
       c.executionCtx.waitUntil(rememberHost(c.env, new URL(c.req.url).host).catch(() => {}));
       const pf = await preflight(c.env);
-      return c.json({ host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: await workerName(c.env, new URL(c.req.url).host), version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
+      return c.json({ installer: await bootstrapped(c.env), finish_url: UPDATE_URL, host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: await workerName(c.env, new URL(c.req.url).host), version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
     }
     const r = await authEndpoint(c, path, ip, null);
     if (r) return r;

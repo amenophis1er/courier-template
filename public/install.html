@@ -34,7 +34,8 @@
   .ok .g { color: var(--good); } .no .g { color: var(--bad); }
   .repair { font-size: 12px; white-space: pre-wrap; }
   button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
-  button:hover { filter: brightness(1.08); }
+  button:hover, .btn-cf:hover { filter: brightness(1.08); }
+  .btn-cf { display: inline-block; background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 14px; text-decoration: none; font-weight: 600; }
   .hidden { display: none; }
   .form { display: grid; gap: 10px; margin-top: 12px; max-width: 460px; }
   .form label { font-size: 13px; color: var(--meta); }
@@ -59,6 +60,16 @@
   <h1>Finish installing Courier</h1>
   <p class="lead">The Worker is deployed. Protect the dashboard with Cloudflare Access (one token, or three steps) or with a passkey; after that this address opens Courier.</p>
   <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
+
+  <section class="step hidden" id="cf">
+    <span class="n">✓</span>
+    <h2>Finish with Cloudflare</h2>
+    <div>
+      <p>The installer set this Courier up; only your passkey is missing. Sign in with Cloudflare once more and the installer brings you back here to create it, on <code class="hostc">…</code>.</p>
+      <p><a class="btn-cf" id="cfgo" href="#">Finish with Cloudflare</a></p>
+      <p class="meta">Or protect it another way below: a claim code you set on the Worker, or Cloudflare Access.</p>
+    </div>
+  </section>
 
   <fieldset class="choice" id="choice">
     <legend class="meta">How should the dashboard be protected?</legend>
@@ -197,6 +208,8 @@
     const d = st.d;
     el("host").textContent = d.host; el("host2").textContent = d.host; el("wname").textContent = d.worker_name;
     for (const h of document.querySelectorAll(".hostc")) h.textContent = d.host;
+    // Made by the OAuth installer: finishing goes through it (a fresh passkey link), not through a Worker variable.
+    if (d.installer && d.finish_url) { el("cf").classList.remove("hidden"); el("cfgo").href = d.finish_url; }
     el("tokenlink").href = tokenFormUrl(d.host);
     const box = el("checks"); box.replaceChildren();
     for (const c of d.checks) {

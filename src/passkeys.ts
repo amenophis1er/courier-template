@@ -189,12 +189,12 @@ export async function enrollmentOf(env: Env, req: Request): Promise<boolean> {
 }
 
 /** The browser's ticket, if live and its code not spent meanwhile (two browsers may have claimed the same typed code). */
-async function ticketOf(env: Env, req: Request): Promise<{ raw: string; code: string; email?: string } | null> {
+async function ticketOf(env: Env, req: Request): Promise<{ raw: string; code: string; email?: string; recover?: string } | null> {
   const t = cookie(req, COOKIE.ticket);
   if (!t) return null;
-  const rec = await peekToken<{ code: string; email?: string }>(env, "ticket", t);
+  const rec = await peekToken<{ code: string; email?: string; recover?: string }>(env, "ticket", t);
   if (!rec || (await isSpent(env, rec.code))) return null;
-  return { raw: t, code: rec.code, ...(rec.email ? { email: rec.email } : {}) };
+  return { raw: t, code: rec.code, ...(rec.email ? { email: rec.email } : {}), ...(rec.recover ? { recover: rec.recover } : {}) };
 }
 
 // ---- Enrollment from the OAuth installer ------------------------------------------------------------------------------
@@ -211,15 +211,27 @@ export async function issueEnrollment(env: Env, email: string): Promise<{ raw: s
 }
 
 /** The browser arrives from the installer with the enrollment ticket (a form POST, so it is not left in the URL). */
+/**
+ * Recovery through the installer: it proved control of the Worker (it put INSTALL_SECRET), which is what a claim code
+ * proves. The ticket adds one passkey to the current owner and is worthless for anyone else, or once the owner changes.
+ */
+export async function issueRecovery(env: Env, ownerSub: string): Promise<{ raw: string; expires_in_s: number }> {
+  const raw = token();
+  await putToken(env, "ticket", raw, { code: `recover:${token()}`, ip: "installer", recover: ownerSub }, TICKET_TTL_S);
+  return { raw, expires_in_s: TICKET_TTL_S };
+}
 export async function acceptEnrollment(env: Env, req: Request): Promise<Response> {
   const form = await req.formData().catch(() => null);
   const raw = String(form?.get("t") ?? "");
-  const rec = raw ? await peekToken<{ code: string }>(env, "ticket", raw) : null;
-  if (!rec || (await isSpent(env, rec.code)) || (await authState(env)).owner_sub) {
+  const rec = raw ? await peekToken<{ code: string; recover?: string }>(env, "ticket", raw) : null;
+  const owner = (await authState(env)).owner_sub;
+  // A recovery ticket opens the sign-in page's "register this device" for the owner it was made for; an enrollment
+  // ticket, the first registration only.
+  if (!rec || (await isSpent(env, rec.code)) || (rec.recover ? rec.recover !== owner : !!owner)) {
     return new Response("This enrollment link expired or was used. Open the installer again, or use the sign-in page's recovery.", { status: 410, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   }
   const { secure } = rp(req, env);
-  return new Response(null, { status: 303, headers: { Location: "/app/enroll", "Set-Cookie": setCookie(COOKIE.ticket, raw, TICKET_TTL_S, secure), "Cache-Control": "no-store" } });
+  return new Response(null, { status: 303, headers: { Location: rec.recover ? "/app/" : "/app/enroll", "Set-Cookie": setCookie(COOKIE.ticket, raw, TICKET_TTL_S, secure), "Cache-Control": "no-store" } });
 }
 
 // ---- Sessions ---------------------------------------------------------------------------------------------------------------
@@ -270,7 +282,7 @@ const transportsOf = (r: PasskeyRow): AuthenticatorTransport[] | undefined => { 
  * owner (enabling the layered mode, or adding a passkey). `accessOwner` is the gate's verified owner identity when the
  * request passed Access, null otherwise.
  */
-export type RegisterGrant = { kind: "ticket"; raw: string; code: string; email?: string } | { kind: "session"; owner_sub: string } | { kind: "access"; owner_sub: string; email: string };
+export type RegisterGrant = { kind: "ticket"; raw: string; code: string; email?: string; recover?: string } | { kind: "session"; owner_sub: string } | { kind: "access"; owner_sub: string; email: string };
 
 export async function registerGrant(env: Env, req: Request, accessOwner: Identity | null): Promise<RegisterGrant> {
   const st = await authState(env);
@@ -282,7 +294,8 @@ export async function registerGrant(env: Env, req: Request, accessOwner: Identit
   const t = await ticketOf(env, req);
   // An installer enrollment ticket (it carries the email) opens only the first registration: once an owner exists,
   // any other ticket the installer issued (a retried bootstrap) is worthless.
-  if (t && !(t.email && st.owner_sub)) return { kind: "ticket", ...t };
+  // A recovery ticket only for the owner it was made for (never a first registration: it carries no email).
+  if (t && !(t.email && st.owner_sub) && (!t.recover || t.recover === st.owner_sub)) return { kind: "ticket", ...t };
   throw new HttpError(401, "registration_closed", "Registration needs the claim code (a fresh install or recovery), a signed-in session, or the Access owner.");
 }
 
@@ -327,7 +340,9 @@ export async function registerVerify(env: Env, req: Request, grant: RegisterGran
   const { credential, credentialDeviceType, credentialBackedUp } = v.registrationInfo;
 
   const st = await authState(env);
-  const current = grant.kind === "ticket" ? st.owner_sub : grant.owner_sub;
+  // A recovery ticket is bound to the owner it was made for, re-checked here (the grant was read before the body).
+  if (grant.kind === "ticket" && grant.recover && st.owner_sub !== grant.recover) throw new HttpError(409, "owner_changed", "This recovery link was made for a previous owner. Start recovery again.");
+  const current = grant.kind === "ticket" ? (grant.recover ?? st.owner_sub) : grant.owner_sub;
   const now = nowIso();
   const bootstrapped = !current;
   let ownerSub: string;
@@ -350,7 +365,12 @@ export async function registerVerify(env: Env, req: Request, grant: RegisterGran
   }
   const bootstrapAt = stmts.length;
   if (bootstrapped) stmts.push(env.DB.prepare("UPDATE settings SET owner_sub = ?1, owner_email = ?2, owner_set_at = ?3, auth_mode = 'passkey', updated_at = ?3 WHERE id = 1 AND owner_sub IS NULL").bind(ownerSub, email, now));
-  stmts.push(env.DB.prepare("INSERT INTO passkeys (id, owner_sub, public_key, counter, transports_json, device_type, backed_up, rp_id, name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")
+  // A recovery adds the passkey only if that owner is still the owner when the batch runs (the same transaction).
+  const recovering = grant.kind === "ticket" && !!grant.recover;
+  const passkeyAt = stmts.length;
+  stmts.push(env.DB.prepare(recovering
+    ? "INSERT INTO passkeys (id, owner_sub, public_key, counter, transports_json, device_type, backed_up, rp_id, name, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE (SELECT owner_sub FROM settings WHERE id = 1) = ?2"
+    : "INSERT INTO passkeys (id, owner_sub, public_key, counter, transports_json, device_type, backed_up, rp_id, name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")
     .bind(credential.id, ownerSub, toBase64Url(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? []), credentialDeviceType, credentialBackedUp ? 1 : 0, rpID, name, now));
   if (bootstrapped) {
     stmts.push(env.DB.prepare("DELETE FROM passkeys WHERE owner_sub != (SELECT owner_sub FROM settings WHERE id = 1)"));
@@ -362,11 +382,12 @@ export async function registerVerify(env: Env, req: Request, grant: RegisterGran
     if (/UNIQUE constraint failed: auth_tokens/.test(e instanceof Error ? e.message : String(e))) throw new HttpError(409, "claim_code_used", "This CLAIM_CODE was just used by another registration. Get a new code and set CLAIM_CODE to it.");
     throw e;
   }
+  if (recovering && !results[passkeyAt].meta.changes) throw new HttpError(409, "owner_changed", "This recovery link was made for a previous owner. Start recovery again.");
   if (bootstrapped) {
     if (!results[bootstrapAt].meta.changes) throw new HttpError(409, "owner_exists", "Another registration just created the owner. Reload and sign in, or use recovery.");
     await env.KV.put("owner:v1", JSON.stringify({ sub: ownerSub, email, set_at: now } satisfies OwnerRecord));
   }
-  await audit(env, ownerSub, bootstrapped ? "bootstrap_owner" : "passkey.register", credential.id, { via: grant.kind, name, rp_id: rpID, ...(bootstrapped ? { email, mode: "passkey" } : {}) }, ip);
+  await audit(env, ownerSub, bootstrapped ? "bootstrap_owner" : "passkey.register", credential.id, { via: grant.kind === "ticket" && grant.recover ? "installer_recovery" : grant.kind, name, rp_id: rpID, ...(bootstrapped ? { email, mode: "passkey" } : {}) }, ip);
   const headers = new Headers({ "Cache-Control": "no-store" });
   // A ticket or Access registration signs the browser in as well (in `both` mode the gate wants a session too).
   if (grant.kind !== "session") headers.append("Set-Cookie", await startSession(env, req, ownerSub, credential.id, ip));
@@ -479,5 +500,5 @@ export async function publicState(env: Env, req: Request, accessOwner: Identity 
   const s = await sessionOf(env, req);
   const { rpID } = rp(req, env);
   const here = st.owner_sub ? (await env.DB.prepare("SELECT count(*) AS n FROM passkeys WHERE owner_sub = ?1 AND rp_id = ?2").bind(st.owner_sub, rpID).first<{ n: number }>())?.n ?? 0 : 0;
-  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ...(await (async () => { const t = await ticketOf(env, req); return { ticket: !!t, ...(t?.email && !st.owner_sub ? { enroll_email: t.email } : {}) }; })()), version: env.COURIER_VERSION };
+  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ...(await (async () => { const t = await ticketOf(env, req); return { ticket: !!t, ...(t?.email && !st.owner_sub ? { enroll_email: t.email } : {}), ...(t?.recover && t.recover === st.owner_sub ? { recovery: true } : {}) }; })()), version: env.COURIER_VERSION };
 }

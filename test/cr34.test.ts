@@ -168,3 +168,114 @@ describe("enrollment (the owner's browser, right after)", () => {
     expect((await other.req("GET", "/app/auth/state")).json).not.toHaveProperty("enroll_email");
   });
 });
+
+describe("Finish with Cloudflare (a fresh passkey link for an ownerless installer Courier)", () => {
+  const re = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/reenroll", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://courier.amenophis.dev" });
+
+  it("needs the installer's secret, a Courier it bootstrapped, and no owner", async () => {
+    expect((await re(fresh(), "x".repeat(48))).status).toBe(401);
+    // Not set up by the installer: the install page is the way, not a ticket.
+    expect((await re(fresh())).json.name).toBe("not_bootstrapped");
+    await installer(fresh());
+    await env.DB.prepare("UPDATE settings SET owner_sub = 'pk_x', owner_email = 'a@b.co', auth_mode = 'passkey' WHERE id = 1").run();
+    expect((await re(fresh())).json.name).toBe("owner_exists");
+  });
+
+  it("issues a ticket for the bootstrap email that opens the enroll page, and records it", async () => {
+    const e = fresh();
+    await installer(e);
+    const r = await re(e);
+    expect(r.status).toBe(200); expect(r.json).toMatchObject({ ok: true, expires_in_s: 600 });
+    const owner = browser(e);
+    expect((await owner.req("POST", "/app/install/enroll", undefined, {}, { t: r.json.enroll })).status).toBe(303);
+    expect((await owner.req("GET", "/app/")).text).toContain("Create your passkey");
+    const au = await env.DB.prepare("SELECT detail_json FROM audit WHERE action = 'install.reenroll'").all<{ detail_json: string }>();
+    expect(au.results).toHaveLength(1);
+    expect(JSON.parse(au.results[0].detail_json)).toMatchObject({ email: "owner@example.com" }); // the bootstrap email, not another
+  });
+
+  it("a reload or typed address of the enroll link goes to /app/, not a JSON error", async () => {
+    const r = await browser(fresh()).req("GET", "/app/install/enroll");
+    expect(r.status).toBe(303); expect(r.headers.get("Location")).toBe("/app/");
+  });
+
+  it("the install page offers Finish with Cloudflare only for a Courier the installer set up", async () => {
+    const e = fresh();
+    expect((await browser(e).req("GET", "/app/install.json")).json).toMatchObject({ installer: false });
+    await installer(e);
+    expect((await browser(e).req("GET", "/app/install.json")).json).toMatchObject({ installer: true, finish_url: "https://courier.amenophis.dev/install/login" });
+  });
+});
+
+describe("Recover with Cloudflare (a new passkey for the existing owner, through the installer)", () => {
+  const rec = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/recover", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://courier.amenophis.dev" });
+  const own = (mode = "passkey") => env.DB.prepare("UPDATE settings SET owner_sub = 'pk_owner', owner_email = 'owner@example.com', auth_mode = ?1 WHERE id = 1").bind(mode).run();
+
+  it("needs the installer's secret, an owner, and passkeys (an Access-protected Courier recovers through Access)", async () => {
+    await own();
+    expect((await rec(fresh(), "x".repeat(48))).status).toBe(401);
+    expect((await rec(fresh({ INSTALL_SECRET: undefined }))).status).toBe(401);
+    await env.DB.prepare("UPDATE settings SET owner_sub = NULL, auth_mode = NULL WHERE id = 1").run();
+    expect((await rec(fresh())).json.name).toBe("no_owner");
+    await own("access");
+    expect((await rec(fresh())).json.name).toBe("mode_is_access");
+  });
+
+  it("the ticket opens the sign-in page's register step and adds a passkey to the owner, once", async () => {
+    await own();
+    const e = fresh();
+    const r = await rec(e);
+    expect(r.status).toBe(200); expect(r.json).toMatchObject({ ok: true, expires_in_s: 600 });
+    const owner = browser(e);
+    const acc = await owner.req("POST", "/app/install/enroll", undefined, {}, { t: r.json.enroll });
+    expect(acc.status).toBe(303); expect(acc.headers.get("Location")).toBe("/app/");
+    expect((await owner.req("GET", "/app/auth/state")).json).toMatchObject({ recovery: true, has_owner: true });
+    await owner.req("POST", "/app/auth/register/options");
+    regOk("cred-new");
+    const v = await owner.req("POST", "/app/auth/register/verify", { response: { id: "cred-new" }, name: "New laptop" });
+    expect(v.status, v.text).toBe(200); expect(v.json.bootstrapped).toBe(false);
+    expect(await env.DB.prepare("SELECT owner_sub FROM passkeys WHERE id = 'cred-new'").first<string>("owner_sub")).toBe("pk_owner");
+    expect(await env.DB.prepare("SELECT owner_sub FROM settings WHERE id = 1").first<string>("owner_sub")).toBe("pk_owner");
+    expect((await owner.req("GET", "/app/auth/state")).json.logged_in).toBe(true);
+    const au = await env.DB.prepare("SELECT detail_json FROM audit WHERE action = 'passkey.register'").first<string>("detail_json");
+    expect(JSON.parse(au!)).toMatchObject({ via: "installer_recovery" });
+    // Spent: the same link does not open again.
+    expect((await browser(e).req("POST", "/app/install/enroll", undefined, {}, { t: r.json.enroll })).status).toBe(410);
+  });
+
+  it("a recovery ticket is worthless for a different owner, and never makes the first one", async () => {
+    await own();
+    const e = fresh();
+    const t = (await rec(e)).json.enroll as string;
+    const b = browser(e);
+    b.jar.set("courier_ticket", t); // held from before
+    await env.DB.prepare("UPDATE settings SET owner_sub = 'pk_other' WHERE id = 1").run();
+    expect((await browser(e).req("POST", "/app/install/enroll", undefined, {}, { t })).status).toBe(410);
+    expect((await b.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
+    expect((await b.req("GET", "/app/auth/state")).json).not.toHaveProperty("recovery");
+    await env.DB.prepare("UPDATE settings SET owner_sub = NULL, auth_mode = NULL WHERE id = 1").run();
+    expect((await b.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
+  });
+
+  it("an owner change between the prompt and the registration stops it: no passkey for the new owner, no new owner", async () => {
+    await own();
+    const e = fresh();
+    const b = browser(e);
+    await b.req("POST", "/app/install/enroll", undefined, {}, { t: (await rec(e)).json.enroll });
+    await b.req("POST", "/app/auth/register/options");
+    await env.DB.prepare("UPDATE settings SET owner_sub = 'pk_other' WHERE id = 1").run();
+    regOk("cred-x");
+    // The grant refuses here; the in-transaction re-check in registerVerify guards the narrower race inside one request.
+    const v = await b.req("POST", "/app/auth/register/verify", { response: { id: "cred-x" }, name: "X", email: "evil@example.com" });
+    expect(v.status).not.toBe(200);
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM passkeys WHERE id = 'cred-x'").first<number>("n")).toBe(0);
+    expect(await env.DB.prepare("SELECT owner_sub FROM settings WHERE id = 1").first<string>("owner_sub")).toBe("pk_other");
+  });
+
+  it("the sign-in page learns whether to offer Recover with Cloudflare", async () => {
+    const e = fresh();
+    expect((await browser(e).req("GET", "/app/auth/state")).json).toMatchObject({ installer: false, recover_url: "https://courier.amenophis.dev/install/" });
+    await installer(e);
+    expect((await browser(e).req("GET", "/app/auth/state")).json.installer).toBe(true);
+  });
+});

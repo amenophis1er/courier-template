@@ -3,7 +3,7 @@ import { HttpError } from "./http";
 import { constantTimeEqual } from "./crypto";
 import { readJson, str } from "./validate";
 import { connectToken, claimSetup } from "./setup";
-import { authState, issueEnrollment } from "./passkeys";
+import { authState, issueEnrollment, issueRecovery } from "./passkeys";
 import { audit } from "./access";
 
 /**
@@ -21,11 +21,32 @@ export async function bootstrapped(env: Env): Promise<boolean> {
   try { return (await env.KV.get(BOOTSTRAP_KEY)) !== null; } catch { return false; }
 }
 
-export async function bootstrap(env: Env, req: Request, ip: string): Promise<Response> {
+function installerSecret(env: Env, req: Request): void {
   const secret = (env.INSTALL_SECRET ?? "").trim();
   const auth = req.headers.get("Authorization") ?? "";
   const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   if (!secret || secret.length < 32 || !given || !constantTimeEqual(given, secret)) throw new HttpError(401, "unauthorized", "Bootstrap needs the installer's secret.");
+}
+
+/**
+ * "Finish with Cloudflare": the installer, signed in again, puts a fresh INSTALL_SECRET on this Worker and asks for a
+ * new enrollment ticket for the owner's first passkey. Only for a Courier the installer bootstrapped that has no owner
+ * yet (the first ticket expired, or the browser could not reach the address in time). The alert address set at
+ * bootstrap is the passkey's email; nothing else changes.
+ */
+export async function reenroll(env: Env, req: Request, ip: string): Promise<Response> {
+  installerSecret(env, req);
+  if ((await authState(env)).owner_sub) throw new HttpError(409, "owner_exists", "This Courier already has an owner.");
+  let email = "";
+  try { email = ((await env.KV.get<{ email?: string }>(BOOTSTRAP_KEY, "json"))?.email ?? "").trim().toLowerCase(); } catch { email = ""; }
+  if (!email) throw new HttpError(409, "not_bootstrapped", "The installer did not set this Courier up; finish it on its install page.");
+  const enroll = await issueEnrollment(env, email);
+  await audit(env, "installer", "install.reenroll", null, { email }, ip).catch(() => {});
+  return Response.json({ ok: true, enroll: enroll.raw, expires_in_s: enroll.expires_in_s }, { headers: { "Cache-Control": "no-store" } });
+}
+
+export async function bootstrap(env: Env, req: Request, ip: string): Promise<Response> {
+  installerSecret(env, req);
   const st = await authState(env);
   if (st.owner_sub) throw new HttpError(409, "owner_exists", "This Courier already has an owner.");
   const body = await readJson(req);
@@ -41,4 +62,18 @@ export async function bootstrap(env: Env, req: Request, ip: string): Promise<Res
   const enroll = await issueEnrollment(env, email);
   await audit(env, "installer", "install.bootstrap", null, { email, account_id: accountId, fingerprint: connected.token.fingerprint }, ip).catch(() => {});
   return Response.json({ ok: true, enroll: enroll.raw, expires_in_s: enroll.expires_in_s, token: { fingerprint: connected.token.fingerprint, permissions: connected.token.permissions } }, { headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * "Recover with Cloudflare": the installer, signed in to the account, put a fresh INSTALL_SECRET on this Worker and asks
+ * for a ticket that adds a passkey to the existing owner (a lost device, or a new address). Same proof as the claim code.
+ */
+export async function recover(env: Env, req: Request, ip: string): Promise<Response> {
+  installerSecret(env, req);
+  const st = await authState(env);
+  if (!st.owner_sub) throw new HttpError(409, "no_owner", "This Courier has no owner yet; finish installing it instead.");
+  if (st.mode === "access") throw new HttpError(409, "mode_is_access", "This Courier is protected by Cloudflare Access: sign in through Access; passkeys are not used.");
+  const t = await issueRecovery(env, st.owner_sub);
+  await audit(env, "installer", "install.recover", null, {}, ip).catch(() => {});
+  return Response.json({ ok: true, enroll: t.raw, expires_in_s: t.expires_in_s }, { headers: { "Cache-Control": "no-store" } });
 }

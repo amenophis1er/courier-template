@@ -45,6 +45,7 @@ async function authEndpoint(c: { env: Env; req: { raw: Request; method: string }
     case "/auth/login/options": return pk.loginOptions(env, req);
     case "/auth/login/verify": return pk.loginVerify(env, req, ip, viaAccess);
     case "/auth/logout": return pk.logout(env, req);
+    case "/auth/once": return pk.signInOnce(env, req, ip);
   }
   return null;
 }

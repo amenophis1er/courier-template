@@ -155,7 +155,7 @@ describe("passkey mode", () => {
     const { e } = await passkeyInstall();
     const b = browser(e);
     let r = await b.req("POST", "/app/auth/login/options");
-    expect(r.status).toBe(200); expect(r.json.registered_here).toBe(1); expect(r.json.options.allowCredentials.map((c: any) => c.id)).toEqual(["cred-1"]);
+    expect(r.status).toBe(200); expect(r.json.registered_here).toBe(1); expect(r.json.options.allowCredentials).toEqual([{ id: "cred-1", type: "public-key" }]); // no transports: the browser may offer a phone (hybrid)
     r = await b.req("POST", "/app/auth/login/verify", { response: { id: "cred-nope" } });
     expect(r.status).toBe(401); expect(r.json.name).toBe("passkey_unknown");
     await b.req("POST", "/app/auth/login/options");

@@ -16,16 +16,31 @@
     <h1>Sign in</h1>
     <p class="lead" id="lead">Use the passkey you registered for this address: <span class="host">…</span></p>
     <button type="button" class="primary" id="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M17 5l3 3M14.5 7.5l2.5 2.5"/></svg>Sign in with a passkey</button>
+    <p class="note" id="phone">On another computer? In the passkey prompt, choose <b>Use a phone or tablet</b> and scan the code with the phone that holds your passkey.</p>
     <p class="err hidden" id="err" role="alert"></p>
+    <div class="hidden" id="viacf2">
+      <div class="rule"></div>
+      <a class="secondary" id="cfgo2">Sign in with Cloudflare</a>
+      <p class="note">No passkey at hand? Sign in to the Cloudflare account that runs this Courier, then come back signed in.</p>
+    </div>
     <div class="rule"></div>
     <button type="button" class="link" id="lost">Lost your passkeys, or moved to a new address?</button>
   </section>
 
   <section class="card hidden" id="fresh">
-    <h1>Register this device</h1>
-    <p class="lead">Cloudflare confirmed you control this Courier. Create a passkey for <span class="host">…</span>; your other passkeys stay.</p>
-    <label>Name for this passkey<input id="fname" placeholder="This laptop" maxlength="60" autocomplete="off"></label>
-    <button type="button" class="primary" id="fgo">Register this device</button>
+    <h1>Cloudflare confirmed it's you</h1>
+    <p class="lead">You control this Courier. How do you want to sign in to <span class="host">…</span>?</p>
+    <div class="option rec">
+      <h2>Register this device <span class="badge">Your own computer</span></h2>
+      <p class="note">Create a passkey here, for next time. Your other passkeys stay.</p>
+      <label>Name for this passkey<input id="fname" placeholder="This laptop" maxlength="60" autocomplete="off"></label>
+      <button type="button" class="primary" id="fgo">Register this device</button>
+    </div>
+    <div class="option">
+      <h2>Just this once</h2>
+      <p class="note">For a borrowed or shared computer: no passkey is created here, and the session lasts 12 hours at most. Sign out when you are done.</p>
+      <button type="button" class="secondary" id="once">Sign in without a passkey</button>
+    </div>
     <p class="err hidden" id="ferr" role="alert"></p>
   </section>
 
@@ -57,7 +72,7 @@
   <p class="foot" id="note"></p>
 </main>
 <script type="module">
-  import { state, loginPasskey, claimCode, claim, registerPasskey, supported } from "/app/auth.js";
+  import { state, loginPasskey, claimCode, claim, registerPasskey, signInOnce, supported } from "/app/auth.js";
   const el = (id) => document.getElementById(id);
   const show = (id, msg) => { const e = el(id); e.textContent = msg; e.classList.toggle("hidden", !msg); };
   let st = null;
@@ -69,6 +84,11 @@
     if (st.mode === "both") el("lead").textContent = `Cloudflare Access let you in; this Courier also asks for your passkey on ${st.host}.`;
     // The installer's recovery link was accepted: this browser may add a passkey now.
     if (st.recovery) { el("login").classList.add("hidden"); el("fresh").classList.remove("hidden"); }
+    // "Sign in with Cloudflare": the installer's recovery, which then offers a passkey or a one-time session.
+    if (st.installer && st.recover_url && st.has_owner && st.mode !== "access") {
+      el("cfgo2").href = `${st.recover_url}#recover=${encodeURIComponent(location.host)}`;
+      el("viacf2").classList.remove("hidden");
+    }
     if (!st.passkeys_here && st.has_owner) { el("lead").textContent = `No passkey is registered for ${st.host} yet. Passkeys are bound to the address they were made on; register one for this address below.`; }
   }
   if (!supported()) show("err", "This browser does not support passkeys. Use a current Chrome, Safari, Firefox or Edge.");
@@ -97,6 +117,14 @@
       el("ferr").className = "good"; el("ferr").textContent = "Registered. Opening Courier…"; el("ferr").classList.remove("hidden");
       location.replace("/app/");
     } catch (e) { show("ferr", e.message); el("fgo").disabled = false; }
+  });
+  el("once").addEventListener("click", async () => {
+    show("ferr", ""); el("once").disabled = el("fgo").disabled = true;
+    try {
+      await signInOnce();
+      el("ferr").className = "good"; el("ferr").textContent = "Signed in. Opening Courier…"; el("ferr").classList.remove("hidden");
+      location.replace("/app/");
+    } catch (e) { show("ferr", e.message); el("once").disabled = el("fgo").disabled = false; }
   });
   el("back").addEventListener("click", () => { el("recover").classList.add("hidden"); el("login").classList.remove("hidden"); });
   el("rego").addEventListener("click", async () => {

@@ -39,6 +39,8 @@ async function optionalJson(req: Request): Promise<Body> {
   try { const v = JSON.parse(text); return v && typeof v === "object" && !Array.isArray(v) ? v as Body : {}; } catch { throw new HttpError(400, "invalid_json", "The body is not valid JSON."); }
 }
 export const SESSION_TTL_MS = 30 * 24 * 3_600_000;
+/** A session opened by the installer's Cloudflare sign-in without a passkey: a borrowed computer, so it ends the same day. */
+export const ONCE_TTL_MS = 12 * 3_600_000;
 const TICKET_TTL_S = 600, CODE_TTL_S = 3600, CHALLENGE_TTL_S = 300;
 const COOKIE = { session: "courier_session", claim: "courier_claim", ticket: "courier_ticket", challenge: "courier_wa" } as const;
 const PER_IP = { max: 8, windowS: 15 * 60 }; // per client only: a shared bucket would let strangers lock the owner out
@@ -249,12 +251,55 @@ export async function sessionOf(env: Env, req: Request): Promise<Session | null>
   return row;
 }
 
-async function startSession(env: Env, req: Request, ownerSub: string, passkeyId: string | null, ip: string): Promise<string> {
+/** A session row to insert (alone, or in a caller's transaction) and the cookie that carries it. */
+async function newSession(env: Env, req: Request, ownerSub: string, passkeyId: string | null, ip: string, ttlMs = SESSION_TTL_MS): Promise<{ stmt: D1PreparedStatement; cookie: string }> {
   const id = token();
   const now = nowIso();
-  await env.DB.prepare("INSERT INTO sessions (id_hash, owner_sub, passkey_id, created_at, last_seen_at, expires_at, ua, ip) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7)")
-    .bind(await sha256Hex(id), ownerSub, passkeyId, now, new Date(Date.now() + SESSION_TTL_MS).toISOString(), (req.headers.get("User-Agent") ?? "").slice(0, 200), ip).run();
-  return setCookie(COOKIE.session, id, Math.floor(SESSION_TTL_MS / 1000), rp(req, env).secure);
+  const stmt = env.DB.prepare("INSERT INTO sessions (id_hash, owner_sub, passkey_id, created_at, last_seen_at, expires_at, ua, ip) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7)")
+    .bind(await sha256Hex(id), ownerSub, passkeyId, now, new Date(Date.now() + ttlMs).toISOString(), (req.headers.get("User-Agent") ?? "").slice(0, 200), ip);
+  // A short session gets a browser-session cookie as well; the server's expiry is what actually ends it.
+  const cookie = ttlMs === SESSION_TTL_MS ? setCookie(COOKIE.session, id, Math.floor(ttlMs / 1000), rp(req, env).secure)
+    : `${COOKIE.session}=${id}; Path=/app; HttpOnly; SameSite=Lax${rp(req, env).secure ? "; Secure" : ""}`;
+  return { stmt, cookie };
+}
+async function startSession(env: Env, req: Request, ownerSub: string, passkeyId: string | null, ip: string): Promise<string> {
+  const s = await newSession(env, req, ownerSub, passkeyId, ip);
+  await s.stmt.run();
+  return s.cookie;
+}
+
+/**
+ * "Sign in just this once" (a borrowed computer): the recovery ticket from the installer's Cloudflare sign-in opens a
+ * twelve-hour session instead of registering a passkey. Same proof as recovery, nothing left on the device but a
+ * session cookie, and the server ends the session after twelve hours at most. The ticket is consumed (and its code spent) before the session exists.
+ */
+export async function signInOnce(env: Env, req: Request, ip: string): Promise<Response> {
+  sameOrigin(req, env);
+  const raw = cookie(req, COOKIE.ticket);
+  const st = await authState(env);
+  if (st.mode === "access") throw new HttpError(409, "mode_is_access", "This Courier is protected by Cloudflare Access: sign in through Access.");
+  const rec = raw ? await consumeToken<{ code: string; recover?: string }>(env, "ticket", raw) : null;
+  const { secure } = rp(req, env);
+  if (!rec?.recover || rec.recover !== st.owner_sub) {
+    throw new HttpError(401, "ticket_expired", "This sign-in link expired or was used. Sign in with Cloudflare again.");
+  }
+  // The code is spent by a strict primary-key insert in the same transaction as the session: a registration that got
+  // its grant from this ticket before it was consumed spends the same code, so only one of the two can commit.
+  const sess = await newSession(env, req, rec.recover, null, ip, ONCE_TTL_MS);
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO auth_tokens (hash, kind, payload_json, created_at, expires_at) VALUES (?1, 'spent', NULL, ?2, NULL)").bind(await sha256Hex(`spent:${rec.code}`), nowIso()),
+      sess.stmt,
+    ]);
+  } catch (e) {
+    if (/UNIQUE constraint failed: auth_tokens/.test(e instanceof Error ? e.message : String(e))) throw new HttpError(401, "ticket_expired", "This sign-in link was just used to register a passkey. Sign in with it, or with Cloudflare again.");
+    throw e;
+  }
+  const headers = new Headers({ "Cache-Control": "no-store", "Content-Type": "application/json" });
+  headers.append("Set-Cookie", sess.cookie);
+  headers.append("Set-Cookie", clearCookie(COOKIE.ticket, secure));
+  await audit(env, rec.recover, "session.once", null, { via: "installer_recovery", hours: ONCE_TTL_MS / 3_600_000 }, ip).catch(() => {});
+  return new Response(JSON.stringify({ ok: true, expires_in_s: ONCE_TTL_MS / 1000 }), { headers });
 }
 
 export async function logout(env: Env, req: Request): Promise<Response> {
@@ -404,7 +449,7 @@ export async function loginOptions(env: Env, req: Request): Promise<Response> {
   const st = await authState(env);
   if (!st.owner_sub) throw new HttpError(409, "no_owner", "No owner yet: this Courier has not been claimed.");
   const here = (await env.DB.prepare("SELECT * FROM passkeys WHERE owner_sub = ?1 AND rp_id = ?2").bind(st.owner_sub, rpID).all<PasskeyRow>()).results;
-  const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred", allowCredentials: here.map((p) => ({ id: p.id, transports: transportsOf(p) })) });
+  const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred", allowCredentials: here.map((p) => ({ id: p.id })) });
   const t = token();
   await putToken(env, "challenge", t, { challenge: options.challenge, purpose: "login" }, CHALLENGE_TTL_S);
   return Response.json({ options, registered_here: here.length }, { headers: { "Set-Cookie": setCookie(COOKIE.challenge, t, CHALLENGE_TTL_S, secure), "Cache-Control": "no-store" } });

@@ -66,3 +66,4 @@ export const logout = () => call("/auth/logout");
 export const state = () => call("/auth/state", undefined, "GET");
 export const claimCode = () => call("/auth/claim/code");
 export const claim = (code) => call("/auth/claim", code ? { code } : {});
+export const signInOnce = () => call("/auth/once");

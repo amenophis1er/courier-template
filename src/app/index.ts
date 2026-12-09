@@ -35,7 +35,7 @@ async function accessOwner(c: { env: Env; req: { raw: Request } }, ip: string): 
 async function authEndpoint(c: { env: Env; req: { raw: Request; method: string } }, path: string, ip: string, viaAccess: Identity | null): Promise<Response | null> {
   const env = c.env, req = c.req.raw, m = c.req.method;
   // installer/recover_url: the sign-in page offers "Recover with Cloudflare" for a Courier the installer made.
-  if (path === "/auth/state" && m === "GET") return Response.json({ ...(await pk.publicState(env, req, viaAccess)), installer: await bootstrapped(env), recover_url: new URL("/install/", UPDATE_URL).href }, { headers: { "Cache-Control": "no-store" } });
+  if (path === "/auth/state" && m === "GET") return Response.json({ ...(await pk.publicState(env, req, viaAccess)), installer: await bootstrapped(env), recover_url: new URL("/install/", UPDATE_URL).href, signin_url: new URL("/signin/", UPDATE_URL).href }, { headers: { "Cache-Control": "no-store" } });
   if (m !== "POST") return null;
   switch (path) {
     case "/auth/claim/code": return pk.issueClaimCode(env, req, ip);

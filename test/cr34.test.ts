@@ -222,6 +222,16 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     expect((await rec(fresh())).json.name).toBe("mode_is_access");
   });
 
+  it("a secret that answered once is spent, even if the installer could not delete it; a refusal does not spend it", async () => {
+    const e = fresh();
+    expect((await rec(e)).json.name).toBe("no_owner"); // refused: not spent
+    await own();
+    expect((await rec(e)).status).toBe(200);
+    const again = await rec(e);
+    expect(again.status).toBe(401); expect(again.json.name).toBe("secret_used");
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM auth_tokens WHERE kind = 'ticket'").first<number>("n")).toBe(1);
+  });
+
   it("the ticket opens the sign-in page's register step and adds a passkey to the owner, once", async () => {
     await own();
     const e = fresh();
@@ -347,7 +357,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
 
   it("the sign-in page learns whether to offer Recover with Cloudflare", async () => {
     const e = fresh();
-    expect((await browser(e).req("GET", "/app/auth/state")).json).toMatchObject({ installer: false, recover_url: "https://courier.amenophis.dev/install/" });
+    expect((await browser(e).req("GET", "/app/auth/state")).json).toMatchObject({ installer: false, recover_url: "https://courier.amenophis.dev/install/", signin_url: "https://courier.amenophis.dev/signin/" });
     await installer(e);
     expect((await browser(e).req("GET", "/app/auth/state")).json.installer).toBe(true);
   });

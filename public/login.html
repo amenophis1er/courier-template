@@ -85,8 +85,8 @@
     // The installer's recovery link was accepted: this browser may add a passkey now.
     if (st.recovery) { el("login").classList.add("hidden"); el("fresh").classList.remove("hidden"); }
     // "Sign in with Cloudflare": the installer's recovery, which then offers a passkey or a one-time session.
-    if (st.installer && st.recover_url && st.has_owner && st.mode !== "access") {
-      el("cfgo2").href = `${st.recover_url}#recover=${encodeURIComponent(location.host)}`;
+    if (st.installer && st.signin_url && st.has_owner && st.mode !== "access") {
+      el("cfgo2").href = `${st.signin_url}#host=${encodeURIComponent(location.host)}`;
       el("viacf2").classList.remove("hidden");
     }
     if (!st.passkeys_here && st.has_owner) { el("lead").textContent = `No passkey is registered for ${st.host} yet. Passkeys are bound to the address they were made on; register one for this address below.`; }

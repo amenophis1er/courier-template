@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { HttpError } from "./http";
-import { constantTimeEqual } from "./crypto";
+import { constantTimeEqual, sha256Hex } from "./crypto";
 import { readJson, str } from "./validate";
 import { connectToken, claimSetup } from "./setup";
 import { authState, issueEnrollment, issueRecovery } from "./passkeys";
@@ -19,6 +19,18 @@ export const BOOTSTRAP_KEY = "bootstrap:v1";
 /** Whether the installer bootstrapped this Courier; it picks the page / serves. KV unreadable counts as not bootstrapped. */
 export async function bootstrapped(env: Env): Promise<boolean> {
   try { return (await env.KV.get(BOOTSTRAP_KEY)) !== null; } catch { return false; }
+}
+
+/**
+ * A secret that has answered a recovery or a fresh enrollment link is spent: one INSTALL_SECRET, one ticket, even if the
+ * installer could not delete it afterwards (a failed DELETE, a closed tab). Checked last, after every other refusal, so a
+ * refused call does not spend it. Not for bootstrap, which the installer retries with the same secret.
+ */
+async function spendSecret(env: Env, req: Request): Promise<void> {
+  const given = (req.headers.get("Authorization") ?? "").slice(7).trim();
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO auth_tokens (hash, kind, payload_json, created_at, expires_at) VALUES (?1, 'spent', NULL, ?2, NULL)")
+    .bind(await sha256Hex(`install-secret:${given}`), new Date().toISOString()).run();
+  if (!r.meta.changes) throw new HttpError(401, "secret_used", "This installer secret was already used. Start again from the installer.");
 }
 
 function installerSecret(env: Env, req: Request): void {
@@ -40,6 +52,7 @@ export async function reenroll(env: Env, req: Request, ip: string): Promise<Resp
   let email = "";
   try { email = ((await env.KV.get<{ email?: string }>(BOOTSTRAP_KEY, "json"))?.email ?? "").trim().toLowerCase(); } catch { email = ""; }
   if (!email) throw new HttpError(409, "not_bootstrapped", "The installer did not set this Courier up; finish it on its install page.");
+  await spendSecret(env, req);
   const enroll = await issueEnrollment(env, email);
   await audit(env, "installer", "install.reenroll", null, { email }, ip).catch(() => {});
   return Response.json({ ok: true, enroll: enroll.raw, expires_in_s: enroll.expires_in_s }, { headers: { "Cache-Control": "no-store" } });
@@ -73,6 +86,7 @@ export async function recover(env: Env, req: Request, ip: string): Promise<Respo
   const st = await authState(env);
   if (!st.owner_sub) throw new HttpError(409, "no_owner", "This Courier has no owner yet; finish installing it instead.");
   if (st.mode === "access") throw new HttpError(409, "mode_is_access", "This Courier is protected by Cloudflare Access: sign in through Access; passkeys are not used.");
+  await spendSecret(env, req);
   const t = await issueRecovery(env, st.owner_sub);
   await audit(env, "installer", "install.recover", null, {}, ip).catch(() => {});
   return Response.json({ ok: true, enroll: t.raw, expires_in_s: t.expires_in_s }, { headers: { "Cache-Control": "no-store" } });

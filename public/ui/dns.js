@@ -7,6 +7,7 @@ import { chip } from "./chip.js";
 import { absUtc } from "./format.js";
 import { copyWithFeedback } from "./copy.js";
 import { radioGroup } from "./forms.js";
+import { explainDnsReason } from "./reasons.js";
 
 const ACTION = {
   add: { tone: "progress", label: "Add" },
@@ -35,7 +36,7 @@ export function dnsTable(records, opts) {
     const notes = [];
     if (r.type === "MX" && !mxNoteDone && mx.indexOf(r) === mx.length - 1) {
       mxNoteDone = true;
-      notes.push(note("info", html`<span>The three MX records apply only to the bounce subdomain <span class="mono">cf-bounce.${domain}</span>. Mail sent to <span class="mono">${domain}</span> itself keeps its current routing.</span>`));
+      notes.push(note("info", html`<span>${mx.length === 1 ? "The MX record applies" : `The ${COUNT[mx.length] ?? mx.length} MX records apply`} only to the bounce subdomain <span class="mono">cf-bounce.${domain}</span>. Mail sent to <span class="mono">${domain}</span> itself keeps its current routing.</span>`));
     }
     if (r.action === "differs") notes.push(note("warning", html`<span>The existing ${r.name.startsWith("_dmarc") ? "DMARC" : "SPF"} record differs from the required one, so this record may fail verification and the domain stays Pending. Courier leaves it unchanged; edit it in Cloudflare DNS.</span>`));
     if (r === noDmarc && opts.dmarcChoice !== undefined && !postAdd) {
@@ -47,25 +48,31 @@ export function dnsTable(records, opts) {
     }
     if (r.action === "failed" && r.error) notes.push(note("bad", html`<span>Could not add this record. Cloudflare: <span class="mono">${r.error}</span></span>`));
     const tr = html`<tr class="rec ${notes.length ? "has-note" : ""}">
-      <td><div class="col" style="gap: 2px"><span class="rec-type">${r.type}</span><span class="val">${r.name}</span></div></td>
-      <td>${valueCell(r)}</td>
-      <td>${r.existing ? html`<div class="row" style="align-items: flex-start; gap: 6px"><span class="val">${r.existing}</span></div>` : html`<span class="meta">none</span>`}</td>
-      <td><span class="action">${toneGlyph(a.tone, { top: true })}<span>${a.label}</span></span></td>
+      <td data-label="Record"><div class="col" style="gap: 2px"><span class="rec-type">${r.type}</span><span class="rec-name">${breakAtDots(r.name)}</span></div></td>
+      <td data-label="Required">${valueCell(r)}</td>
+      <td data-label="Existing" class="${sameValue(r) ? "same" : ""}">${!r.existing ? html`<span class="meta">none</span>` : sameValue(r) ? html`<span class="meta">same as required</span>` : html`<div class="row" style="align-items: flex-start; gap: 6px"><span class="val">${r.existing}</span></div>`}</td>
+      <td data-label="Action"><span class="action">${toneGlyph(a.tone, { top: true })}<span>${a.label}</span></span></td>
     </tr>`;
     if (postAdd) {
       const v = r.verification;
-      const cell = html`<td><div class="col" style="gap: 4px; align-items: flex-start"></div></td>`;
+      const cell = html`<td data-label="Verification"><div class="col" style="gap: 4px; align-items: flex-start"></div></td>`;
       const col = q(cell, "div");
       if (v) {
         col.append(chip("dns", v.status));
-        if (v.reason) col.append(html`<span class="meta wrap">${v.reason}</span>`);
-        if (v.drift_since) col.append(html`<span class="meta wrap">was ready, now failing since ${absUtc(v.drift_since, { seconds: false })}</span>`);
+        if (v.reason) col.append(html`<span class="meta wrap">${explainDnsReason(v.reason)}</span>`);
+        if (v.drift_since) col.append(html`<span class="meta wrap">Verified until ${absUtc(v.drift_since, { seconds: false })}</span>`);
       } else col.append(html`<span class="meta">—</span>`);
       tr.append(cell);
     }
     tb.append(tr);
     for (const n of notes) tb.append(html`<tr class="note-row"><td></td><td colspan="${postAdd ? 4 : 3}">${n}</td></tr>`);
   });
+  // Phones show this table as cards (display: block), which some screen readers take as "not a table": say it is one.
+  t.setAttribute("role", "table");
+  for (const g of t.querySelectorAll("thead, tbody")) g.setAttribute("role", "rowgroup");
+  for (const tr of t.querySelectorAll("tr")) tr.setAttribute("role", "row");
+  for (const th of t.querySelectorAll("th")) th.setAttribute("role", "columnheader");
+  for (const td of t.querySelectorAll("td")) td.setAttribute("role", "cell");
   el.append(t);
   const toAdd = records.filter((r) => r.action === "add").length;
   const failed = records.filter((r) => r.action === "failed").length;
@@ -78,6 +85,18 @@ export function dnsTable(records, opts) {
   }
   return el;
 }
+
+const COUNT = { 2: "two", 3: "three", 4: "four", 5: "five" };
+
+/** Host names break after a dot, never inside a label (exa / mple.net). */
+function breakAtDots(name) {
+  const parts = String(name).split(".");
+  return parts.map((p, i) => (i < parts.length - 1 ? [p + ".", html`<wbr>`] : p)).flat();
+}
+
+/** Existing repeats Required word for word when the record matches (the server compared them): say so instead. */
+//  "identical" also covers a stricter DMARC policy than the one asked for, so the values themselves must match too.
+const sameValue = (r) => (r.action === "identical" || r.action === "added") && String(r.existing ?? "").replace(/\s+/g, " ").trim() === String(r.value ?? "").replace(/\s+/g, " ").trim();
 
 function valueCell(r) {
   const copy = html`<button type="button" class="btn btn-ghost btn-icon btn-xs" aria-label="Copy value">${icon("copy")}</button>`;

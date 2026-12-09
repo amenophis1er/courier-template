@@ -384,7 +384,7 @@ describe("sync (failure-modes #5/#6/#7, correctness #3/#4, Codex #13/#15)", () =
     expect((await row(id))).toMatchObject({ onboarding_stage: "dns_ready", drop_suppressed: 0, probe_json: null, sending_state: "verified" });
     expect((await row(id)).sending_reason).toMatch(/turned off in Cloudflare/);
     expect((await dash("GET", "/api/domains")).body.domains[0].pending_reason).toMatch(/turned off in Cloudflare/);
-    expect((await alerts()).map((a) => [a.kind, a.text])).toEqual([["domain_failed", expect.stringMatching(/not sendable any more: drop_suppressed_recipients was turned off/)]]);
+    expect((await alerts()).map((a) => [a.kind, a.text])).toEqual([["domain_failed", expect.stringMatching(/cannot send any more: Cloudflare stopped dropping mail to suppressed addresses/)]]);
     // Another sync (DNS still ready) does not wipe the reason.
     await sync(E);
     expect((await row(id)).sending_reason).toMatch(/turned off in Cloudflare/);
@@ -460,7 +460,7 @@ describe("alerts contract and audit (Codex #18, security #3)", () => {
     await sync(E);
     const res = await dash("GET", "/api/alerts");
     expect(res.body.generated_at).toMatch(ISO);
-    expect(res.body.alerts[0]).toMatchObject({ kind: "domain_failed", text: 'mail.example.com: onboarding failed at "records_added": Cloudflare API 400 (1004): refused', link: `/app/domains/${id}`, link_label: "mail.example.com" });
+    expect(res.body.alerts[0]).toMatchObject({ kind: "domain_failed", text: "mail.example.com: adding it stopped at “Add DNS records”: Cloudflare API 400 (1004): refused", link: `/app/domains/${id}`, link_label: "mail.example.com" });
     const ack = await dash("POST", `/api/alerts/${res.body.alerts[0].id}/ack`);
     expect(ack.status).toBe(200);
     expect(ack.body.alert).toMatchObject({ id: res.body.alerts[0].id, acknowledged_at: expect.stringMatching(ISO) });

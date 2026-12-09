@@ -8,7 +8,11 @@ import { table, kebab } from "../ui/table.js";
 import { menu } from "../ui/popover.js";
 import { relTime, absUtc, num } from "../ui/format.js";
 import { confirm } from "../ui/dialog.js";
-import { STAGE_NAMES } from "./add-domain.js";
+import { STAGES, STAGE_NAMES } from "./add-domain.js";
+import { explainDnsReason } from "../ui/reasons.js";
+
+/** The step a domain waits on: its stage is the last one done. */
+export const nextStepName = (stage) => { const i = STAGES.findIndex((s) => s.key === stage); return i >= 0 ? STAGES[i + 1]?.name ?? STAGE_NAMES[stage] : stage; };
 
 export const title = () => "Domains";
 
@@ -44,10 +48,10 @@ function row(d, ctx, reload) {
   const tr = html`<tr>
     <td><a class="rowlink" href="${href}">${d.name}</a></td>
     <td class="mono narrow-hide">${d.zone ?? "—"}</td>
-    <td class="tall"><span class="col" style="gap: 2px; align-items: flex-start">${chip("sending", sending)}${sending === "pending" && d.pending_reason ? html`<span class="meta">${d.pending_reason}</span>` : ""}</span></td>
+    <td class="tall"><span class="col" style="gap: 2px; align-items: flex-start">${chip("sending", sending)}${sending === "pending" && d.pending_reason ? html`<span class="meta">${explainDnsReason(d.pending_reason)}</span>` : ""}</span></td>
     <td>${d.receiving ? chip("receiving", d.receiving) : html`<span class="meta">—</span>`}</td>
-    <td class="narrow-hide">${!stage || stage === "done" ? html`<span class="meta">done</span>` : html`<span class="row">${chip("onboarding", stage, { label: STAGE_NAMES[stage] ?? stage })}<a class="btn btn-sm btn-primary" href="${href}/add">Resume</a></span>`}</td>
-    <td class="narrow-hide">${d.events_last_seen ? html`<span class="meta" title="${absUtc(d.events_last_seen)}">${relTime(d.events_last_seen)}</span>` : html`<span class="meta">${d.det ? "no events because nothing has been sent" : "—"}</span>`}</td>
+    <td class="narrow-hide">${!stage || stage === "done" ? html`<span class="meta">done</span>` : html`<span class="row">${chip("onboarding", stage, { label: stage === "failed" ? "Stopped" : `Next: ${nextStepName(stage)}` })}<a class="btn btn-sm btn-primary" href="${href}/add">Resume</a></span>`}</td>
+    <td class="narrow-hide">${d.events_last_seen ? html`<span class="meta" title="${absUtc(d.events_last_seen)}">${relTime(d.events_last_seen)}</span>` : html`<span class="meta">${!d.det ? "—" : d.det.events?.silent ? "none since the last send" : d.det.sending?.last_send_at ? "none yet" : "no sends yet"}</span>`}</td>
     <td class="num tab narrow-hide">${d.apps_granted !== undefined ? num(d.apps_granted) : "—"}</td>
     <td class="actions"></td>
   </tr>`;

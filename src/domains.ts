@@ -774,7 +774,7 @@ export async function silentSince(env: Env, r: DomainRow, now = nowIso()): Promi
 
 export interface Detail extends StageOut {
   grants: { id: string; name: string; default_from_uses_domain: boolean }[];
-  sending: { verified_at: string | null; last_send_at: string | null; sent_24h: number; delivered_24h: number; bounced_24h: number; sent_30d: number };
+  sending: { verified_at: string | null; checked_at: string | null; last_send_at: string | null; sent_24h: number; delivered_24h: number; bounced_24h: number; sent_30d: number };
   receiving: { catchall: string; subscription: "active" | "missing" | "none"; inbound_24h: number; default: string; reason: string | null };
   events: { last_seen_at: string | null; silent: boolean };
   owned: Owned;
@@ -798,7 +798,7 @@ export async function domainDetail(env: Env, id: string): Promise<Detail> {
   return {
     ...base,
     grants: grants.results.map((g) => ({ id: g.id, name: g.name, default_from_uses_domain: !!g.default_from && g.default_from.toLowerCase().replace(/>$/, "").endsWith("@" + r.name) })),
-    sending: { verified_at: d.verified_at, last_send_at: stats?.last_send_at ?? null, sent_24h: stats?.sent_24h ?? 0, delivered_24h: rc?.delivered ?? 0, bounced_24h: rc?.bounced ?? 0, sent_30d: stats?.sent_30d ?? 0 },
+    sending: { verified_at: d.verified_at, checked_at: d.checked_at, last_send_at: stats?.last_send_at ?? null, sent_24h: stats?.sent_24h ?? 0, delivered_24h: rc?.delivered ?? 0, bounced_24h: rc?.bounced ?? 0, sent_30d: stats?.sent_30d ?? 0 },
     receiving: { catchall: r.receiving_default, subscription: r.event_subscription_id ? (fresh ? "active" : "missing") : "none", inbound_24h: inbound?.n ?? 0, default: r.receiving_default, reason: r.receiving_reason },
     events: { last_seen_at: r.events_last_seen_at, silent: !!silentAt },
     owned: owned(r),

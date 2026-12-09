@@ -1,3 +1,4 @@
+import { authState } from "./passkeys";
 import { workerName } from "./attlinks";
 import type { Env } from "./env";
 import { HttpError } from "./http";
@@ -18,7 +19,7 @@ import { bootstrapped } from "./bootstrap";
 export const RELEASES_URL = "https://github.com/amenophis1er/courier-template/releases";
 export const CONTRACT_URL = "https://courier.amenophis.dev/api";
 /** The OAuth installer's uninstall page: an installer-made Courier is removed there, with a fresh sign-in. */
-export const UNINSTALL_URL = "https://courier.amenophis.dev/install/uninstall/";
+export const UNINSTALL_URL = "https://courier.amenophis.dev/uninstall/";
 /** The installer's sign-in: for a Courier it made, it offers the update. */
 export const UPDATE_URL = "https://courier.amenophis.dev/install/login";
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
@@ -61,14 +62,15 @@ export async function tokenView(env: Env, r?: SettingsRow): Promise<TokenView> {
 }
 
 export async function settingsView(env: Env) {
-  const r = await row(env);
+  const [r, auth] = await Promise.all([row(env), authState(env)]);
   const [token, left] = await Promise.all([
     tokenView(env, r),
     env.DB.prepare("SELECT count(*) AS n FROM domains WHERE removed_at IS NULL").first<{ n: number }>(),
   ]);
   return {
     settings: {
-      owner: { email: r.owner_email, sub: r.owner_sub, team: teamHost(env), set_at: r.owner_set_at },
+      // The Access team only when sign-in goes through Access; with passkeys only it plays no part.
+      owner: { email: r.owner_email, sub: r.owner_sub, team: auth.mode === "access" || auth.mode === "both" ? teamHost(env) : null, set_at: r.owner_set_at },
       token,
       kill_switch: { on: !!r.kill_switch, reason: r.kill_switch_reason, set_at: r.kill_switch_at },
       retention: {

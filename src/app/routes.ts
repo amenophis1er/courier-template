@@ -5,7 +5,7 @@ import { preflight } from "../preflight";
 import * as apps from "../apps";
 import { bool, intOrNull, readJson, str, strList, invalid } from "../validate";
 import { queryLog, dashboardEmail, rejectionDetail } from "../log";
-import { listDeliveries, replayDelivery, deliveryView } from "../webhooks";
+import { listDeliveries, replayDelivery, replayDead, deadEvents, REPLAY_ALL_MAX, deliveryView } from "../webhooks";
 import * as domains from "../domains";
 import { listAlerts, acknowledgeAlert } from "../alerts";
 import { auditStatement } from "../access";
@@ -261,6 +261,13 @@ routes.get("/api/apps/:id/deliveries", async (c) => {
   if (!(await c.env.DB.prepare("SELECT 1 FROM apps WHERE id = ?1").bind(c.req.param("id")).first())) throw new HttpError(404, "not_found", "No such app.");
   return c.json(await listDeliveries(c.env, c.req.param("id"), { state, cursor: c.req.query("cursor"), limit }));
 });
+// How many events "Replay all dead" would replay now (capped at one more than a click handles).
+routes.get("/api/apps/:id/deliveries/replayable", async (c) => {
+  if (!(await c.env.DB.prepare("SELECT 1 FROM apps WHERE id = ?1").bind(c.req.param("id")).first())) throw new HttpError(404, "not_found", "No such app.");
+  const n = (await deadEvents(c.env, c.req.param("id"), REPLAY_ALL_MAX + 1)).length;
+  return c.json({ dead_events: Math.min(n, REPLAY_ALL_MAX), more: n > REPLAY_ALL_MAX });
+});
+routes.post("/api/apps/:id/deliveries/replay-dead", async (c) => c.json(await replayDead(c.env, c.req.param("id"), actor(c))));
 routes.post("/api/apps/:id/deliveries/:deliveryId/replay", async (c) => c.json({ delivery: deliveryView(await replayDelivery(c.env, c.req.param("id"), c.req.param("deliveryId"), actor(c))) }, 201));
 
 routes.all("/api/*", () => { throw new HttpError(404, "not_found", "No such dashboard route."); });

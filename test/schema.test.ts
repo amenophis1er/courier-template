@@ -35,7 +35,7 @@ describe("schema and seeds", () => {
     expect(p.checks.filter((c) => !c.ok)).toEqual([]);
     expect(p.ok).toBe(true);
     expect(p.checks.find((c) => c.kind === "migration")).toMatchObject({ ok: true });
-    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys"]);
+    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index"]);
   });
 
   it("job leases are exclusive and released only by their run token", async () => {

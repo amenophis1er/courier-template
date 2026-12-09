@@ -4,7 +4,7 @@ import { dash, resetDb, seedDomain } from "./dash";
 import { handleEvent, deadLetterStatement, parseEvent } from "../src/events";
 import { RUNNERS } from "../src/jobs/scheduled";
 import { onEvent, onJob, queue } from "../src/jobs/queue";
-import { deliverWebhook, outboxRun, enqueueDeliveries, deliveryInsert, listDeliveries } from "../src/webhooks";
+import { replayDelivery, deliverWebhook, outboxRun, enqueueDeliveries, deliveryInsert, listDeliveries } from "../src/webhooks";
 import { reconcile } from "../src/jobs/reconcile";
 import { lastEvent } from "../src/log";
 import { eventTypeFor, evidenceFromEvent } from "../src/send/apply";
@@ -409,6 +409,31 @@ describe("scheduled.ts / parseEvent / routes (untested surfaces)", () => {
     expect(rp.body.delivery).toMatchObject({ state: "queued", replay_of: d, attempts: 0 });
     // Documented current behaviour (no 404 for an unknown app id on this route).
     expect((await dash("GET", "/api/apps/app_nope/deliveries")).status).toBe(404);
+  });
+
+  it("D18: replay-dead replays each event whose latest delivery is dead, once; skips events delivered since; unknown app → 404", async () => {
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await sent({ subject: "one" }); await sent({ subject: "two", to: ["bob@example.org"] });
+    const ds = (await E.DB.prepare("SELECT id, event_id FROM deliveries ORDER BY created_at, id").all<any>()).results;
+    expect(ds.length).toBeGreaterThanOrEqual(2);
+    await E.DB.prepare("UPDATE deliveries SET state = 'dead', dead_at = ?1").bind(now()).run();
+    // The first event was replayed by hand and delivered: its old dead row must not be replayed again.
+    const by = await dash("POST", `/api/apps/${appId}/deliveries/${ds[0].id}/replay`);
+    await E.DB.prepare("UPDATE deliveries SET state = 'delivered' WHERE id = ?1").bind(by.body.delivery.id).run();
+    expect((await dash("GET", `/api/apps/${appId}/deliveries/replayable`)).body).toEqual({ dead_events: ds.length - 1, more: false });
+    const r = await dash("POST", `/api/apps/${appId}/deliveries/replay-dead`);
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ replayed: ds.length - 1, skipped: 0, more: false });
+    const queued = (await E.DB.prepare("SELECT replay_of FROM deliveries WHERE state = 'queued' ORDER BY replay_of").all<any>()).results.map((x) => x.replay_of);
+    expect(queued).toEqual(ds.slice(1).map((d: any) => d.id).sort());
+    // Again: every dead event now has a newer delivery in flight, so nothing is replayed twice.
+    expect((await dash("POST", `/api/apps/${appId}/deliveries/replay-dead`)).body).toEqual({ replayed: 0, skipped: 0, more: false });
+    // Replayed originals stay dead, but no longer count as replayable: the button goes away.
+    expect((await dash("GET", `/api/apps/${appId}/deliveries/replayable`)).body).toEqual({ dead_events: 0, more: false });
+    expect((await dash("POST", "/api/apps/app_nope/deliveries/replay-dead")).status).toBe(404);
+    // The guard sits in the insert itself: a dead row with a newer delivered one (a concurrent replay that already
+    // succeeded) is refused even when the caller picked it earlier.
+    await expect(replayDelivery(E, appId, ds[0].id, { sub: "test", ip: "192.0.2.1" }, { onlyIfLatest: true })).rejects.toMatchObject({ statusCode: 409, name: "replay_in_flight" });
   });
 
   it("BUG (fails on the original): kind-specific filters must not leak other row kinds", async () => {

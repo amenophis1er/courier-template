@@ -142,9 +142,11 @@ export function stageRail(stages, { current, failed, onResume, horizontal = fals
 export function banner({ tone, text, link, action, acked, ariaLabel }) {
   const el = html`<div role="status" class="banner banner-${tone} ${acked ? "acked" : ""}"><span class="glyph g-${tone}">${icon(tone)}</span><span class="text"></span></div>`;
   append(q(el, ".text"), text);
-  if (acked) el.append(html`<span class="meta text-2">${acked}</span>`);
-  else if (action) el.append(action);
-  if (link) el.append(html`<a href="${safeHref(link.href)}">${link.label}</a>`);
+  const side = html`<span class="banner-acts"></span>`;
+  if (acked) side.append(html`<span class="meta text-2">${acked}</span>`);
+  else if (action) side.append(action);
+  if (link) side.append(html`<a href="${safeHref(link.href)}">${link.label}</a>`);
+  if (side.childNodes.length) el.append(side);
   return el;
 }
 

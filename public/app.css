@@ -92,9 +92,10 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 
 /* Focus moves here after every navigation (for screen readers); the ring must not paint around the whole page. */
 .content:focus { outline: none; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 24px; }
+.page-head h1.page { overflow-wrap: anywhere; }
 .page-head .col { gap: 4px; min-width: 0; }
-.page-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.page-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: none; max-width: 100%; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
 .two-col > .panel, .two-col > .two-col-cell > .panel { display: flex; flex-direction: column; height: 100%; }
 .two-col-cell { display: flex; flex-direction: column; min-width: 0; }
@@ -111,6 +112,13 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .banner.acked { opacity: 0.72; }
 .banner a { white-space: nowrap; }
 .banner .text { flex: 1 1 auto; min-width: 0; }
+.banner-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 12px; flex: 0 1 auto; min-width: 0; }
+/* Phones: the sentence gets the full width; acknowledge, the time and the link go on the line below it. */
+@media (max-width: 719px) {
+  .banner { flex-wrap: wrap; align-items: flex-start; row-gap: 6px; padding: 8px 12px; }
+  .banner .text { flex: 1 1 calc(100% - 40px); }
+  .banner-acts { margin-left: 28px; justify-content: flex-start; }
+}
 
 /* Panels, toolbars, tables */
 .panel { overflow: hidden; }
@@ -134,6 +142,7 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .tbl tbody tr.clickable:hover { background: var(--c-surface-2); }
 .tbl td.mono { font-size: 12px; }
 .tbl td.subject { overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.tbl.fixed td.subject { max-width: none; } /* the column decides; a cap left half of it empty */
 .tbl td.actions { padding: 0 4px; width: 40px; }
 .tbl td.tall { padding: 6px 12px; white-space: normal; }
 .tbl tr.open { background: var(--c-accent-bg); }
@@ -147,6 +156,12 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .panel-error { padding: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .skel-row { display: flex; gap: 16px; height: 36px; align-items: center; border-bottom: 1px solid var(--c-border); padding: 0 12px; }
 .skel-row .skel:last-child { margin-left: auto; }
+.log-more-btn { display: none; }
+@media (max-width: 719px) {
+  .log-more-btn { display: inline-flex; }
+  .logbar:not(.open) .log-more { display: none !important; } /* the date range sets its own display */
+  .logbar .log-search { flex: 1 1 100%; }
+}
 .log-tbl .state-cell { overflow: hidden; }
 .log-tbl .state-cell > span { display: flex; gap: 8px; align-items: center; }
 .log-tbl .state-cell .meta { overflow: hidden; text-overflow: ellipsis; }
@@ -360,6 +375,21 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .dns .rec-type { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 600; }
 .dns .val { font-family: var(--font-mono); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; word-break: break-all; min-width: 0; flex: 1 1 auto; }
 .dns .action { display: flex; gap: 6px; align-items: flex-start; font-weight: 500; }
+.dns .rec-name { font-family: var(--font-mono); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+/* Phones: each record becomes a card, one labelled line per column, values full width. */
+@media (max-width: 719px) {
+  .dns, .dns tbody, .dns tr, .dns td { display: block; width: 100%; }
+  .dns colgroup, .dns thead { display: none; }
+  .dns tr.rec { padding: 10px 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .dns tr.rec td { grid-column: 1 / -1; }
+  .dns tr.rec td[data-label="Action"], .dns tr.rec td[data-label="Verification"] { grid-column: auto; }
+  .dns tr.rec td.same { display: none; }
+  .dns tr.rec td[data-label="Action"]:last-child { grid-column: 1 / -1; } /* before records are added there is no Verification */
+  .dns tr.rec td { padding: 4px 12px; }
+  .dns tr.rec td[data-label]:not([data-label="Record"])::before { content: attr(data-label); display: block; font-size: 12px; color: var(--c-text-meta); margin-bottom: 2px; }
+  .dns tr.note-row td:first-child { display: none; }
+  .dns tr.note-row td { padding: 0 12px 12px; }
+}
 .policy { padding: 12px 16px; border-bottom: 1px solid var(--c-border); color: var(--c-text-2); }
 
 /* Staged edit */
@@ -392,6 +422,7 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
   .ids > div { flex-direction: row; justify-content: space-between; align-items: center; }
   .fieldgrid, .fieldgrid.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tbl .narrow-hide { display: none; }
+  .tbl col.narrow-hide { width: 0 !important; } /* a hidden column keeps its <col> width in a fixed table */
   .tbl td.stackcell { white-space: normal; padding: 8px 12px; vertical-align: top; }
   .outcome-btn { grid-template-columns: 16px minmax(0, 1fr); }
   .outcome-btn .c3, .outcome-btn .c4, .outcome-btn .c5 { grid-column: 2; }

@@ -334,7 +334,7 @@ describe("detail", () => {
     let d = await dash("GET", `/api/domains/${id}`);
     expect(d.body.receiving).toEqual({ catchall: "forward_owner", subscription: "none", inbound_24h: 0, default: "forward_owner", reason: null });
     expect(d.body.events).toEqual({ last_seen_at: null, silent: false });
-    expect(d.body.sending).toEqual({ verified_at: null, last_send_at: null, sent_24h: 0, delivered_24h: 0, bounced_24h: 0, sent_30d: 0 });
+    expect(d.body.sending).toEqual({ verified_at: null, checked_at: expect.anything(), last_send_at: null, sent_24h: 0, delivered_24h: 0, bounced_24h: 0, sent_30d: 0 });
     expect(d.body.owned).toEqual({ subdomain: true, records: [], subscription: false, routing_enabled_by_us: false, catch_all_by_us: false, routing_zone_by_us: false, routing_records: [], catch_all_prev: null, fix_before: null });
     await dash("DELETE", `/api/domains/${id}`);
     const id2 = await onboarded();
@@ -575,7 +575,7 @@ describe("sync", () => {
     const r = await sync(E);
     expect(r).toMatchObject({ domains: 1, alerts_opened: 1 });
     const al = (await alerts()).body.alerts;
-    expect(al.map((a: any) => [a.kind, a.scope, a.detail, a.text])).toEqual([["domain_failed", id, { domain: "mail.example.com", stage: "failed", failed_stage: "records_added", error: "Cloudflare API 400 (1004): DNS write refused", sending_reason: null }, 'mail.example.com: onboarding failed at "records_added": Cloudflare API 400 (1004): DNS write refused']]);
+    expect(al.map((a: any) => [a.kind, a.scope, a.detail, a.text])).toEqual([["domain_failed", id, { domain: "mail.example.com", stage: "failed", failed_stage: "records_added", error: "Cloudflare API 400 (1004): DNS write refused", sending_reason: null }, "mail.example.com: adding it stopped at “Add DNS records”: Cloudflare API 400 (1004): DNS write refused"]]);
     // No dns/status read for a domain parked at records_added (nothing to verify yet).
     expect(cf.calls.filter((c) => c.path.endsWith("/dns/status"))).toHaveLength(0);
     expect((await stage(id)).body.domain.stage).toBe("dns_ready");

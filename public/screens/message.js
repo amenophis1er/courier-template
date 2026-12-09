@@ -3,7 +3,7 @@
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get } from "../api.js";
-import { chip } from "../ui/chip.js";
+import { chip, partlyChip, FAILED_FINAL } from "../ui/chip.js";
 import { panel, dl, idStrip, codeBlock } from "../ui/bits.js";
 import { relTime, absUtc, bytes, num } from "../ui/format.js";
 import { define } from "../ui/glossary.js";
@@ -59,6 +59,8 @@ function worstChip(recipients) {
   const worst = [...recipients].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
   if (!worst) return chip("attempt", "sent");
   if (recipients.every((r) => r.status === "delivered")) return chip("recipient", "delivered", { count: recipients.length });
+  const partly = partlyChip(recipients.filter((r) => r.status === "delivered").length, recipients.filter((r) => FAILED_FINAL.includes(r.status)).length, recipients.length);
+  if (partly) return partly;
   const n = recipients.filter((r) => r.status === worst.status).length;
   return chip("recipient", worst.status, n > 1 ? { count: n } : {});
 }

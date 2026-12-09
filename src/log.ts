@@ -16,6 +16,11 @@ export interface LogFilter {
 export interface LogRow {
   id: string; kind: "email" | "inbound" | "rejection"; at: string; direction: "out" | "in" | "rejected"; app: string | null; app_id: string | null; domain_id: string | null;
   recipient: string | null; recipients: number; sender: string | null; subject: string | null; state: [string, string]; attempt_state: string | null; summary: string;
+  /** Inbound rows: the receiving domain's name (they have no app). */
+  domain?: string | null;
+  /** Email rows: recipients delivered, and those that failed for good (hard bounce, failed, rejected, suppressed),
+   *  so the dashboard can say "partly delivered" only when every recipient has a final outcome. */
+  delivered?: number; failed_final?: number;
 }
 
 const ATTEMPT_STATES = new Set(["accepted", "sent", "partial", "failed", "unknown", "rejected"]);
@@ -127,6 +132,10 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
   const sql = parts.map((s) => `SELECT * FROM (SELECT * FROM (${s}) ORDER BY at DESC, id DESC LIMIT ${limit + 1})`).join(" UNION ALL ") + ` ORDER BY at DESC, id DESC LIMIT ${limit + 1}`;
   const r = await env.DB.prepare(sql).bind(...binds).all<RawRow>();
   const rows = r.results.slice(0, limit).map(toRow);
+  if (rows.some((x) => x.kind === "inbound")) {
+    const names = new Map((await env.DB.prepare("SELECT id, name FROM domains").all<{ id: string; name: string }>()).results.map((d) => [d.id, d.name]));
+    for (const x of rows) if (x.kind === "inbound") x.domain = (x.domain_id && names.get(x.domain_id)) || null;
+  }
   const last = rows[rows.length - 1];
   return { rows, next_cursor: r.results.length > limit && last ? encodeCursor(last.at, last.id) : null, as_of: new Date().toISOString() };
 }
@@ -148,7 +157,8 @@ function toRow(r: RawRow): LogRow {
   const top = mix.reduce<[string, number] | null>((best, m) => (!best || (RANK[m[0] as RecipientStatus] ?? 0) > (RANK[best[0] as RecipientStatus] ?? 0) ? m : best), null);
   const state: [string, string] = r.attempt_state === "failed" || r.attempt_state === "rejected" || r.attempt_state === "unknown" || !top ? ["attempt", r.attempt_state ?? "accepted"] : ["recipient", top[0]];
   const summary = r.attempt_state === "failed" || r.attempt_state === "rejected" ? (r.cf_error_code ? `${r.reason ?? "refused"} (${r.cf_error_code})` : r.reason ?? "refused") : mix.map(([s, n]) => `${n} ${s.replace("_", " ")}`).join(" · ");
-  return { ...base, state, summary };
+  const count = (ss: string[]) => mix.filter(([s]) => ss.includes(s)).reduce((n, [, c]) => n + c, 0);
+  return { ...base, state, summary, delivered: count(["delivered"]), failed_final: count(["bounced_hard", "failed", "rejected", "suppressed"]) };
 }
 
 /* ---------- detail ---------- */

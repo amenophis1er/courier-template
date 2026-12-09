@@ -29,14 +29,15 @@ export async function render(ctx) {
   const showArchivedBox = html`<label class="check"><input type="checkbox" checked=${showArchived}><span class="box" aria-hidden="true">${icon("check", 12)}</span><span>Show archived</span></label>`;
   // The guided path (domain, app and key, test send) is the primary action; the quick dialog stays for an app with several grants or a default from.
   const newBtn = html`<a class="btn btn-primary" href="/app/apps/new">${icon("plus")}Add an app</a>`;
-  const quickBtn = html`<button type="button" class="btn">New app (quick)</button>`;
+  // One create button; the quick dialog (name and grants, no guide) sits in a menu beside it.
+  const quickBtn = kebab("More ways to add an app", (b) => menu(b, [{ label: "Quick create: name and domains only", onSelect: () => create() }]));
   const emptyBtn = html`<a class="btn btn-primary" href="/app/apps/new">${icon("plus")}Add an app</a>`;
   const t = table({
     columns: [
       { label: "Name" }, { label: "State" }, { label: "Grants" }, { label: "Budget today", num: true }, { label: "Webhook", narrowHide: true },
       { label: "24 h sent", num: true, narrowHide: true }, { label: "Delivered", num: true, narrowHide: true }, { label: "Bounced", num: true, narrowHide: true }, { label: "Last send", narrowHide: true }, { label: "", cls: "actions" },
     ],
-    toolbar: { title: "Apps", right: [showArchivedBox, quickBtn, newBtn] },
+    toolbar: { title: "Apps", right: [showArchivedBox, html`<span class="row" style="gap: 4px">${newBtn}${quickBtn}</span>`] },
     empty: { text: "Apps you create appear here, each with its own keys and sender grants.", action: emptyBtn },
     renderRow: (a) => row(a, ctx, load),
   });
@@ -52,7 +53,6 @@ export async function render(ctx) {
     } catch (e) { t.setError(e, load); }
   }
   showArchivedBox.querySelector("input").addEventListener("change", (e) => { showArchived = e.target.checked; history.replaceState(null, "", `/app/apps${showArchived ? "?archived=1" : ""}`); load(); });
-  quickBtn.addEventListener("click", () => create());
 
   async function create() {
     let domains = [];

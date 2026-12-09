@@ -3,7 +3,7 @@
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get } from "../api.js";
-import { chip, filterChip } from "../ui/chip.js";
+import { chip, filterChip, partlyChip } from "../ui/chip.js";
 import { table } from "../ui/table.js";
 import { openDrawer } from "../ui/drawer.js";
 import { dl, panel } from "../ui/bits.js";
@@ -39,7 +39,14 @@ export async function render(ctx) {
   const attDd = filterDropdown({ label: "Send attempt", vocab: "attempt", options: ATTEMPT.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.attempt, onChange: (v) => { f.attempt = v; apply(); }, ...dis(f.direction === "in" || f.direction === "rejected", "Only outbound sends have an attempt state.") });
   const recDd = filterDropdown({ label: "Recipient outcome", vocab: "recipient", options: RECIPIENT.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.recipient_outcome, onChange: (v) => { f.recipient_outcome = v; apply(); }, ...dis(f.direction === "in" || f.direction === "rejected", "Only outbound sends have recipient outcomes.") });
   const inDd = filterDropdown({ label: "Inbound outcome", vocab: "inbound", options: INBOUND.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.inbound_outcome, onChange: (v) => { f.inbound_outcome = v; apply(); }, ...dis(f.direction === "out" || f.direction === "rejected", "Only inbound messages have an inbound outcome.") });
-  row1.append(dir, appDd, domDd, attDd, recDd, inDd);
+  // Phones fold everything but direction and search behind "Filters (n)" (CSS: .logbar.open).
+  const nActive = () => f.app.length + f.domain.length + f.attempt.length + f.recipient_outcome.length + f.inbound_outcome.length + (f.range.preset !== "24h" ? 1 : 0);
+  const moreBtn = html`<button type="button" class="btn log-more-btn" aria-expanded="false">${icon("filter")}<span></span></button>`;
+  const setMoreLabel = () => { q(moreBtn, "span").textContent = nActive() ? `Filters (${nActive()})` : "Filters"; };
+  setMoreLabel();
+  moreBtn.addEventListener("click", () => { const open = bar.classList.toggle("open"); moreBtn.setAttribute("aria-expanded", String(open)); });
+  for (const el of [appDd, domDd, attDd, recDd, inDd]) el.classList.add("log-more");
+  row1.append(dir, moreBtn, appDd, domDd, attDd, recDd, inDd);
   const range = dateRange({ range: f.range, onChange: (r) => { f.range = r; apply(); } });
   const search = typedSearch({ type: f.q_type, value: f.q, onSubmit: ({ type, value }) => { f.q_type = type; f.q = value; apply(); } });
   search.classList.add("log-search");
@@ -49,12 +56,14 @@ export async function render(ctx) {
   const clear = html`<button type="button" class="btn btn-ghost">Clear all</button>`;
   clear.addEventListener("click", () => { Object.assign(f, parse({})); ctx.navigate("/log", { replace: true }); });
   clear.style.marginLeft = "auto";
-  row2.append(range, search, html`<span class="row" style="gap: 6px">${exportBtn}${exportMeta}</span>`, clear);
+  range.classList.add("log-more"); clear.classList.add("log-more");
+  row2.append(range, search, html`<span class="row log-more" style="gap: 6px">${exportBtn}${exportMeta}</span>`, clear);
+  bar.classList.add("logbar");
   page.append(bar);
 
   const t = table({
     dense: true, fixed: true, caption: "Log entries",
-    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "140px", narrowHide: true }, { label: "Sender", width: "140px", narrowHide: true }, { label: "Subject" }, { label: "State", width: "236px", cls: "state-cell" }, { label: "Id", width: "104px", narrowHide: true }],
+    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "200px", narrowHide: true }, { label: "Sender", width: "200px", narrowHide: true }, { label: "Subject" }, { label: "State", width: "236px", cls: "state-cell" }, { label: "Id", width: "104px", narrowHide: true }],
     empty: { text: "Nothing in the Log yet. Sends and inbound messages appear here as they happen." },
     emptyFiltered: { onClear: () => clear.click() },
     renderRow: (r) => logRow(r, ctx),
@@ -66,7 +75,7 @@ export async function render(ctx) {
   async function load(reset) {
     if (reset) { cursor = null; loaded = 0; rows = []; t.setLoading(8); t.hideFooter(); }
     else t.setFooter({ loaded, more: true, loadingMore: true });
-    renderChips();
+    renderChips(); setMoreLabel();
     try {
       const b = rangeBounds(f.range);
       const { data } = await get(`/api/log${qs({ ...serialize(f, true), from: b.from, to: b.to, cursor, limit: 50 })}`);
@@ -117,16 +126,31 @@ function serialize(f, forApi = false) {
 }
 const isFiltered = (f) => f.direction !== "all" || f.app.length || f.domain.length || f.attempt.length || f.recipient_outcome.length || f.inbound_outcome.length || !!f.q;
 
+/** The state cell's line: a rejection code becomes its sentence, with the code kept as a tooltip. */
+/** Out and rejected rows name the app; inbound rows have none, so they name the receiving domain. */
+/** A row's chip: its state, or "Partly delivered n of m" when some recipients got it and the rest failed. */
+export function stateChip(r) {
+  return (r.state[0] === "recipient" && partlyChip(r.delivered, r.failed_final, r.recipients)) || chip(r.state[0], r.state[1]);
+}
+
+export function whoFor(r) { return r.direction === "in" ? (r.domain ?? "unknown domain") : (r.app ?? "unknown app"); }
+
+export function rowSummary(r) {
+  if (!r.summary) return "";
+  if (r.direction === "rejected") return html`<span class="meta" title="${r.summary}">${explain(r.summary, r.summary)}</span>`;
+  return html`<span class="meta">${r.summary}</span>`;
+}
+
 function logRow(r, ctx) {
   const href = hrefFor(r);
   const dirWord = r.direction === "out" ? "Out" : r.direction === "in" ? "In" : "Rejected";
   const tr = html`<tr data-id="${r.id}">
     <td><a class="timelink" href="${href}" title="${absUtc(r.at)}"><span>${relTime(r.at)}</span><span class="meta narrow-only" style="display: none"> · ${dirWord}</span></a></td>
-    <td><span class="dir">${dirWord}</span> · ${r.app ?? "Unknown app"}</td>
+    <td><span class="dir">${dirWord}</span> · ${whoFor(r)}</td>
     <td class="mono narrow-hide ellipsis" title="${r.recipient ?? ""}">${r.recipient ? (r.recipients > 1 ? `${r.recipient} +${r.recipients - 1}` : r.recipient) : "—"}</td>
     <td class="mono narrow-hide ellipsis" title="${r.sender ?? ""}">${r.sender ?? "—"}</td>
     <td class="subject" title="${r.subject ?? ""}">${r.subject ?? html`<span class="meta">—</span>`}</td>
-    <td class="state-cell"><span>${chip(r.state[0], r.state[1])}${r.summary ? html`<span class="meta">${r.summary}</span>` : ""}</span></td>
+    <td class="state-cell"><span>${stateChip(r)}${rowSummary(r)}</span></td>
     <td class="mono narrow-hide" style="color: var(--c-text-meta)" title="${r.id}">${middle(r.id, 6)}</td>
   </tr>`;
   tr.classList.add("clickable");
@@ -163,7 +187,7 @@ export async function openLogRow(r, ctx, tr) {
     } catch (e) { mount(drawer.body, html`<div class="errbox">${icon("bad")}<span>${e.message}</span></div>`); }
     return;
   }
-  const drawer = openDrawer({ id: r.id, title: r.subject ?? "(no subject)", chip: r.state ? chip(r.state[0], r.state[1]) : null, body: loadingBody(), footer: [html`<a class="btn btn-primary" href="${hrefFor(r)}">Open full page</a>`], onClose });
+  const drawer = openDrawer({ id: r.id, title: r.subject ?? "(no subject)", chip: r.state ? stateChip(r) : null, body: loadingBody(), footer: [html`<a class="btn btn-primary" href="${hrefFor(r)}">Open full page</a>`], onClose });
   try {
     const { data } = await get(`/api/emails/${r.id}`);
     const e = data.email;
@@ -192,9 +216,10 @@ function rejectionBody(rj) {
     html`<div class="note">${icon("info")}<span>Nothing was sent and no recipients were recorded.</span></div>`,
   ];
 }
-function explain(reason) {
+/** A rejection code as a sentence; the rows show it, the drawer shows both. */
+export function explain(reason, fallback = "The request was refused before any send.") {
   const killSwitch = "The kill switch is on; sends are refused with 503 sending_disabled.";
-  return { invalid_api_key: "No active key matched the Authorization header.", missing_api_key: "The request carried no Authorization header.", recipient_not_allowed: "A recipient is outside the app’s allow list.", domain_not_granted: "The from address is on a domain this app may not send from.", forbidden_sender: "The from address is on a domain this app may not send from.", app_paused: "The app is paused.", sending_disabled: killSwitch, kill_switch: killSwitch, budget_exceeded: "The app’s daily budget is used up.", daily_quota_exceeded: "The app’s daily budget is used up.", rate_limited: "More requests per minute than the app’s burst allows.", rate_limit_exceeded: "More requests per minute than the app’s burst allows.", validation: "The request body did not validate.", validation_error: "The request body did not validate." }[reason] ?? "The request was refused before any send.";
+  return { invalid_api_key: "No active key matched the Authorization header.", missing_api_key: "The request carried no Authorization header.", recipient_not_allowed: "A recipient is outside the app’s allow list.", domain_not_granted: "The from address is on a domain this app may not send from.", forbidden_sender: "The from address is on a domain this app may not use, or one that cannot send yet.", app_paused: "The app is paused.", sending_disabled: killSwitch, kill_switch: killSwitch, budget_exceeded: "The app’s daily budget is used up.", daily_quota_exceeded: "The app’s daily budget is used up.", rate_limited: "More requests per minute than the app’s burst allows.", rate_limit_exceeded: "More requests per minute than the app’s burst allows.", validation: "The request body did not validate.", invalid_parameter: "A parameter was not valid.", storage_full: "Courier’s database is full; sends wait until retention frees space.", all_recipients_suppressed: "Every recipient is on the suppression list.", invalid_idempotency_key: "The Idempotency-Key was not valid.", invalid_idempotent_request: "The Idempotency-Key was already used with a different body.", concurrent_idempotent_requests: "Another request with the same Idempotency-Key was running.", idempotent_request_rejected: "The earlier request with this Idempotency-Key was refused.", validation_error: "The request body did not validate." }[reason] ?? fallback;
 }
 
 async function rejectionPage(ctx) {

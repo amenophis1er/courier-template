@@ -123,7 +123,7 @@ describe("Overview", () => {
     expect(rows.map((x) => x.kind)).toEqual(["receiving_degraded", "domain_failed", "domain_onboarding", "domain_pending", "app_paused", "budget_exhausted", "webhook_failing", "reconcile_lag", "job_failing", "outbox_stuck", "orphan_events", "dead_letters", "db_size"]);
     const by = Object.fromEntries(rows.map((x) => [x.kind, x]));
     expect(by.domain_failed).toMatchObject({ chip: ["onboarding", "failed"], href: "/app/domains/dom_f/add", destination: "Resume" });
-    expect(by.domain_failed.text).toContain("drop set");
+    expect(by.domain_failed.text).toContain("“Set catch-all”");
     expect(by.domain_pending).toMatchObject({ chip: ["sending", "pending"], href: "/app/domains/dom_p" });
     expect(by.domain_pending.text).toContain("DKIM record not found");
     expect(by.receiving_degraded.href).toBe("/app/domains/dom_a/receiving");
@@ -137,7 +137,7 @@ describe("Overview", () => {
     expect(by.reconcile_lag.text).toContain("45 min");
     expect(by.outbox_stuck.text).toContain("1 webhook delivery waited");
     expect(by.orphan_events.text).toContain("1 event ");
-    expect(by.dead_letters.text).toContain("1 queue message");
+    expect(by.dead_letters.text).toBe("1 background task could not be done; Diagnostics lists it.");
     expect(by.db_size.text).toContain("7.5 GB");
     for (const x of rows) expect(x.href.startsWith("/app/")).toBe(true);
     // Lag under the threshold and an empty cursor: no row.
@@ -237,7 +237,7 @@ describe("Settings", () => {
     expect(s.uninstall).toMatchObject({ d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"], domains_left: 1, token_fingerprint: null });
     expect(typeof s.uninstall.worker_name).toBe("string");
     // A deploy-button install: the checklist. One the OAuth installer made (bootstrap marker in KV): the installer's page.
-    expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://courier.amenophis.dev/install/uninstall/" });
+    expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://courier.amenophis.dev/uninstall/" });
     await E.KV.put(BOOTSTRAP_KEY, "{}");
     try { expect((await dash("GET", "/api/settings")).body.settings.uninstall.installer).toBe(true); }
     finally { await E.KV.delete(BOOTSTRAP_KEY); }

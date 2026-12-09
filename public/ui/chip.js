@@ -11,7 +11,7 @@ export const VOCAB = {
   attempt: { accepted: "progress", sent: "good", partial: "warning", failed: "bad", unknown: "uncertain", rejected: "muted" },
   recipient: {
     accepted: "progress", sent: "progress", delivered: "good", deferred: "waiting", bounced_soft: "warning",
-    bounced_hard: "bad", failed: "bad", rejected: "bad", suppressed: "bad", complained: "bad-strong", unknown: "uncertain",
+    bounced_hard: "bad", failed: "bad", rejected: "bad", suppressed: "bad", complained: "bad-strong", unknown: "uncertain", partly_delivered: "warning",
   },
   inbound: {
     forwarded: "good", stored: "good", webhook_delivered: "good", webhook_queued: "progress", processing: "progress",
@@ -43,6 +43,15 @@ export function toneOf(vocab, word) {
 /**
  * Status chip. opts: { count, label (override word), noGlossary, extra (text after the word, e.g. grace date) }.
  */
+/** Every recipient has a final outcome, some delivered and the rest failed for good (hard bounce, failed, rejected,
+ *  suppressed): "Partly delivered 2 of 3" says more than the worst word alone. Anything pending, a soft bounce or a
+ *  complaint keeps the usual chip. Returns null when it does not apply. */
+export const FAILED_FINAL = ["bounced_hard", "failed", "rejected", "suppressed"];
+export function partlyChip(delivered, failedFinal, total) {
+  if (!(delivered > 0) || !(failedFinal > 0) || delivered + failedFinal !== total) return null;
+  return chip("recipient", "partly_delivered", { extra: `${delivered} of ${total}` });
+}
+
 export function chip(vocab, word, opts = {}) {
   const tone = toneOf(vocab, word);
   const cls = tone === "bad-strong" ? "t-bad strong" : `t-${tone}`;

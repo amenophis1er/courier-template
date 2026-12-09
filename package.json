@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "check": "tsc --noEmit && npm run check:ui",
+    "check": "tsc --noEmit && npm run check:ui && npm run check:site",
+    "check:site": "[ ! -d site ] || python3 scripts/site-chrome.py --check",
     "check:ui": "tsc --allowJs --checkJs --noEmit --skipLibCheck --target es2022 --module es2022 --moduleResolution bundler --lib es2022,dom public/*.js public/ui/*.js public/screens/*.js 2>&1 | grep -E 'TS2304|TS2552|TS1005|TS1109' && exit 1 || exit 0",
     "test": "vitest run",
     "migrate:local": "wrangler d1 migrations apply DB --local",

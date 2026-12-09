@@ -37,6 +37,7 @@ export function openDialog({ title, width = "", body, footer = [], onClose, clos
   let resolve;
   const done = new Promise((r) => { resolve = r; });
   let closed = false;
+  let busyNow = false; // while an action runs, Esc, the backdrop and × do not close: the action would carry on unseen
   const close = (result) => {
     if (closed) return;
     closed = true;
@@ -52,7 +53,7 @@ export function openDialog({ title, width = "", body, footer = [], onClose, clos
   const api = { close };
   const onKey = (e) => {
     if (stack[stack.length - 1] !== api) return; // a dialog above this one owns the keyboard
-    if (e.key === "Escape") { e.stopPropagation(); if (closable) api.close(undefined); return; }
+    if (e.key === "Escape") { e.stopPropagation(); if (closable && !busyNow) api.close(undefined); return; }
     if (e.key === "Tab") {
       const items = Array.from(dlg.querySelectorAll(FOCUSABLE));
       if (!items.length) { e.preventDefault(); return; }
@@ -62,14 +63,16 @@ export function openDialog({ title, width = "", body, footer = [], onClose, clos
     }
   };
   document.addEventListener("keydown", onKey, true);
-  layer.addEventListener("pointerdown", (e) => { if (e.target === layer && closable) api.close(undefined); });
-  dlg.querySelector(".close")?.addEventListener("click", () => api.close(undefined));
+  layer.addEventListener("pointerdown", (e) => { if (e.target === layer && closable && !busyNow) api.close(undefined); });
+  dlg.querySelector(".close")?.addEventListener("click", () => { if (!busyNow) api.close(undefined); });
   // Initial focus: the first field, else the first non-destructive button, else the dialog.
   const firstField = dlg.querySelector("input:not([type=hidden]):not([readonly]), textarea, select");
   const target = firstField ?? dlg.querySelector(".dlg-f .btn:not(.btn-danger):not(.btn-primary)") ?? dlg.querySelector(FOCUSABLE) ?? dlg;
   if (!firstField) dlg.setAttribute("tabindex", "-1");
   target.focus();
   const setBusy = (busy, label) => {
+    busyNow = busy;
+    const x = dlg.querySelector(".dlg-h .close"); if (x) x.disabled = busy;
     for (const b of dlg.querySelectorAll(".dlg-f .btn")) b.disabled = busy || b.dataset.keepDisabled === "1";
     const primary = dlg.querySelector(".dlg-f .btn-danger, .dlg-f .btn-primary");
     if (primary) {
@@ -140,11 +143,11 @@ export function confirm(opts) {
       phraseInput.setAttribute("aria-invalid", String(!match && touched));
     }
     if (reasonInput && opts.reason.required !== false) ok = ok && reasonInput.value.trim().length > 0;
-    if (loading) ok = false;
+    if (loading || running) ok = false;
     go.disabled = !ok;
     go.dataset.keepDisabled = ok ? "0" : "1";
   };
-  let loading = !!opts.loading;
+  let loading = !!opts.loading, running = false; // running: onConfirm in flight, so the action cannot start twice
   if (loading) {
     fill(opts.loadingConsequences ?? [html`<span class="row">Loading what this affects <span class="skel" style="width: 64px"></span></span>`]);
     opts.loading.then((items) => { loading = false; fill(items); validate(); }, (e) => { loading = false; mount(errSlot, errorBox(e)); errSlot.classList.remove("hidden"); validate(); });
@@ -153,12 +156,15 @@ export function confirm(opts) {
   reasonInput?.addEventListener("input", validate);
   validate();
   go.addEventListener("click", async () => {
+    if (running) return;
+    running = true;
     errSlot.classList.add("hidden");
     d.setBusy(true, opts.busyLabel);
     try {
       await opts.onConfirm?.({ reason: reasonInput?.value.trim() });
       d.close(true);
     } catch (e) {
+      running = false;
       d.setBusy(false);
       go.disabled = false;
       mount(errSlot, errorBox(e));

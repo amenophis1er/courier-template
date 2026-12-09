@@ -216,7 +216,9 @@ async function readCapped(res: Response, cap: number) {
  * Replay (§3.7): a new row with the same event id, the app's current URL, a fresh deadline, `replay_of` = the row replayed; audited
  * in the same batch, guarded on the insert. Refused while the source (or an earlier replay of it) is still in flight.
  */
-export async function replayDelivery(env: Env, appId: string, deliveryId: string, actor: { sub: string; ip: string }) {
+/** onlyIfLatest: refuse (as replay_in_flight) when a newer delivery of the event exists, whatever its state, checked in
+ *  the same statement as the insert, so a bulk replay never resends an event someone else replayed meanwhile. */
+export async function replayDelivery(env: Env, appId: string, deliveryId: string, actor: { sub: string; ip: string }, o: { onlyIfLatest?: boolean } = {}) {
   const src = await env.DB.prepare("SELECT * FROM deliveries WHERE id = ?1 AND app_id = ?2").bind(deliveryId, appId).first<DeliveryRow>();
   if (!src) throw new HttpError(404, "not_found", "No such delivery.");
   const app = await env.DB.prepare("SELECT webhook_url, webhook_state, archived_at FROM apps WHERE id = ?1").bind(appId).first<{ webhook_url: string | null; webhook_state: string; archived_at: string | null }>();
@@ -229,7 +231,8 @@ export async function replayDelivery(env: Env, appId: string, deliveryId: string
     env.DB.prepare(
       `INSERT INTO deliveries (id, app_id, event_id, event_type, subject_id, recipient_id, payload_json, payload_r2_key, endpoint_url, state, attempts, deadline_at, replay_of, created_at, updated_at)
        SELECT ?1, app_id, event_id, event_type, subject_id, recipient_id, payload_json, payload_r2_key, ?3, 'pending', 0, ?4, ?2, ?5, ?5 FROM deliveries WHERE id = ?2 AND app_id = ?6 AND state IN ('delivered', 'dead')
-         AND NOT EXISTS (SELECT 1 FROM deliveries p WHERE p.app_id = ?6 AND p.event_id = deliveries.event_id AND p.state IN ('pending', 'queued', 'retrying'))`,
+         AND NOT EXISTS (SELECT 1 FROM deliveries p WHERE p.app_id = ?6 AND p.event_id = deliveries.event_id AND p.state IN ('pending', 'queued', 'retrying'))${o.onlyIfLatest ? `
+         AND NOT EXISTS (SELECT 1 FROM deliveries n WHERE n.app_id = ?6 AND n.event_id = deliveries.event_id AND (n.created_at > deliveries.created_at OR (n.created_at = deliveries.created_at AND n.id > deliveries.id)))` : ""}`,
     ).bind(id, deliveryId, app.webhook_url, plusMs(now, DELIVERY_DEADLINE_MS), now, appId),
     env.DB.prepare("INSERT INTO audit (id, actor, action, target, detail_json, ip, created_at) SELECT ?1, ?2, 'delivery.replay', ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM deliveries WHERE id = ?3)")
       .bind(newId("au"), actor.sub, id, JSON.stringify({ replay_of: deliveryId, event_id: src.event_id, endpoint_url: app.webhook_url }), actor.ip, now),
@@ -237,6 +240,33 @@ export async function replayDelivery(env: Env, appId: string, deliveryId: string
   if (r[0].meta.changes !== 1) throw new HttpError(409, "replay_in_flight", "A delivery of this event is already in flight.");
   await enqueueDeliveries(env, [id]);
   return (await env.DB.prepare("SELECT * FROM deliveries WHERE id = ?1").bind(id).first<DeliveryRow>())!;
+}
+
+/** Replay every event whose latest delivery is dead (oldest first, at most REPLAY_ALL_MAX per call): each goes through
+ *  replayDelivery, so the same checks and audit apply. An event delivered or in flight since is skipped. */
+export const REPLAY_ALL_MAX = 100;
+/** Deliveries that are the latest of their event and dead, oldest first: what "Replay all dead" would replay. */
+export async function deadEvents(env: Env, appId: string, limit: number): Promise<{ id: string }[]> {
+  return (await env.DB.prepare(
+    `SELECT d.id FROM deliveries d WHERE d.app_id = ?1 AND d.state = 'dead'
+       AND NOT EXISTS (SELECT 1 FROM deliveries x WHERE x.app_id = ?1 AND x.event_id = d.event_id AND (x.created_at > d.created_at OR (x.created_at = d.created_at AND x.id > d.id)))
+     ORDER BY d.created_at, d.id LIMIT ?2`,
+  ).bind(appId, limit).all<{ id: string }>()).results;
+}
+export async function replayDead(env: Env, appId: string, actor: { sub: string; ip: string }): Promise<{ replayed: number; skipped: number; more: boolean; stopped?: string }> {
+  if (!(await env.DB.prepare("SELECT 1 FROM apps WHERE id = ?1").bind(appId).first())) throw new HttpError(404, "not_found", "No such app.");
+  const rows = await deadEvents(env, appId, REPLAY_ALL_MAX + 1);
+  let replayed = 0, skipped = 0;
+  for (const r of rows.slice(0, REPLAY_ALL_MAX)) {
+    try { await replayDelivery(env, appId, r.id, actor, { onlyIfLatest: true }); replayed++; }
+    catch (e) {
+      if (e instanceof HttpError && e.statusCode === 409 && (e.name === "replay_in_flight" || e.name === "delivery_in_flight")) { skipped++; continue; }
+      // Earlier replays are committed and queued: say how far it got rather than lose that in an error.
+      if (replayed) return { replayed, skipped, more: true, stopped: e instanceof Error ? e.message : String(e) };
+      throw e;
+    }
+  }
+  return { replayed, skipped, more: rows.length > REPLAY_ALL_MAX };
 }
 
 export interface DeliveryView { id: string; at: string; event_type: string; event_id: string; state: string; attempts: number; last_status: number | null; last_error: string | null; next_retry_at: string | null; endpoint: string; replay_of: string | null; subject_id: string; recipient_id: string | null; delivered_at: string | null; dead_at: string | null }

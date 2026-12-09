@@ -13,6 +13,7 @@ export const GLOSSARY = {
   failed: "Cloudflare refused the send, or the attempt failed before any recipient was submitted.",
   rejected: "Courier refused the request before sending; nothing was charged.",
   unknown: "Courier could not tell whether Cloudflare accepted the send.",
+  partly_delivered: "Some recipients’ servers accepted the message and the others bounced or were refused; the recipient list says which.",
   // attempt
   partial: "Some recipients were submitted to Cloudflare and some were not.",
   // finality

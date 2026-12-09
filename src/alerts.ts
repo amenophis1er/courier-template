@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { newId, nowIso } from "./ids";
+import { explainDnsInline, stageName } from "./reasons";
 
 /**
  * Alerts (spec §3.9, §6.4): one open row per (kind, scope). Opening and resolving are guarded inserts/updates, so two
@@ -39,7 +40,7 @@ export function alertView(a: AlertRow): AlertView {
   let text: string; let link: string | null = null; let link_label: string | null = null;
   switch (a.kind) {
     case "domain_failed":
-      text = d("failed_stage") ? `${domain}: onboarding failed at "${d("failed_stage")}"${d("error") ? `: ${d("error")}` : ""}` : `${domain} is not sendable any more${d("sending_reason") ? `: ${d("sending_reason")}` : ""}`;
+      text = d("failed_stage") === "remove" ? `${domain}: removing it did not finish${d("error") ? `: ${explainDnsInline(d("error")!)}` : ""}` : d("failed_stage") ? `${domain}: adding it stopped at “${stageName(d("failed_stage"))}”${d("error") ? `: ${explainDnsInline(d("error")!)}` : ""}` : `${domain} cannot send any more${d("sending_reason") ? `: ${explainDnsInline(d("sending_reason")!)}` : ""}`;
       link = `/app/domains/${a.scope}`; link_label = domain; break;
     case "events_silent":
       text = `${domain}: no delivery events from Cloudflare since the send at ${d("last_send_at") ?? "?"}`; link = `/app/domains/${a.scope}`; link_label = domain; break;

@@ -8,7 +8,7 @@ import { panel, totals, asOf, term } from "../ui/bits.js";
 import { table, panelError, skeleton } from "../ui/table.js";
 import { relTime, absUtc, num, rate, addrShort, safeHref } from "../ui/format.js";
 import { define } from "../ui/glossary.js";
-import { openLogRow } from "./log.js";
+import { openLogRow, rowSummary, whoFor, stateChip } from "./log.js";
 
 export const title = () => "Overview";
 
@@ -20,7 +20,7 @@ export async function render(ctx) {
   const attention = panel({ title: "Needs attention", body: skeleton(3), bodyPadding: false });
   const failures = table({
     dense: true, fixed: true,
-    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "180px", narrowHide: true }, { label: "Subject", narrowHide: true }, { label: "State", width: "300px", cls: "state-cell" }],
+    columns: [{ label: "Time", width: "128px" }, { label: "Direction · App or domain", width: "168px" }, { label: "Recipient", width: "220px", narrowHide: true }, { label: "Subject", narrowHide: true }, { label: "State", width: "300px", cls: "state-cell" }],
     toolbar: { title: "Last failures", right: [html`<a class="btn btn-ghost btn-sm" href="/app/log?direction=out&recipient_outcome=bounced_hard,complained,failed,unknown">All in the Log</a>`] },
     empty: { text: "No failed send or inbound message in the last 24 hours." },
     renderRow: (r) => failureRow(r, ctx),
@@ -97,10 +97,10 @@ function accountBody(acc, onRefresh) {
 function failureRow(r, ctx) {
   const tr = html`<tr>
     <td><a class="timelink" href="${hrefFor(r)}" title="${absUtc(r.at)}">${relTime(r.at)}</a></td>
-    <td><span class="dir">${r.direction === "out" ? "Out" : r.direction === "in" ? "In" : "Rejected"}</span> · ${r.app ?? "Unknown app"}</td>
-    <td class="mono narrow-hide">${r.recipient ?? "—"}</td>
+    <td><span class="dir">${r.direction === "out" ? "Out" : r.direction === "in" ? "In" : "Rejected"}</span> · ${whoFor(r)}</td>
+    <td class="mono narrow-hide" title="${r.recipient ?? ""}">${r.recipient ?? "—"}</td>
     <td class="subject narrow-hide" title="${r.subject ?? ""}">${r.subject ?? "—"}</td>
-    <td class="state-cell"><span>${chip(r.state[0], r.state[1])}${r.summary ? html`<span class="meta">${r.summary}</span>` : ""}</span></td>
+    <td class="state-cell"><span>${stateChip(r)}${rowSummary(r)}</span></td>
   </tr>`;
   q(tr, "a").addEventListener("click", (e) => { if (!ctx.isNarrow()) { e.preventDefault(); openLogRow(r, ctx); } });
   return tr;

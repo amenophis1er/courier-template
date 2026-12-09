@@ -284,15 +284,17 @@ async function loadBanners() {
     if (db >= 9) items.push(banner({ tone: "bad", text: html`<span><b>Storage full:</b> sends stop above 9 GB. Shorten retention to free space.</span>`, link: { href: `${APP_BASE}/settings#retention`, label: "Settings › Retention" } }));
     else if (db >= 7) items.push(banner({ tone: "warning", text: html`<span><b>Storage at ${db.toFixed(1)} GB:</b> bodies stop at 8 GB and sends at 9 GB.</span>`, link: { href: `${APP_BASE}/settings#retention`, label: "Settings › Retention" } }));
     if (s.settings.kill_switch.on) items.push(banner({ tone: "bad", text: html`<span><b>Kill switch on:</b> new sends from apps are refused with <span class="mono">503 sending_disabled</span>; alerts still go out; queues keep running.${s.settings.kill_switch.reason ? ` Reason: ${s.settings.kill_switch.reason}` : ""}</span>`, link: { href: `${APP_BASE}/settings#kill-switch`, label: "Settings › Kill switch" } }));
-    const open = a.alerts.filter((x) => x.state === "open").sort((x, y) => new Date(y.opened_at) - new Date(x.opened_at));
+    // Not yet acknowledged first, then failures before warnings, then newest.
+    const rank = (x) => (x.acknowledged_at ? 2 : 0) + (x.kind === "domain_failed" ? 0 : 1);
+    const open = a.alerts.filter((x) => x.state === "open").sort((x, y) => rank(x) - rank(y) || new Date(y.opened_at) - new Date(x.opened_at));
     for (const al of open) {
       const acked = al.acknowledged_at ? `Acknowledged ${timeUtc(al.acknowledged_at).replace(" UTC", "")} · open until it resolves` : null;
       const ack = html`<button type="button" class="btn btn-sm">Acknowledge</button>`;
       ack.addEventListener("click", async () => { ack.disabled = true; try { await (await import("./api.js")).post(`/api/alerts/${al.id}/ack`); loadBanners(); } catch { ack.disabled = false; } });
-      items.push(banner({ tone: al.kind === "domain_failed" ? "bad" : "warning", text: html`<span><b>${al.text}</b>${al.scope && al.scope !== "account" ? html`<span class="meta"> · ${al.scope}</span>` : ""}</span>`, action: ack, acked, link: { href: al.link, label: al.link_label } }));
+      items.push(banner({ tone: al.kind === "domain_failed" ? "bad" : "warning", text: html`<span><b>${al.text}</b></span>`, action: ack, acked, link: { href: al.link, label: al.link_label } }));
     }
     el.replaceChildren();
-    const limit = 3;
+    const limit = window.matchMedia("(max-width: 719px)").matches ? 1 : 3; // on a phone one banner, then "n more"
     items.slice(0, limit).forEach((b) => el.append(b));
     if (items.length > limit) {
       const more = html`<div class="banner-more"><span class="meta">${items.length - limit} more open ${items.length - limit === 1 ? "alert" : "alerts"}</span><button type="button" class="btn btn-ghost btn-sm" aria-expanded="false">Show all</button></div>`;

@@ -521,7 +521,7 @@ describe("alert notices", () => {
     expect(r).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     const mails = sentMails();
     expect(mails).toHaveLength(1);
-    expect(mails[0]).toMatchObject({ from: { address: "courier@a.example.com", name: "Courier" }, to: [{ address: "alerts@example.net" }], subject: '[Courier] a.example.com: onboarding failed at "dns_ready": DNS not ready' });
+    expect(mails[0]).toMatchObject({ from: { address: "courier@a.example.com", name: "Courier" }, to: [{ address: "alerts@example.net" }], subject: "[Courier] a.example.com: adding it stopped at “Verify DNS”: DNS not ready" });
     expect(mails[0].text).toContain("https://courier.example.com/app/domains/dom_a");
     expect(mails[0].text).toContain("Kind: domain_failed");
     const [al] = await alertRows();

@@ -12,7 +12,8 @@ import { relTime, absUtc, num, readable } from "../ui/format.js";
 import { field, input, textarea, numberWithUnit, segmented, select, toggle } from "../ui/forms.js";
 import { confirm, errorBox } from "../ui/dialog.js";
 import { STAGES } from "./add-domain.js";
-import { removeDomain } from "./domains.js";
+import { removeDomain, nextStepName } from "./domains.js";
+import { explainDnsInline } from "../ui/reasons.js";
 
 const TABS = [["sending", "Sending"], ["receiving", "Receiving"], ["rules", "Rules"], ["apps", "Apps"]];
 export const title = () => "Domain";
@@ -30,7 +31,7 @@ export async function render(ctx) {
   remove.addEventListener("click", async () => { if (await removeDomain(d)) ctx.navigate("/domains"); });
   const head = html`<div class="page-head"><div class="col"><h1 class="page">${d.name}</h1><span class="meta">zone <span class="mono">${d.zone}</span></span></div><div class="page-actions">${chip("sending", d.sending)}${chip("receiving", d.receiving)}${remove}</div></div>`;
   const page = html`<div class="stack">${head}</div>`;
-  if (d.stage && d.stage !== "done") page.append(html`<div class="warnbox">${icon("warning")}<span class="grow">Onboarding stopped at <b>${STAGES.find((s) => s.key === (data.failed?.key ?? d.stage))?.name ?? d.stage}</b>${data.failed?.error ? `: ${data.failed.error}` : ""}.</span><a class="btn btn-sm btn-primary" href="/app/domains/${id}/add">Resume</a></div>`);
+  if (d.stage && d.stage !== "done") page.append(html`<div class="warnbox">${icon("warning")}<span class="grow">${onboardingNotice(d, data)}</span><a class="btn btn-sm btn-primary" href="/app/domains/${id}/add">${data.failed ? "Resume" : "Continue"}</a></div>`);
   const body = html`<div class="stack"></div>`;
   page.append(tabs(TABS.map(([k, l]) => ({ key: k, label: l, href: `/app/domains/${id}${k === "sending" ? "" : "/" + k}` })), tab, "Sections", body));
   page.append(body);
@@ -39,14 +40,24 @@ export async function render(ctx) {
   return page;
 }
 
+/** What adding the domain waits on, in words: a stop with its reason, Cloudflare's DNS check, or the next step. */
+function onboardingNotice(d, data) {
+  if (data.failed?.key === "remove") return html`<span>Removing this domain did not finish${data.failed.error ? `: ${explainDnsInline(data.failed.error)}` : ""}.</span>`;
+  if (data.failed) return html`<span>Adding this domain stopped at <b>${STAGES.find((s) => s.key === data.failed.key)?.name ?? data.failed.key}</b>${data.failed.error ? `: ${explainDnsInline(data.failed.error)}` : ""}.</span>`;
+  const checked = data.sending?.checked_at;
+  if (d.stage === "records_added" && d.sending === "verified") return html`<span>Cloudflare verified the records; the next step is <b>${nextStepName(d.stage)}</b>.</span>`;
+  if (d.stage === "records_added") return html`<span>The records are in place; Cloudflare has not verified them yet${d.pending_reason && d.pending_reason !== "DNS unconfigured" ? ` (${explainDnsInline(d.pending_reason)})` : ""}. ${checked ? html`<span class="meta" title="${absUtc(checked)}">Last checked ${relTime(checked)}.</span>` : ""}</span>`;
+  return html`<span>Adding this domain is not finished; the next step is <b>${nextStepName(d.stage)}</b>.</span>`;
+}
+
 function sendingTab(data) {
   const s = data.sending, d = data.domain;
   const facts = panel({ title: "Sending", body: dl([
     { label: "Status", value: chip("sending", d.sending) },
     { label: "Verified", value: s.verified_at ? html`<span title="${absUtc(s.verified_at)}">${relTime(s.verified_at)}</span>` : html`<span class="meta">not yet</span>` },
-    { label: "Last send", value: s.last_send_at ? html`<span title="${absUtc(s.last_send_at)}">${relTime(s.last_send_at)}</span>` : html`<span class="meta">never</span>` },
+    { label: "Last send", value: s.last_send_at ? html`<span title="${absUtc(s.last_send_at)}">${relTime(s.last_send_at)}</span>` : html`<span class="meta">no sends yet</span>` },
     { label: "24 h", value: html`<span class="tab">${num(s.sent_24h)} sent · ${num(s.delivered_24h)} delivered · ${num(s.bounced_24h)} bounced</span>` },
-    { label: "Events", value: data.events.last_seen_at ? html`<span title="${absUtc(data.events.last_seen_at)}">last seen ${relTime(data.events.last_seen_at)}</span>` : data.events.silent ? html`<span class="row">${toneGlyph("warning")}<span>sent in the last 24 h but no event since</span></span>` : data.sending?.sent_24h ? html`<span class="meta">waiting for the first event; it usually comes within a minute of a send</span>` : html`<span class="meta">no events because nothing has been sent</span>` },
+    ...(data.events.last_seen_at || data.events.silent || s.sent_24h || s.last_send_at ? [{ label: "Events", value: data.events.last_seen_at ? html`<span title="${absUtc(data.events.last_seen_at)}">last seen ${relTime(data.events.last_seen_at)}</span>` : data.events.silent ? html`<span class="row">${toneGlyph("warning")}<span>sent in the last 24 h but no event since</span></span>` : data.sending?.sent_24h ? html`<span class="meta">waiting for the first event; it usually comes within a minute of a send</span>` : html`<span class="meta">none seen yet</span>` }] : []),
   ]) });
   return [facts, dnsTable(data.records, { domain: d.name, postAdd: true })];
 }

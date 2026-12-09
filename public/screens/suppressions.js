@@ -61,7 +61,7 @@ export async function render(ctx) {
   function row(s) {
     const tr = html`<tr>
       <td class="mono">${s.address}</td>
-      <td class="narrow-hide">${readable(s.scope)}</td>
+      <td class="narrow-hide">${s.scope === "account" ? "Account" : html`<span class="mono">${s.scope}</span>`}</td>
       <td>${reasonLabel(s.reason)}</td>
       <td class="narrow-hide">${readable(s.source)}</td>
       <td class="tab narrow-hide">${s.expires_at ? html`<span title="${absUtc(s.expires_at)}">${relTime(s.expires_at)}</span>` : html`<span class="meta">never</span>`}</td>
@@ -96,4 +96,4 @@ export async function render(ctx) {
   return page;
 }
 const list = (s) => (s ? String(s).split(",").filter(Boolean) : []);
-function reasonLabel(r) { return { bounce_hard: "bounce (hard)", bounce_soft: "bounce (soft)", complaint: "complaint", manual: "manual", courier_probe: "courier_probe" }[r] ?? readable(r); }
+function reasonLabel(r) { return { bounce_hard: "Hard bounce", bounce_soft: "Soft bounce", complaint: "Complaint", manual: "Added by hand", courier_probe: "Courier’s test address" }[r] ?? readable(r); }

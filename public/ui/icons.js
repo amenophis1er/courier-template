@@ -26,6 +26,7 @@ const PATHS = {
   refresh: '<path d="M13 4.5v3h-3"></path><path d="M12.6 7.5A5 5 0 1 0 11.5 11.6"></path>',
   download: '<path d="M8 2.5v7.5M4.75 6.75L8 10l3.25-3.25M3 13.5h10"></path>',
   calendar: '<rect x="2.5" y="3.5" width="11" height="10" rx="1.25"></rect><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"></path>',
+  filter: '<path d="M2 3.5h12M4.5 8h7M7 12.5h2"></path>',
   search: '<circle cx="7" cy="7" r="4.25"></circle><path d="M10.25 10.25L13.5 13.5"></path>',
   info: '<circle cx="8" cy="8" r="6.25"></circle><path d="M8 7.25v3.5"></path><circle cx="8" cy="5.1" r="0.45" fill="currentColor"></circle>',
   help: '<circle cx="8" cy="8" r="6.25"></circle><path d="M6.4 6.3a1.65 1.65 0 1 1 2.3 1.5c-.5.25-.7.55-.7 1.05v.3"></path><circle cx="8" cy="11.3" r="0.45" fill="currentColor"></circle>',

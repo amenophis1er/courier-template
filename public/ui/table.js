@@ -28,7 +28,7 @@ export function table({ columns, renderRow, dense = false, fixed = false, toolba
   const hr = q(tableEl, "thead tr");
   if (fixed) {
     const cg = html`<colgroup></colgroup>`;
-    for (const c of columns) cg.append(html`<col style="${c.width ? `width: ${c.width}` : ""}">`);
+    for (const c of columns) cg.append(html`<col class="${c.narrowHide ? "narrow-hide" : ""}" style="${c.width ? `width: ${c.width}` : ""}">`);
     tableEl.prepend(cg);
   }
   for (const c of columns) hr.append(html`<th scope="col" class="${c.num ? "num" : ""} ${c.narrowHide ? "narrow-hide" : ""} ${c.cls ?? ""}">${c.label ?? ""}</th>`);

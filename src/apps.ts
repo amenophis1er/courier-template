@@ -424,7 +424,9 @@ export async function unarchiveApp(env: Env, id: string, actor: Actor): Promise<
   return getApp(env, id);
 }
 
-export interface AppListRow extends AppView { grants: number; active_keys: number; budget_used_today: number | null }
+/** The 24 h columns use the domain detail's definitions: attempts that reached Cloudflare, and their recipients' outcomes. */
+export interface AppSendStats { sent_24h: number; delivered_24h: number; bounced_24h: number; last_send_at: string | null }
+export interface AppListRow extends AppView, AppSendStats { grants: number; active_keys: number; budget_used_today: number | null }
 
 export async function listApps(env: Env, includeArchived: boolean): Promise<AppListRow[]> {
   const now = nowIso();
@@ -432,10 +434,23 @@ export async function listApps(env: Env, includeArchived: boolean): Promise<AppL
     `SELECT a.*,
        (SELECT count(*) FROM grants g JOIN domains d ON d.id = g.domain_id WHERE g.app_id = a.id AND d.removed_at IS NULL) AS grants,
        (SELECT count(*) FROM keys k WHERE k.app_id = a.id AND (k.state = 'active' OR (k.state = 'grace' AND k.grace_until > ?1))) AS active_keys,
-       (SELECT used FROM budgets b WHERE b.app_id = a.id AND b.day = ?2) AS budget_used_today
+       (SELECT used FROM budgets b WHERE b.app_id = a.id AND b.day = ?2) AS budget_used_today,
+       -- Newest first on attempts_app_created; stops at the first attempt that reached Cloudflare.
+       (SELECT t.created_at FROM attempts t WHERE t.app_id = a.id AND t.state IN ('sent','partial','unknown','failed') ORDER BY t.created_at DESC LIMIT 1) AS last_send_at
      FROM apps a ${includeArchived ? "" : "WHERE a.archived_at IS NULL"} ORDER BY a.is_system DESC, a.name`,
   ).bind(now, today()).all<AppListRow>();
-  return r.results.map((a) => view(a) as AppListRow);
+  const dayAgo = plusMs(now, -24 * 60 * 60_000);
+  // INDEXED BY: grouped by app, SQLite would rather walk every app's whole history than the last day.
+  const [sent, rc] = await Promise.all([
+    env.DB.prepare("SELECT app_id, count(*) AS sent_24h FROM attempts INDEXED BY attempts_created WHERE created_at >= ?1 AND state IN ('sent','partial','unknown','failed') GROUP BY app_id").bind(dayAgo).all<{ app_id: string; sent_24h: number | null }>(),
+    env.DB.prepare("SELECT a.app_id, sum(r.status = 'delivered') AS delivered, sum(r.status IN ('bounced_hard','bounced_soft')) AS bounced FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id WHERE a.created_at >= ?1 GROUP BY a.app_id").bind(dayAgo).all<{ app_id: string; delivered: number | null; bounced: number | null }>(),
+  ]);
+  const bySent = new Map(sent.results.map((x) => [x.app_id, x]));
+  const byRc = new Map(rc.results.map((x) => [x.app_id, x]));
+  return r.results.map((a) => {
+    const st = bySent.get(a.id), c = byRc.get(a.id);
+    return { ...view(a), sent_24h: st?.sent_24h ?? 0, delivered_24h: c?.delivered ?? 0, bounced_24h: c?.bounced ?? 0, last_send_at: a.last_send_at ?? null } as AppListRow;
+  });
 }
 
 export interface AppDetail { app: AppListRow; grants: DomainLite[]; keys: KeyView[]; webhook: { url: string | null; state: string; secrets: { state: string; retire_at: string | null; created_at: string }[] }; rules: { id: string; name: string; domain: string; enabled: number }[]; budget_today: { limit: number; used: number } | null }

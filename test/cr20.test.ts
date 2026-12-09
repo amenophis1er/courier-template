@@ -123,6 +123,8 @@ describe("fresh install without Access (mode undecided)", () => {
     r = await b.req("GET", "/app/api/whoami");
     expect(r.status).toBe(200); expect(r.json).toMatchObject({ email: "owner@example.com", sub: s.owner_sub, team: null, auth: { mode: "passkey", session: true } });
     expect((await b.req("GET", "/app/auth/state")).json).toMatchObject({ mode: "passkey", has_owner: true, logged_in: true, passkeys_here: 1 });
+    // D23: Settings › Owner shows no Access team when Access plays no part.
+    expect((await b.req("GET", "/app/api/settings")).json.settings.owner.team).toBeNull();
     // Not signed in: the login page for HTML, 401 for the API; the install page is gone.
     const anon = browser(e);
     r = await anon.req("GET", "/app/");

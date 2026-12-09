@@ -305,10 +305,23 @@ async function webhookTab(d, ctx, reload) {
   let states = [];
   const stateFilter = filterDropdown({ label: "State", vocab: "delivery", options: ["queued", "delivered", "retrying", "dead"].map((s) => ({ value: s, label: readable(s) })), values: states, onChange: (v) => { states = v; loadDeliveries(); } });
   const chipsRow = html`<div class="row" style="flex-wrap: wrap"></div>`;
+  // Every event whose latest delivery is dead, in one go; hidden until there is one.
+  const replayDeadBtn = html`<button type="button" class="btn hidden">Replay all dead</button>`;
+  const replayMsg = html`<span class="meta" role="status"></span>`;
+  replayDeadBtn.addEventListener("click", async () => {
+    let res = null;
+    const ok = await confirm({ title: "Replay every dead delivery?", verb: "Replay", danger: false,
+      consequences: ["Each event is posted again with its own event id, to the current webhook URL.", "The receiving app may process an event twice; replay does not resend any email.", "Every event whose last delivery died, at most 100 per click; one delivered or in flight since is skipped."],
+      onConfirm: async () => { res = (await post(`/api/apps/${a.id}/deliveries/replay-dead`)).data; } });
+    loadDeliveries(); // also after an error: some replays may have gone out
+    if (res && !res.stopped) replayMsg.textContent = `${res.replayed} ${res.replayed === 1 ? "event" : "events"} queued again${res.more ? "; more are dead, click again" : ""}.`;
+    if (res?.stopped) errorDialog(new Error(`${res.replayed} replayed, then it stopped: ${res.stopped}`), "Not every dead delivery was replayed");
+    return res;
+  });
   const t = table({
     dense: true,
-    columns: [{ label: "Time" }, { label: "Event type" }, { label: "Event id", narrowHide: true }, { label: "State" }, { label: "Attempts", num: true, narrowHide: true }, { label: "Last status / error", narrowHide: true }, { label: "Next retry", narrowHide: true }, { label: "Endpoint snapshot", narrowHide: true }, { label: "" }],
-    toolbar: { title: "Deliveries", right: [stateFilter] },
+    columns: [{ label: "Time" }, { label: "Event type" }, { label: "Message", narrowHide: true }, { label: "State" }, { label: "Attempts", num: true, narrowHide: true }, { label: "Last status / error", narrowHide: true }, { label: "Next retry", narrowHide: true }, { label: "Endpoint snapshot", narrowHide: true }, { label: "" }],
+    toolbar: { title: "Deliveries", right: [replayMsg, replayDeadBtn, stateFilter] },
     empty: { text: wh.url ? "No deliveries yet. Events appear here as they are posted." : "Set a webhook URL to start receiving events." },
     emptyFiltered: { onClear: () => { states = []; stateFilter.setValues([]); loadDeliveries(); } },
     renderRow: (r) => {
@@ -317,7 +330,7 @@ async function webhookTab(d, ctx, reload) {
       return html`<tr>
         <td><span class="meta" title="${absUtc(r.at)}">${relTime(r.at)}</span></td>
         <td class="mono">${r.event_type}</td>
-        <td class="narrow-hide">${copyId(r.event_id, { keep: 6, label: "event id" })}</td>
+        <td class="narrow-hide">${eventCell(r)}</td>
         <td>${chip("delivery", r.state)}</td>
         <td class="num tab narrow-hide">${num(r.attempts)}</td>
         <td class="narrow-hide"><span class="mono ellipsis" style="font-size: 12px; max-width: 170px; display: inline-block; vertical-align: middle" title="${r.last_error ?? r.last_status ?? ""}">${r.last_error ?? r.last_status ?? "—"}</span></td>
@@ -336,8 +349,24 @@ async function webhookTab(d, ctx, reload) {
       const { data } = await get(`/api/apps/${a.id}/deliveries${states.length ? `?state=${states.join(",")}` : ""}`);
       t.setCount(`${data.deliveries.length}`);
       t.setRows(data.deliveries, { filtered: states.length > 0 });
+      // Shown while some event's latest delivery is dead (a replayed one no longer counts), with how many.
+      get(`/api/apps/${a.id}/deliveries/replayable`).then(({ data: dd }) => {
+        replayDeadBtn.textContent = `Replay all dead (${dd.dead_events}${dd.more ? "+" : ""})`;
+        replayDeadBtn.classList.toggle("hidden", !dd.dead_events || !wh.url);
+      }).catch(() => {});
     } catch (e) { t.setError(e, loadDeliveries); }
   }
+  /** The event id is evt_<message>_<recipient>_<status>: cut in the middle it says nothing. Show the message it is
+   *  about, linked, and copy the full id. */
+  function eventCell(r) {
+    const sid = r.subject_id ?? "";
+    const href = sid.startsWith("em_") ? `/app/log/emails/${sid}` : sid.startsWith("in_") ? `/app/log/inbound/${sid}` : null;
+    const copy = copyId(r.event_id, { keep: 0, label: "event id" });
+    const shown = q(copy, ".mono");
+    shown.replaceChildren(href ? html`<a href="${href}">${middle(sid, 6)}</a>` : middle(r.event_id, 10));
+    return copy;
+  }
+
   async function replayDelivery(r) {
     await confirm({ title: "Replay this webhook delivery?", verb: "Replay", danger: false,
       consequences: [html`<span>Event <span class="mono">${r.event_id}</span> (<span class="mono">${r.event_type}</span>) is posted again with the same event id.</span>`, "The receiving app may process this event twice; replay does not resend the email."],

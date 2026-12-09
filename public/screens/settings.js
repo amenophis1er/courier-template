@@ -3,7 +3,7 @@
 // GET /api/recovery, GET /api/diagnostics (download).
 import { html, q, mount } from "../ui/html.js";
 import { icon, toneGlyph } from "../ui/icons.js";
-import { get, post, patch } from "../api.js";
+import { get, post, patch, del } from "../api.js";
 import { chip } from "../ui/chip.js";
 import { panel, dl, codeBlock, copyId, tabs } from "../ui/bits.js";
 import { table, panelError, skeleton } from "../ui/table.js";
@@ -29,7 +29,7 @@ export async function render(ctx) {
     const recBody = q(rec, "div");
     if (recovery) { recBody.append(html`<p class="text-2">${recovery.message}</p>`); const ol = html`<ol class="inter-steps"></ol>`; for (const st of recovery.steps) ol.append(html`<li>${/^wrangler/.test(st) ? codeBlock(st) : st}</li>`); recBody.append(ol); }
     else recBody.append(html`<span class="meta">The recovery steps could not be loaded; they are in the README under “Lost owner identity”.</span>`);
-    const owner = panel({ title: "Owner", id: "owner", body: html`<div class="stack">${dl([{ label: "Identity", value: ctx.whoami?.email ?? s.owner.email }, { label: "Subject", id: ctx.whoami?.sub ?? s.owner.sub, keep: 8 }, { label: "Team", value: html`<span class="mono" style="font-size: 12px">${s.owner.team}</span>` }, { label: "Set at", value: html`<span title="${absUtc(s.owner.set_at)}">${absUtc(s.owner.set_at, { seconds: false })}</span>` }])}${rec}</div>` });
+    const owner = panel({ title: "Owner", id: "owner", body: html`<div class="stack">${dl([{ label: "Identity", value: ctx.whoami?.email ?? s.owner.email }, { label: "Subject", id: ctx.whoami?.sub ?? s.owner.sub, keep: 8 }, ...(s.owner.team ? [{ label: "Access team", value: html`<span class="mono" style="font-size: 12px">${s.owner.team}</span>` }] : []), { label: "Set at", value: html`<span title="${absUtc(s.owner.set_at)}">${absUtc(s.owner.set_at, { seconds: false })}</span>` }])}${rec}</div>` });
     return owner;
   };
   const passkeysPanel = () => {
@@ -43,14 +43,19 @@ export async function render(ctx) {
       const rows = html`<div class="col" style="gap: 0"></div>`;
       if (!d.passkeys.length) rows.append(html`<span class="meta">No passkey yet.${d.mode === "access" ? " Add one to require it after Access, to sign in without Zero Trust, or to keep a way in if Access ever goes away." : ""}</span>`);
       for (const k of d.passkeys) {
-        const rm = html`<button type="button" class="btn btn-sm">Remove</button>`;
+        // The server refuses to remove the last passkey unless Access lets the owner in: say so here instead of after a click.
+        const last = d.mode !== "access" && d.passkeys.length === 1;
+        const rm = last
+          ? html`<button type="button" class="btn btn-sm" disabled aria-describedby="pk-only-why" title="The only passkey: add another first.">Remove</button>`
+          : html`<button type="button" class="btn btn-sm">Remove</button>`;
         const row = html`<div class="row" style="justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--c-border)"><span class="col" style="gap: 2px; min-width: 0"><span class="row"><b>${k.name}</b>${k.current ? html`<span class="meta">· this session</span>` : ""}${k.rp_id !== d.host ? html`<span class="meta" title="Passkeys only work on the address they were made on">· for ${k.rp_id}</span>` : ""}</span><span class="meta">Added ${relTime(k.created_at)}${k.last_used_at ? ` · last used ${relTime(k.last_used_at)}` : " · never used"}${k.backed_up ? " · synced" : ""}</span></span>${rm}</div>`;
-        rm.addEventListener("click", async () => {
+        if (!last) rm.addEventListener("click", async () => {
           const ok = await confirm({ title: `Remove ${k.name}?`, consequences: ["Sessions signed in with it end now.", "The device keeps its copy, which stops working here."], verb: "Remove" });
           if (!ok) return;
           try { await post(`/api/passkeys/${encodeURIComponent(k.id)}/remove`); await load(); } catch (e) { errorDialog(e); }
         });
         rows.append(row);
+        if (last) rows.append(html`<span class="meta" id="pk-only-why">Your only way in: to remove or replace it, add a second passkey first (another device or a security key).</span>`);
       }
       const pkOwner = (ctx.whoami?.sub ?? "").startsWith("pk_");
       const none = !d.passkeys.length;
@@ -175,11 +180,11 @@ export async function render(ctx) {
         const close = html`<button type="button" class="btn">Close</button>`;
         const list = html`<div class="stack-sm"></div>`;
         for (const x of dd.dead_letters) list.append(html`<div class="col" style="gap: 2px; padding: 8px 0; border-top: 1px solid var(--c-border)"><span class="row"><span class="mono" style="font-size: 12px">${x.id}</span><span class="tag">${x.queue}</span><span class="meta">${relTime(x.at)}</span></span><span class="outcome-reason">${x.error}</span><pre class="code" style="font-size: 11px">${x.body_excerpt}</pre></div>`);
-        const dlg = openDialog({ title: "Queue dead letters", width: "wide", body: [html`<span class="meta">Queue messages Courier could not process after retries. These are not webhook deliveries; those are on each app’s Webhook tab.</span>`, list], footer: [close] });
+        const dlg = openDialog({ title: "Failed background tasks", width: "wide", body: [html`<span class="meta">Work Courier queued for itself (events to apply, jobs to run) that could not be done: retried until it gave up, or unreadable. Webhook deliveries are on each app’s Webhook tab.</span>`, list], footer: [close] });
         close.addEventListener("click", () => dlg.close());
       });
       mount(queue, [
-        panel({ title: "Queue dead letters", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.dead_letters)}</span><span class="meta">queue messages, not webhook deliveries</span>${d.queue.dead_letters ? showDl : ""}</div>` }),
+        panel({ title: "Failed background tasks", body: html`<div class="col" style="gap: 6px; align-items: flex-start"><span style="font: var(--text-display)">${num(d.queue.dead_letters)}</span><span class="meta">could not be done; webhook deliveries are on each app’s Webhook tab</span>${d.queue.dead_letters ? showDl : ""}</div>` }),
         panel({ title: "Orphan events", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.orphan_events)}</span><span class="meta">events whose message Courier does not know</span></div>` }),
         panel({ title: "Outbox backlog", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.outbox_backlog)}</span><span class="meta">webhook deliveries waiting to be posted</span></div>` }),
       ]);
@@ -191,52 +196,78 @@ export async function render(ctx) {
     // About (live from whoami)
     const about = panel({ title: "About", id: "about", body: html`<div class="stack-sm">${dl([{ label: "Installed version", value: html`<span class="mono">v${ctx.whoami?.version ?? s.about.version}</span>` }, { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` }, { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` }])}${s.uninstall?.installer
       ? html`<p class="help">The installer made this Courier, and updates it the same way: sign in with Cloudflare once, check the account, then Update Courier. It uploads the latest release and applies its database changes; data, passkeys, secrets and Courier's token are kept.</p><div class="row"><a class="btn" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
-      : html`<span class="help">No automatic upgrade check in v1. A deploy-button install updates when its GitHub copy changes (Workers Builds); a clone updates with npm run deploy.</span>`}</div>` });
+      : html`<span class="help">Courier does not check for updates itself. Made with the deploy button, it updates when its GitHub copy changes (Workers Builds deploys it); from a clone, run npm run deploy.</span>`}</div>` });
     return about;
   };
   const uninstallPanel = () => {
-    // Uninstall. Made by the OAuth installer: one sign-in on the installer removes it. Made with the deploy button:
-    // the README checklist with this install's names, ending with the GitHub copy of courier-template.
+    // Uninstall: one button does what Courier can do itself, in the order the installer requires:
+    // archive the apps (their grants go), remove the domains (Courier deletes what it created at Cloudflare), then
+    // hand over to the installer's uninstall page, which deletes the Worker and its storage after a fresh sign-in.
     const u = s.uninstall;
     const mono = (x) => html`<span class="mono">${x}</span>`;
-    const domainsStep = () => html`<li>Remove every domain in Courier: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>`;
-    if (u.installer) {
-      const href = `${u.uninstall_url}${u.account_id ? `?account=${encodeURIComponent(u.account_id)}` : ""}`;
-      const go = u.domains_left
-        ? html`<button type="button" class="btn" disabled title="Remove the domains first.">Uninstall with Cloudflare</button>`
-        : html`<a class="btn btn-danger" href="${href}" target="_blank" rel="noopener">Uninstall with Cloudflare</a>`;
-      return panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
-        <p class="text-2">The installer made this Courier, and removes it the same way: sign in with Cloudflare once and it deletes Courier's token, Worker, queues, database, KV and bucket, then revokes the sign-in. Courier's own token cannot do this, by design.</p>
-        <ol class="inter-steps">
-          ${domainsStep()}
-          <li>Uninstall: it shows exactly what goes and asks you to confirm. Nothing else on the account is touched.</li>
-        </ol>
-        <div class="row">${go}</div>
-      </div>` });
+    const href = u.installer
+      ? `${u.uninstall_url}${u.account_id ? `?account=${encodeURIComponent(u.account_id)}` : ""}`
+      : `${u.uninstall_url}?${new URLSearchParams({ ...(u.account_id ? { account: u.account_id } : {}), ...(u.worker_known ? { worker: u.worker_name } : {}) })}`;
+    const go = html`<button type="button" class="btn btn-danger">Uninstall Courier…</button>`;
+    go.addEventListener("click", () => runUninstall());
+
+    async function runUninstall() {
+      let apps = [], domains = [], loaded = false;
+      const loading = Promise.all([get("/api/apps"), get("/api/domains")]).then(([{ data: a }, { data: d }]) => {
+        apps = a.apps.filter((x) => !x.is_system && !x.archived_at);
+        domains = d.domains.filter((x) => !x.removed_at);
+        loaded = true;
+        const names = (xs) => { const el = html`<span></span>`; xs.forEach((x, i) => el.append(i ? ", " : "", mono(x.name))); return el; };
+        return [
+          apps.length
+            ? html`<span><b>Archive ${plural(apps.length, "app")}</b>: ${names(apps)}. Their API keys stop working at once and their sends are refused.</span>`
+            : html`<span class="meta">No app to archive.</span>`,
+          domains.length
+            ? html`<span><b>Remove ${plural(domains.length, "domain")}</b>: ${names(domains)}. Courier deletes the DNS records, sending domains, event subscriptions and Email Routing setup it created; what existed before stays. Mail to a domain that receives through Courier bounces from then on. A removed domain comes back only by adding it again.</span>`
+            : html`<span class="meta">No domain to remove.</span>`,
+          html`<span><b>Then Courier’s uninstall page opens</b>: sign in with Cloudflare once, check the list, and confirm. It deletes the Worker ${mono(u.worker_name)}, its database, KV, bucket and queues${u.installer ? " and Courier’s token" : ""}; until then the dashboard still works.</span>`,
+          "If a step fails, it stops there and says why; what is done stays done, and trying again carries on from there.",
+        ];
+      });
+      const done = { apps: 0, domains: 0 }, finished = new Set(); // "Try again" in the dialog skips what is done
+      const ok = await confirm({
+        title: "Uninstall Courier?", verb: "Archive, remove and continue", busyLabel: "Archiving apps and removing domains…",
+        loading, phrase: u.worker_name,
+        onConfirm: async () => {
+          // Without the list there is nothing to show or do: never go on to the uninstall page blind.
+          if (!loaded) throw new Error("Courier could not read its apps and domains, so nothing was done. Close this and open Uninstall again.");
+          const sofar = () => [done.apps && `archived ${plural(done.apps, "app")}`, done.domains && `removed ${plural(done.domains, "domain")}`].filter(Boolean).join(" and ");
+          const stop = (what, e) => { throw new Error(`${sofar() ? `${sofar()[0].toUpperCase()}${sofar().slice(1)}, then ` : ""}${what}: ${e instanceof Error ? e.message : String(e)} Fix that, then try again.`); };
+          for (const a of apps) { if (finished.has(a.id)) continue; try { await post(`/api/apps/${a.id}/archive`); } catch (e) { if (e?.name !== "app_archived") stop(`archiving ${a.name} failed`, e); } done.apps++; finished.add(a.id); } // already archived (another tab, a lost reply) counts as done
+          for (const d of domains) {
+            if (finished.has(d.id)) continue;
+            let res;
+            try { res = (await del(`/api/domains/${d.id}`)).data; } catch (e) { stop(`removing ${d.name} failed`, e); }
+            if (res && res.removed === false) stop(`${d.name} was not fully removed`, new Error(`${(res.errors || []).join("; ")}.`));
+            done.domains++; finished.add(d.id);
+          }
+        },
+      });
+      if (ok) location.assign(href); // the dashboard is going away: the uninstall page takes this tab
+      else if (done.apps || done.domains) location.reload(); // some steps ran: show where things stand
     }
+
     const queues = html`<span></span>`;
     u.queues.forEach((qn, i) => queues.append(i ? ", " : "", mono(qn)));
-    // Deploy-button install: the installer's page removes the Cloudflare side too; tokens and GitHub stay manual.
-    const dhref = `${u.uninstall_url}?${new URLSearchParams({ ...(u.account_id ? { account: u.account_id } : {}), ...(u.worker_known ? { worker: u.worker_name } : {}) })}`;
-    const dgo = u.domains_left
-      ? html`<button type="button" class="btn" disabled title="Remove the domains first.">Uninstall with Cloudflare</button>`
-      : html`<a class="btn btn-danger" href="${dhref}" target="_blank" rel="noopener">Uninstall with Cloudflare</a>`;
-    const uninstall = panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
-      <p class="text-2">Courier's own token cannot delete its Worker or database, by design. Remove the domains, then sign in with Cloudflare once on Courier's uninstall page: it deletes the Worker ${mono(u.worker_name)}, its queues, database, KV, bucket and Access application, and lists what is left for you:</p>
-      <ol class="inter-steps">
-        ${domainsStep()}
-        <li>Uninstall with Cloudflare: it shows exactly what goes and asks you to type ${mono(u.worker_name)} to confirm.</li>
-        <li>Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Courier's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} and ${mono(`${u.worker_name} build token`)} (Cloudflare profile › API Tokens), and your GitHub copy of <span class="mono">courier-template</span> (usually ${mono(`github.com/<you>/${u.worker_name}`)}: Settings › Danger Zone › Delete this repository).</li>
-      </ol>
-      <div class="row">${dgo}</div>
-      <details><summary class="text-2">Or entirely by hand</summary><ol class="inter-steps">
-        ${domainsStep()}
-        <li>In Cloudflare Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
-        <li>Revoke the API tokens: the one Courier used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
+    const byHand = u.installer ? "" : html`<details><summary class="text-2">Or entirely by hand</summary><ol class="inter-steps">
+        <li>Archive every app, then remove every domain in Courier: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>
+        <li>If you signed in through Cloudflare Access: in Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
+        <li>Revoke the API tokens: the one Courier used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and, made with the deploy button, ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
         <li>Delete the Worker ${mono(u.worker_name)}, the D1 database ${mono(u.d1)}, the KV namespace ${mono(u.kv)}, the R2 bucket ${mono(u.r2)} and the queues ${queues}.</li>
-        <li>On GitHub, delete your copy of <span class="mono">courier-template</span> that the deploy button created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
+        <li>Made with the deploy button: on GitHub, delete your copy of <span class="mono">courier-template</span> that it created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
       </ol>
-      <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span></details>
+      <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span></details>`;
+    const after = u.installer ? "" : html`<p class="help">Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Courier's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} in Cloudflare profile › API Tokens. Made with the deploy button, also ${mono(`${u.worker_name} build token`)} and your GitHub copy of <span class="mono">courier-template</span>.</p>`;
+    const uninstall = panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
+      <p class="text-2">Uninstall archives the apps and removes the domains here, so Courier deletes exactly what it created at Cloudflare, then opens Courier’s uninstall page to delete the Worker and its storage after one sign-in with Cloudflare. It asks before doing anything. Courier’s own token cannot delete its Worker or database, by design.</p>
+      ${after}
+      <div class="row">${go}</div>
+      ${byHand}
     </div>` });
     return uninstall;
   };

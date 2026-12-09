@@ -14,7 +14,7 @@ Three ways, the same Courier on your own Cloudflare account. One Courier per acc
 
 ### With Cloudflare (recommended)
 
-Open [courier.amenophis.dev/install](https://courier.amenophis.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Courier's API token on the account, then you register a passkey on your new Courier and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://courier.amenophis.dev/install/uninstall/) removes it the same way.
+Open [courier.amenophis.dev/install](https://courier.amenophis.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Courier's API token on the account, then you register a passkey on your new Courier and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://courier.amenophis.dev/uninstall/) removes it the same way.
 
 To update later, open the installer again and sign in: it recognises the Courier it made and offers **Update Courier**, which uploads the new release and applies its migrations. Data, passkeys, secrets and Courier's token are kept.
 
@@ -94,7 +94,7 @@ Courier manages account-wide things: the suppression list, Email Routing rules, 
 Courier cannot delete itself: its token is scoped to email and DNS. In order:
 
 1. In Courier, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Courier deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Courier domain needs them). Suppressions belong to the account and stay.
-2. Open [the uninstall page](https://courier.amenophis.dev/install/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Courier however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Courier, and for a deploy-button install its build token and your GitHub copy.
+2. Open [the uninstall page](https://courier.amenophis.dev/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Courier however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Courier, and for a deploy-button install its build token and your GitHub copy.
 
 By hand instead: delete the Access application, revoke Courier's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the four queues (`courier-events`, `courier-jobs` and their `-dlq` twins). Verified destination addresses stay; they are harmless.
 

@@ -5,6 +5,10 @@ import { auditStatement } from "./access";
 import { queryLog, type LogRow } from "./log";
 import { tokenStatus, getCredentials } from "./token";
 import { CfError, CfTransportError } from "./cf";
+import { explainDnsInline, stageName } from "./reasons";
+import { STAGES } from "./domains";
+
+const STAGE_KEYS: string[] = STAGES.map((s) => s.key);
 import { syncSuppressions, asOf as suppressionsAsOf, LIVE_SQL } from "./suppressions";
 import { openAlert, resolveAlert } from "./alerts";
 import { describe } from "./domains";
@@ -44,7 +48,8 @@ function windowStatement(env: Env, since: string) {
   ).bind(since);
 }
 
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const nextStage = (key: string) => { const i = STAGE_KEYS.indexOf(key); return i >= 0 && i + 1 < STAGE_KEYS.length ? STAGE_KEYS[i + 1] : key; };
+const plural = (n: number, w: string) => `${n} ${n === 1 ? w : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`}`;
 
 export async function needsAttention(env: Env, now = Date.now()): Promise<Attention[]> {
   const nowIsoStr = new Date(now).toISOString();
@@ -66,9 +71,9 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
   ]);
   const out: Attention[] = [];
   for (const d of domains.results as { id: string; name: string; sending_state: string; sending_reason: string | null; receiving_state: string; receiving_reason: string | null; onboarding_stage: string; onboarding_failed_stage: string | null; onboarding_error: string | null }[]) {
-    if (d.onboarding_stage === "failed") out.push({ kind: "domain_failed", chip: ["onboarding", "failed"], text: `${d.name} stopped at ${(d.onboarding_failed_stage ?? "onboarding").replace(/_/g, " ")}${d.onboarding_error ? `: ${d.onboarding_error}` : ""}. Resume to retry.`, href: `/app/domains/${d.id}/add`, destination: "Resume" });
-    else if (d.sending_state !== "verified" && d.onboarding_stage !== "done") out.push({ kind: "domain_onboarding", chip: ["onboarding", d.onboarding_stage], text: `${d.name} is still being added (at ${d.onboarding_stage.replace(/_/g, " ")}).`, href: `/app/domains/${d.id}/add`, destination: "Resume" });
-    else if (d.sending_state !== "verified") out.push({ kind: "domain_pending", chip: ["sending", d.sending_state], text: `${d.name} is ${d.sending_state === "failed" ? "not sendable" : "pending"}${d.sending_reason ? `: ${d.sending_reason}` : ""}.`, href: `/app/domains/${d.id}`, destination: "Domain detail" });
+    if (d.onboarding_stage === "failed") out.push({ kind: "domain_failed", chip: ["onboarding", "failed"], text: d.onboarding_failed_stage === "remove" ? `Removing ${d.name} did not finish${d.onboarding_error ? `: ${explainDnsInline(d.onboarding_error)}` : ""}.` : `Adding ${d.name} stopped at “${stageName(d.onboarding_failed_stage ?? "onboarding")}”${d.onboarding_error ? `: ${explainDnsInline(d.onboarding_error)}` : ""}.`, href: `/app/domains/${d.id}/add`, destination: "Resume" });
+    else if (d.sending_state !== "verified" && d.onboarding_stage !== "done") out.push({ kind: "domain_onboarding", chip: ["onboarding", d.onboarding_stage], text: `${d.name} is still being added; the next step is “${stageName(nextStage(d.onboarding_stage))}”.`, href: `/app/domains/${d.id}/add`, destination: "Resume" });
+    else if (d.sending_state !== "verified") out.push({ kind: "domain_pending", chip: ["sending", d.sending_state], text: `${d.name} ${d.sending_state === "failed" ? "cannot send" : "cannot send yet"}${d.sending_reason ? `: ${explainDnsInline(d.sending_reason)}` : ""}.`, href: `/app/domains/${d.id}`, destination: "Domain detail" });
     if (d.receiving_state === "degraded") out.push({ kind: "receiving_degraded", chip: ["receiving", "degraded"], text: `Receiving on ${d.name} is degraded${d.receiving_reason ? `: ${d.receiving_reason}` : ""}.`, href: `/app/domains/${d.id}/receiving`, destination: "Domain detail › Receiving" });
   }
   for (const a of apps.results as { id: string; name: string; state: string; paused_reason: string | null; webhook_state: string; daily_budget_recipients: number | null; used: number | null; dead: number }[]) {
@@ -87,7 +92,7 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
   const n = (r: D1Result<unknown>) => (r.results[0] as { n: number } | undefined)?.n ?? 0;
   if (n(stuck)) out.push({ kind: "outbox_stuck", chip: ["delivery", "pending"], text: `${plural(n(stuck), "webhook delivery")} waited over 15 minutes to be posted; the outbox job may not be running.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   if (n(orphans)) out.push({ kind: "orphan_events", chip: ["events", "orphan"], text: `${plural(n(orphans), "event")} from Cloudflare refer to messages Courier does not know.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
-  if (n(dl)) out.push({ kind: "dead_letters", chip: ["queue", "dead"], text: `${plural(n(dl), "queue message")} could not be processed after retries (not webhook deliveries).`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
+  if (n(dl)) out.push({ kind: "dead_letters", chip: ["queue", "dead"], text: `${plural(n(dl), "background task")} could not be done; Diagnostics lists ${n(dl) === 1 ? "it" : "them"}.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   const db = (settings.results[0] as { db_size_bytes_last: number | null } | undefined)?.db_size_bytes_last ?? 0;
   if (db >= DB_ALERT_BYTES) out.push({ kind: "db_size", chip: ["alert", "open"], text: `Courier's database is ${(db / 1024 ** 3).toFixed(1)} GB: bodies stop at 8 GB, sends at 9 GB. Shorten retention.`, href: "/app/settings/data#retention", destination: "Settings › Retention" });
   return out;

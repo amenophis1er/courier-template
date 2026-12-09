@@ -46,7 +46,7 @@ function sendingTab(data) {
     { label: "Verified", value: s.verified_at ? html`<span title="${absUtc(s.verified_at)}">${relTime(s.verified_at)}</span>` : html`<span class="meta">not yet</span>` },
     { label: "Last send", value: s.last_send_at ? html`<span title="${absUtc(s.last_send_at)}">${relTime(s.last_send_at)}</span>` : html`<span class="meta">never</span>` },
     { label: "24 h", value: html`<span class="tab">${num(s.sent_24h)} sent · ${num(s.delivered_24h)} delivered · ${num(s.bounced_24h)} bounced</span>` },
-    { label: "Events", value: data.events.last_seen_at ? html`<span title="${absUtc(data.events.last_seen_at)}">last seen ${relTime(data.events.last_seen_at)}</span>` : data.events.silent ? html`<span class="row">${toneGlyph("warning")}<span>sent in the last 24 h but no event since</span></span>` : html`<span class="meta">no events because nothing has been sent</span>` },
+    { label: "Events", value: data.events.last_seen_at ? html`<span title="${absUtc(data.events.last_seen_at)}">last seen ${relTime(data.events.last_seen_at)}</span>` : data.events.silent ? html`<span class="row">${toneGlyph("warning")}<span>sent in the last 24 h but no event since</span></span>` : data.sending?.sent_24h ? html`<span class="meta">waiting for the first event; it usually comes within a minute of a send</span>` : html`<span class="meta">no events because nothing has been sent</span>` },
   ]) });
   return [facts, dnsTable(data.records, { domain: d.name, postAdd: true })];
 }

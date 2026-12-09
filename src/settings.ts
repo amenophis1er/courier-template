@@ -19,6 +19,8 @@ export const RELEASES_URL = "https://github.com/amenophis1er/courier-template/re
 export const CONTRACT_URL = "https://courier.amenophis.dev/api";
 /** The OAuth installer's uninstall page: an installer-made Courier is removed there, with a fresh sign-in. */
 export const UNINSTALL_URL = "https://courier.amenophis.dev/install/uninstall/";
+/** The installer's sign-in: for a Courier it made, it offers the update. */
+export const UPDATE_URL = "https://courier.amenophis.dev/install/login";
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
 export const QUEUES = ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] as const;
 const MB = 1024 * 1024;
@@ -77,7 +79,7 @@ export async function settingsView(env: Env) {
         bounce_rate_pct: r.alert_bounce_rate_pct, min_recipients_per_hour: r.alert_bounce_min_recipients, cooldown_hours: r.alert_cooldown_hours,
         quota_pct: r.alert_quota_pct, send_to: r.alert_to ?? "",
       },
-      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL },
+      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: UPDATE_URL },
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
       // names are the template's; an install that renamed them in the deploy form knows its own.
       uninstall: {

@@ -189,7 +189,9 @@ export async function render(ctx) {
   };
   const aboutPanel = () => {
     // About (live from whoami)
-    const about = panel({ title: "About", id: "about", body: html`<div class="stack-sm">${dl([{ label: "Installed version", value: html`<span class="mono">v${ctx.whoami?.version ?? s.about.version}</span>` }, { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` }, { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` }])}<span class="help">No automatic upgrade check in v1. Deploy a new version with wrangler; migrations run on first request.</span></div>` });
+    const about = panel({ title: "About", id: "about", body: html`<div class="stack-sm">${dl([{ label: "Installed version", value: html`<span class="mono">v${ctx.whoami?.version ?? s.about.version}</span>` }, { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` }, { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` }])}${s.uninstall?.installer
+      ? html`<p class="help">The installer made this Courier, and updates it the same way: sign in with Cloudflare once, check the account, then Update Courier. It uploads the latest release and applies its database changes; data, passkeys, secrets and Courier's token are kept.</p><div class="row"><a class="btn" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
+      : html`<span class="help">No automatic upgrade check in v1. A deploy-button install updates when its GitHub copy changes (Workers Builds); a clone updates with npm run deploy.</span>`}</div>` });
     return about;
   };
   const uninstallPanel = () => {

@@ -30,7 +30,7 @@ export const VOCAB = {
   budget: { exhausted: "warning" },
   job: { failing: "warning", lagging: "warning" },
   queue: { dead: "bad" },
-  events: { orphan: "uncertain" },
+  events: { orphan: "uncertain", awaiting: "waiting" },
   webhook: { off: "muted", active: "good", failing: "warning" },
   alert: { open: "warning", resolved: "muted" },
   dns: { ready: "good", pending: "progress", failed: "bad" },

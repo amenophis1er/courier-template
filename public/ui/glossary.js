@@ -19,6 +19,7 @@ export const GLOSSARY = {
   // finality
   final: "No later evidence will change this outcome, except a complaint.",
   awaiting_evidence: "Courier has no final result for this recipient yet and keeps checking.",
+  awaiting: "A send has no final result from Cloudflare yet; Courier keeps checking.",
   stale: "No evidence for 24 h. Courier still checks daily; this is not a failure.",
   // cached data
   as_of: "When Courier last read this from Cloudflare.",

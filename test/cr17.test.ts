@@ -134,7 +134,8 @@ describe("Overview", () => {
     expect(by.webhook_failing).toMatchObject({ chip: ["webhook", "failing"], href: `/app/apps/${app.id}/webhook` });
     expect(by.webhook_failing.text).toContain("1 delivery died");
     expect(by.job_failing.text).toContain("sync");
-    expect(by.reconcile_lag.text).toContain("45 min");
+    expect(by.reconcile_lag).toMatchObject({ chip: ["events", "awaiting"], href: "/app/log" });
+    expect(by.reconcile_lag.text).toContain("A send from 45 min ago still has no delivery event");
     expect(by.outbox_stuck.text).toContain("1 webhook delivery waited");
     expect(by.orphan_events.text).toContain("1 event ");
     expect(by.dead_letters.text).toBe("1 background task could not be done; Diagnostics lists it.");

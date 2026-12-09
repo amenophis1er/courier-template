@@ -86,7 +86,12 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
     else if (j.name === "reconcile" && j.cursor_json) {
       let lag: number | null = null;
       try { lag = (JSON.parse(j.cursor_json) as { lag_ms?: number | null }).lag_ms ?? null; } catch { lag = null; }
-      if (lag !== null && lag > LAG_WARN_MS) out.push({ kind: "reconcile_lag", chip: ["job", "lagging"], text: `Event reconciliation is ${Math.round(lag / 60_000)} min behind Cloudflare's events.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
+      // lag_ms is the age of the oldest send still awaiting Cloudflare's delivery event, not a job falling behind:
+      // name it that way, with what Courier does about it (src/jobs/reconcile.ts: rechecks every 2 h, stale after 24 h).
+      if (lag !== null && lag > LAG_WARN_MS) {
+        const m = Math.round(lag / 60_000), age = m >= 120 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+        out.push({ kind: "reconcile_lag", chip: ["events", "awaiting"], text: `A send from ${age} ago still has no delivery event from Cloudflare. Courier keeps asking every 2 hours and marks it stale after a day; the Log shows it as awaiting evidence.`, href: "/app/log", destination: "Log" });
+      }
     }
   }
   const n = (r: D1Result<unknown>) => (r.results[0] as { n: number } | undefined)?.n ?? 0;

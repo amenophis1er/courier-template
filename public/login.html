@@ -6,75 +6,55 @@
 <meta name="robots" content="noindex">
 <title>Sign in to Courier</title>
 <link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
-<style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #16191d; --meta: #656d78; --accent: #2457d6; --good: #1f8a4c; --bad: #c43d3d; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #191c21; --line: #2a2f37; --text: #e8eaed; --meta: #9aa3ad; --accent: #6f9bff; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-  main { width: 100%; max-width: 420px; }
-  .brand { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; margin-bottom: 18px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px; display: grid; gap: 12px; }
-  h1 { font-size: 20px; margin: 0; }
-  p { margin: 0; }
-  .meta { color: var(--meta); font-size: 13px; }
-  button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 9px 14px; cursor: pointer; }
-  button.ghost { background: transparent; color: var(--accent); padding: 4px 0; text-align: left; }
-  button[disabled] { opacity: .6; cursor: default; }
-  input { font: inherit; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
-  label { font-size: 13px; color: var(--meta); display: grid; gap: 3px; }
-  code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--line) 55%, transparent); padding: 1px 6px; border-radius: 4px; }
-  .code { font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all; }
-  .err { color: var(--bad); font-size: 13px; }
-  .good { color: var(--good); }
-  .stack { display: grid; gap: 12px; }
-  .hidden { display: none; }
-  a.btn { display: block; text-align: center; font: inherit; background: var(--accent); color: #fff; border-radius: 6px; padding: 9px 14px; text-decoration: none; }
-  ol { margin: 0; padding-left: 18px; font-size: 14px; } li { margin: 2px 0; }
-</style>
+<link rel="stylesheet" href="/app/front.css">
 </head>
 <body>
 <main>
-  <div class="brand"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="10" rx="2"></rect><path d="M2 4.5 8 9l6-4.5"></path></svg>Courier</div>
+  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Courier</div>
 
   <section class="card" id="login">
     <h1>Sign in</h1>
-    <p class="meta" id="lead">Use the passkey you registered for <code class="host">…</code>.</p>
-    <button type="button" id="go">Sign in with a passkey</button>
-    <p class="err hidden" id="err"></p>
-    <button type="button" class="ghost" id="lost">Lost your passkeys, or new address?</button>
+    <p class="lead" id="lead">Use the passkey you registered for this address: <span class="host">…</span></p>
+    <button type="button" class="primary" id="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M17 5l3 3M14.5 7.5l2.5 2.5"/></svg>Sign in with a passkey</button>
+    <p class="err hidden" id="err" role="alert"></p>
+    <div class="rule"></div>
+    <button type="button" class="link" id="lost">Lost your passkeys, or moved to a new address?</button>
   </section>
 
   <section class="card hidden" id="fresh">
     <h1>Register this device</h1>
-    <p class="meta">Cloudflare confirmed you control this Courier. Register a passkey for <code class="host">…</code>; your other passkeys stay.</p>
-    <label>Name for the new passkey<input id="fname" placeholder="This laptop" maxlength="60"></label>
-    <button type="button" id="fgo">Register this device</button>
-    <p class="err hidden" id="ferr"></p>
+    <p class="lead">Cloudflare confirmed you control this Courier. Create a passkey for <span class="host">…</span>; your other passkeys stay.</p>
+    <label>Name for this passkey<input id="fname" placeholder="This laptop" maxlength="60" autocomplete="off"></label>
+    <button type="button" class="primary" id="fgo">Register this device</button>
+    <p class="err hidden" id="ferr" role="alert"></p>
   </section>
 
   <section class="card hidden" id="recover">
     <h1>Register a new passkey</h1>
-    <div class="stack hidden" id="viacf">
-      <p class="meta">Sign in with Cloudflare to the account that runs this Courier. The installer checks it, then brings you back here to register this device. Your other passkeys stay.</p>
-      <a class="btn" id="cfgo">Recover with Cloudflare</a>
-      <button type="button" class="ghost" id="usecode">Or use a claim code on the Worker instead</button>
+    <p class="lead">Prove you control this Courier, then register this device for <span class="host">…</span>. Your other passkeys stay.</p>
+    <div class="option rec hidden" id="viacf">
+      <h2>With Cloudflare <span class="badge">Recommended</span></h2>
+      <p class="note">Sign in to the Cloudflare account that runs this Courier. The installer checks it, then brings you back here.</p>
+      <a class="primary" id="cfgo">Recover with Cloudflare</a>
+      <button type="button" class="link" id="usecode">Or use a claim code on the Worker</button>
     </div>
-    <div class="stack" id="claimbox">
-    <p class="meta">Prove you control this Worker: set its variable <code>CLAIM_CODE</code> to the code below, then come back here. The code is for this browser and lasts an hour.</p>
-    <div class="code" id="code">…</div>
-    <ol>
-      <li>Cloudflare dashboard → Workers &amp; Pages → <b id="wname">courier</b> → Settings → Variables and Secrets</li>
-      <li>Add a variable named <code>CLAIM_CODE</code> with the code as its value, then <b>Deploy</b></li>
-      <li>Return here and press the button</li>
-    </ol>
-    <label>Name for the new passkey<input id="pkname" placeholder="This laptop" maxlength="60"></label>
-    <button type="button" id="rego">I set CLAIM_CODE: register this device</button>
+    <div class="option" id="claimbox">
+      <h2>With a claim code</h2>
+      <p class="note">Set the Worker's variable <code>CLAIM_CODE</code> to this code. It is for this browser and lasts an hour.</p>
+      <div class="code" id="code">…</div>
+      <ol class="steps">
+        <li><span>Cloudflare dashboard → Workers &amp; Pages → <b id="wname">courier</b> → Settings → Variables and Secrets</span></li>
+        <li><span>Add a variable <code>CLAIM_CODE</code> with the code as its value, then <b>Deploy</b></span></li>
+        <li><span>Come back here and register this device</span></li>
+      </ol>
+      <label>Name for this passkey<input id="pkname" placeholder="This laptop" maxlength="60" autocomplete="off"></label>
+      <button type="button" class="primary" id="rego">I set CLAIM_CODE: register this device</button>
     </div>
-    <p class="err hidden" id="rerr"></p>
-    <button type="button" class="ghost" id="back">Back to sign in</button>
+    <p class="err hidden" id="rerr" role="alert"></p>
+    <button type="button" class="link" id="back">← Back to sign in</button>
   </section>
 
-  <p class="meta" style="text-align: center; margin-top: 14px" id="note"></p>
+  <p class="foot" id="note"></p>
 </main>
 <script type="module">
   import { state, loginPasskey, claimCode, claim, registerPasskey, supported } from "/app/auth.js";

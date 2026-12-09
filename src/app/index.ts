@@ -20,7 +20,7 @@ import { UPDATE_URL } from "../settings";
  */
 export const app = new Hono<AppEnv>();
 
-const PUBLIC_ASSETS = new Set(["/favicon.svg", "/login.html", "/auth.js", "/tokens.css", "/components.css"]);
+const PUBLIC_ASSETS = new Set(["/favicon.svg", "/login.html", "/auth.js", "/tokens.css", "/components.css", "/front.css"]);
 const asset = (c: { env: Env; req: { url: string } }, path: string) => c.env.ASSETS.fetch(new Request(new URL(path, c.req.url).toString()));
 
 async function accessOwner(c: { env: Env; req: { raw: Request } }, ip: string): Promise<Identity> {

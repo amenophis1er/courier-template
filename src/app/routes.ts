@@ -14,6 +14,7 @@ import { getRules, putRules, addDestination, destinationsView } from "../rules";
 import { listSuppressions, addSuppression, removeSuppression, refreshSuppressions } from "../suppressions";
 import * as setup from "../setup";
 import * as passkeys from "../passkeys";
+import { searchAudit } from "../auditlog";
 import * as apptest from "../apptest";
 import { overview, accountView, refreshAccount } from "../overview";
 import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics } from "../settings";
@@ -54,7 +55,8 @@ routes.get("/api/whoami", async (c) => {
   const session = st.mode === "access" ? null : await passkeys.sessionOf(c.env, c.req.raw);
   return c.json({
     email: c.get("identity").email, sub: c.get("identity").sub, team: st.mode === "passkey" ? null : setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env),
-    auth: { mode: st.mode, session: !!session },
+    // A "just this once" session (12 hours, no passkey behind it) is marked so the header can say when it ends.
+    auth: { mode: st.mode, session: !!session, session_expires_at: session?.expires_at ?? null, temporary: !!session && passkeys.isTemporary(session) },
   });
 });
 
@@ -148,6 +150,12 @@ routes.get("/api/diagnostics", async (c) => {
 });
 
 // Alerts.
+// The audit log, read-only: Settings › Activity.
+routes.get("/api/audit", async (c) => {
+  const q = (k: string) => c.req.query(k) || null;
+  const limit = Number(c.req.query("limit") ?? 50);
+  return c.json(await searchAudit(c.env, { group: q("group"), actor: q("actor"), action: q("action"), target: q("target"), from: q("from"), to: q("to"), cursor: q("cursor"), limit: Number.isFinite(limit) ? limit : 50 }));
+});
 routes.get("/api/alerts", async (c) => c.json({ alerts: await listAlerts(c.env, c.req.query("state") === "all" ? "all" : "open"), generated_at: new Date().toISOString() }));
 routes.post("/api/alerts/:id/ack", async (c) => {
   const a = actor(c);

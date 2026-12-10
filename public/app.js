@@ -6,7 +6,9 @@ import { html, q, mount } from "./ui/html.js";
 import { icon } from "./ui/icons.js";
 import { get, setAuthHandler, ApiError } from "./api.js";
 import { banner, interstitial, codeBlock } from "./ui/bits.js";
-import { closePopover } from "./ui/popover.js";
+import { closePopover, popover } from "./ui/popover.js";
+import { errorDialog } from "./ui/dialog.js";
+import { logout } from "./auth.js";
 import { closeDrawer, drawerId } from "./ui/drawer.js";
 import { timeUtc, absUtc, relTime, num } from "./ui/format.js";
 
@@ -198,7 +200,8 @@ function ensureShell() {
         <div class="row min0"><button type="button" class="btn btn-ghost btn-icon menu-btn" aria-label="Open navigation" aria-expanded="false">${icon("menu")}</button><nav aria-label="Breadcrumb" class="crumbs"></nav></div>
         <div class="top-right">
           <button type="button" class="btn btn-ghost search" style="font-weight: 400" aria-label="Search the Log" aria-keyshortcuts="/"><span class="kbd">/</span><span class="search-label">Search the Log</span></button>
-          <div class="who"><span>${who?.email ?? ""}</span>${who?.team ? html`<span class="meta">${who.team}</span>` : who?.auth?.mode === "passkey" ? html`<span class="meta">passkey</span>` : ""}</div>
+          ${who?.auth?.temporary ? html`<span class="chip t-waiting temp-chip" title="Signed in just this once: sign out when you are done">${icon("waiting", 12)}<span class="temp-long">Temporary · ends ${clock(who.auth.session_expires_at)}</span><span class="temp-short">Ends ${clock(who.auth.session_expires_at)}</span></span>` : ""}
+          <button type="button" class="btn btn-ghost who" aria-haspopup="menu" aria-expanded="false" aria-label="Account: ${who?.email ?? "owner"}">${icon("user", 16)}<span class="who-email">${who?.email ?? "Owner"}</span>${who?.team ? html`<span class="meta">${who.team}</span>` : who?.auth?.mode === "passkey" && !who.auth.temporary ? html`<span class="meta">passkey</span>` : ""}${icon("down", 12)}</button>
         </div>
       </header>
       <div role="region" aria-label="Notices" class="banners"></div>
@@ -218,6 +221,7 @@ function ensureShell() {
   q(shell, ".nav-scrim").addEventListener("click", () => setNavOpen(false));
   links.addEventListener("click", () => setNavOpen(false));
   q(shell, ".search").addEventListener("click", focusLogSearch);
+  q(shell, ".who").addEventListener("click", (e) => accountMenu(e.currentTarget, who));
   const themeBtn = q(shell, ".theme");
   const renderTheme = () => {
     const t = currentTheme();
@@ -236,6 +240,43 @@ function ensureShell() {
   state.crumbsEl = q(shell, ".crumbs");
   state.bannersEl = q(shell, ".banners");
   loadBanners();
+}
+
+/** Local wall-clock time, 18:40. */
+function clock(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Who is signed in, how, and the way out: one click from every page. */
+function accountMenu(anchor, who) {
+  const a = who?.auth ?? {};
+  const how = a.temporary ? `Signed in just this once · ends ${clock(a.session_expires_at)}`
+    : a.mode === "access" ? `Cloudflare Access${who?.team ? ` · ${who.team}` : ""}`
+    : a.mode === "both" ? "Cloudflare Access and a passkey"
+    : "Passkey";
+  const panel = html`<div role="menu" aria-label="Account" class="acct-menu">
+    <div class="acct-id" role="presentation"><span class="acct-email">${who?.email ?? "Owner"}</span><span class="meta">${how}</span>${a.temporary ? html`<span class="meta">This sign-in created no passkey. Sign out when you are done.</span>` : ""}</div>
+    <a role="menuitem" tabindex="-1" class="btn btn-ghost menuitem" href="${APP_BASE}/settings#passkeys">${icon("settings", 14)}<span>Passkeys and sessions</span></a>
+    <button type="button" role="menuitem" tabindex="-1" class="btn btn-ghost menuitem signout">${icon("close", 14)}<span>Sign out</span></button>
+  </div>`;
+  const close = popover(anchor, panel, { align: "right" });
+  q(panel, "a").addEventListener("click", () => close());
+  // A menu is one tab stop: Tab leaves it and closes it (arrows move inside, Escape closes, from popover()).
+  panel.addEventListener("keydown", (e) => { if (e.key === "Tab") close(); });
+  const out = q(panel, ".signout");
+  out.addEventListener("click", async () => {
+    out.disabled = true; out.setAttribute("aria-busy", "true");
+    try {
+      // The mode now, not at page load: Settings can switch it without a reload.
+      let now = a;
+      try { now = (await get("/api/whoami")).data.auth ?? a; } catch { /* the cached one */ }
+      // Access alone: Cloudflare holds the session, so its logout ends it. Otherwise end Courier's session, then the
+      // sign-in page shows (in "both", Access still asks for the passkey).
+      if (now.mode === "access" || !now.session) { location.href = "/cdn-cgi/access/logout"; return; }
+      await logout(); location.href = `${APP_BASE}/`;
+    } catch (e) { out.disabled = false; out.removeAttribute("aria-busy"); close(); errorDialog(e); }
+  });
 }
 
 function currentTheme() {

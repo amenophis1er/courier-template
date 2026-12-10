@@ -149,6 +149,7 @@ async function sweepAttempts(env: Env, cutoff: string, c: Clock): Promise<TableR
         env.DB.prepare(`DELETE FROM recipients WHERE attempt_id IN (${marks})`).bind(...chunk),
         env.DB.prepare(`DELETE FROM idem WHERE attempt_id IN (${marks})`).bind(...chunk),
         env.DB.prepare(`DELETE FROM attempts WHERE id IN (${marks})`).bind(...chunk),
+        env.DB.prepare(`DELETE FROM send_jobs WHERE attempt_id IN (${marks})`).bind(...chunk),
       ]);
       deleted += r[4].meta.changes;
     }

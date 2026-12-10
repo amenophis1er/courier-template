@@ -4,7 +4,7 @@ import worker from "../src/index";
 import { resetFake, onCf } from "./send";
 import { resetDb } from "./dash";
 import type { Env } from "../src/env";
-import { webauthn } from "../src/passkeys";
+import { webauthn, isTemporary } from "../src/passkeys";
 import { BOOTSTRAP_KEY } from "../src/bootstrap";
 import { sha256Hex } from "../src/crypto";
 
@@ -249,6 +249,9 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     expect(await env.DB.prepare("SELECT owner_sub FROM passkeys WHERE id = 'cred-new'").first<string>("owner_sub")).toBe("pk_owner");
     expect(await env.DB.prepare("SELECT owner_sub FROM settings WHERE id = 1").first<string>("owner_sub")).toBe("pk_owner");
     expect((await owner.req("GET", "/app/auth/state")).json.logged_in).toBe(true);
+    const who = (await owner.req("GET", "/app/api/whoami")).json.auth; // a passkey session is not the temporary kind
+    expect(who).toMatchObject({ session: true, temporary: false });
+    expect(Date.parse(who.session_expires_at) - Date.now()).toBeGreaterThan(29 * 86_400_000);
     const au = await env.DB.prepare("SELECT detail_json FROM audit WHERE action = 'passkey.register'").first<string>("detail_json");
     expect(JSON.parse(au!)).toMatchObject({ via: "installer_recovery" });
     // Spent: the same link does not open again.
@@ -297,6 +300,9 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     expect(b.jar.has("courier_ticket")).toBe(false);
     expect((await b.req("GET", "/app/auth/state")).json.logged_in).toBe(true);
     expect((await b.req("GET", "/app/api/settings")).status).not.toBe(401);
+    const who = (await b.req("GET", "/app/api/whoami")).json.auth; // the header marks it and says when it ends
+    expect(who).toMatchObject({ session: true, temporary: true });
+    expect(Math.abs(Date.parse(who.session_expires_at) - Date.now() - 12 * 3_600_000)).toBeLessThan(60_000);
     const row = await env.DB.prepare("SELECT passkey_id, created_at, expires_at FROM sessions").first<{ passkey_id: string | null; created_at: string; expires_at: string }>();
     expect(row!.passkey_id).toBeNull();
     expect(Date.parse(row!.expires_at) - Date.parse(row!.created_at)).toBeCloseTo(12 * 3_600_000, -4);
@@ -342,6 +348,13 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     const r = await c.req("POST", "/app/auth/once");
     expect(r.status).toBe(401); expect(r.json.name).toBe("ticket_expired");
     expect(await env.DB.prepare("SELECT count(*) AS n FROM sessions").first<number>("n")).toBe(0);
+  });
+
+  it("temporary is the session's length, not the time left: an old 30-day session near its end is not marked", () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 0, 1) + h * 3_600_000).toISOString();
+    expect(isTemporary({ created_at: at(0), expires_at: at(12) })).toBe(true);
+    expect(isTemporary({ created_at: at(0), expires_at: at(30 * 24) })).toBe(false);
+    expect(isTemporary({ created_at: at(0), expires_at: at(13) })).toBe(false);
   });
 
   it("a ticket and a register on one ticket cannot both win: after Just this once, registration is closed", async () => {

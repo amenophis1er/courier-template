@@ -251,6 +251,11 @@ export async function sessionOf(env: Env, req: Request): Promise<Session | null>
   return row;
 }
 
+/** A session no longer than the "just this once" one: opened on a borrowed computer, ended by the user or at expiry. */
+export function isTemporary(s: Pick<Session, "created_at" | "expires_at">): boolean {
+  return Date.parse(s.expires_at) - Date.parse(s.created_at) <= ONCE_TTL_MS + 60_000;
+}
+
 /** A session row to insert (alone, or in a caller's transaction) and the cookie that carries it. */
 async function newSession(env: Env, req: Request, ownerSub: string, passkeyId: string | null, ip: string, ttlMs = SESSION_TTL_MS): Promise<{ stmt: D1PreparedStatement; cookie: string }> {
   const id = token();

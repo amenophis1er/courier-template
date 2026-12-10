@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { searchAudit } from "./auditlog";
 import { str, strList, bool, intOrNull, invalid } from "./validate";
 import { mcpServer, requireStr, optStr, optInt, optStrList, type ToolDef } from "./mcp-transport";
 import { authenticateOwnerToken, type OwnerTokenRow } from "./ownertokens";
@@ -43,6 +44,9 @@ export const READ_TOOLS: readonly ToolDef[] = [
   { name: "get_domain", description: "One domain in detail: DNS records and their status, sending and receiving state, rules.", inputSchema: ID("domain") },
   { name: "list_suppressions", description: "The account suppression list (bounced, complained, manual), filterable by scope, reason, source and address.", inputSchema: { type: "object", properties: { scope: S("account or app."), reason: S("Comma-separated reasons."), source: S("Comma-separated sources."), address: S("Address substring.") } } },
   { name: "list_alerts", description: "Open alerts (or all) with their text, scope, state and link.", inputSchema: { type: "object", properties: { state: S("open (default) or all.", { enum: ["open", "all"] }) } } },
+  { name: "search_audit", description: "The audit log, newest first: sign-ins (passkey, just-this-once, mode changes), agent connections and what they did, app/key changes, domain and suppression changes, settings and installer actions. Each entry has a plain label, the actor (you, an agent by name, the installer, an app key), the target, the detail and the IP. Filter by group, actor kind or exact actor, action, target and time. Paged with cursor.", inputSchema: { type: "object", properties: {
+    group: S("signin, agents, apps, domains or settings.", { enum: ["signin", "agents", "apps", "domains", "settings"] }), actor: S("owner, agent, installer, key, or an exact actor such as owner_token:<id>."), action: S("An exact action, e.g. passkey.login."), target: S("An exact target id."),
+    from: S("ISO time, inclusive lower bound."), to: S("ISO time, exclusive upper bound."), cursor: S("The previous page's next_cursor."), limit: { type: "integer", minimum: 1, maximum: 200, default: 50 } } } },
 ];
 
 export const OPERATE_TOOLS: readonly ToolDef[] = [
@@ -98,6 +102,7 @@ async function run(env: Env, t: OwnerTokenRow, name: string, args: Record<string
       return queryLog(env, { direction: direction as "out" | "in" | "rejected" | undefined, app: optStrList(args, "app"), domain: optStrList(args, "domain"), attempt: optStrList(args, "attempt", 10), recipient_outcome: optStrList(args, "recipient_outcome", 10), inbound_outcome: optStrList(args, "inbound_outcome", 10),
         from: optStr(args, "from") ?? null, to: optStr(args, "to") ?? null, q_type: qt as "recipient" | undefined, q: optStr(args, "q") ?? null, cursor: optStr(args, "cursor") ?? null, limit: optInt(args, "limit", 1, 200, 50) });
     }
+    case "search_audit": return searchAudit(env, { group: optStr(args, "group") ?? null, actor: optStr(args, "actor") ?? null, action: optStr(args, "action") ?? null, target: optStr(args, "target") ?? null, from: optStr(args, "from") ?? null, to: optStr(args, "to") ?? null, cursor: optStr(args, "cursor") ?? null, limit: optInt(args, "limit", 1, 200, 50) });
     case "get_email": return dashboardEmail(env, requireStr(args, "id"));
     case "get_inbound": return inboundDetail(env, requireStr(args, "id"));
     case "get_rejection": return rejectionDetail(env, requireStr(args, "id"));
@@ -199,7 +204,7 @@ export const mcpOwner = mcpServer<OwnerTokenRow>({
     }
   },
   serverInfo: (_t, env) => ({ name: "courier-owner", title: "Courier (owner)", version: env.COURIER_VERSION }),
-  instructions: (t, ctx) => `Operate the Courier install at ${ctx.ownHost} as its owner, through the connection "${t.name}" (${t.scope === "operate" ? "read and operate" : "read-only"}). Read tools mirror the dashboard: overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts.${t.scope === "operate" ? " Operate tools do what the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains (add_domain then run_domain_stage until done), receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Every write is audited to the owner. Tools that return a key or secret return it once: show it to the owner, never store it. Before a removal, archive or rotation, confirm with the owner; remove_domain and archive_app default to a plan." : " Writes need a connection with the operate scope."}`,
+  instructions: (t, ctx) => `Operate the Courier install at ${ctx.ownHost} as its owner, through the connection "${t.name}" (${t.scope === "operate" ? "read and operate" : "read-only"}). Read tools mirror the dashboard: overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, the audit log.${t.scope === "operate" ? " Operate tools do what the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains (add_domain then run_domain_stage until done), receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Every write is audited to the owner. Tools that return a key or secret return it once: show it to the owner, never store it. Before a removal, archive or rotation, confirm with the owner; remove_domain and archive_app default to a plan." : " Writes need a connection with the operate scope."}`,
   tools: (t) => (t.scope === "operate" ? [...READ_TOOLS, ...OPERATE_TOOLS] : READ_TOOLS),
   knownTools: () => [...READ_TOOLS, ...OPERATE_TOOLS],
   run: (env, t, name, args, ctx) => run(env, t, name, args, ctx.ip, ctx.ownHost),

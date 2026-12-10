@@ -81,9 +81,17 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .cur { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .top-right { display: flex; align-items: center; gap: 16px; }
-.who { display: flex; align-items: baseline; gap: 6px; line-height: 20px; white-space: nowrap; }
-.who span:first-child { font-size: 13px; }
+.top-right { min-width: 0; }
+.who { display: inline-flex; align-items: center; gap: 6px; line-height: 20px; white-space: nowrap; font-weight: 400; min-width: 0; color: var(--c-text); }
+.who .who-email { font-size: 13px; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .who .meta { font-size: 12px; }
+.who > svg:last-child { color: var(--c-text-meta); }
+.temp-chip .temp-short { display: none; }
+.acct-menu { width: 280px; padding: 4px; display: flex; flex-direction: column; }
+.acct-id { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--c-border); }
+.acct-email { font-weight: 600; overflow-wrap: anywhere; }
+.pop a.menuitem { text-decoration: none; }
+.pop .menuitem { gap: 8px; }
 .menu-btn { display: none; }
 .content { padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
 /* A rule removed in a staged edit, kept visible until Save. */
@@ -415,6 +423,7 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
   .menu-btn { display: inline-flex; }
   .top { padding: 0 16px; }
   .who .meta { display: none; }
+  .who .who-email { max-width: 180px; }
   .search-label { display: none; }
   .content { padding: 16px; gap: 16px; }
   .two-col, .three-col { grid-template-columns: minmax(0, 1fr); }
@@ -450,3 +459,20 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .fold { position: relative; }
 .fold.folded .codewrap { max-height: 220px; overflow: hidden; }
 .fold.folded::after { content: ""; position: absolute; left: 0; right: 0; bottom: 36px; height: 48px; background: linear-gradient(transparent, var(--c-surface-2)); pointer-events: none; }
+
+/* Phones: the account button keeps only its icon; the temporary chip keeps only the time it ends. */
+@media (max-width: 719px) {
+  .top-right { gap: 8px; }
+  .who .who-email { display: none; }
+  .temp-chip .temp-long { display: none; }
+  .temp-chip .temp-short { display: inline; }
+}
+
+/* Settings › Activity: the detail is folded; on narrow screens who and the IP move under the sentence. */
+.audit-detail pre { margin: 4px 0 0; padding: 8px; background: var(--c-surface-2); border-radius: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 640px; }
+.audit-detail summary { cursor: pointer; width: max-content; }
+.tbl td.audit-what { white-space: normal; overflow-wrap: anywhere; padding-top: 6px; padding-bottom: 6px; }
+.audit-groups { overflow-x: auto; max-width: 100%; }
+.audit-groups .seg > button { white-space: nowrap; }
+.narrow-only { display: none; }
+@media (max-width: 1023px) { .narrow-only { display: inline; } }

@@ -28,19 +28,37 @@ export const timing = { sendTimeoutMs: 15_000 };
 export interface SendDeps { fetchImpl?: FetchLike; ownHost?: string }
 export interface SendOutcome { status: number; body: Record<string, unknown>; headers?: Record<string, string> }
 
-interface Settings { kill_switch: number; db_size_bytes_last: number | null; retention_bodies_days: number }
+export interface Settings { kill_switch: number; db_size_bytes_last: number | null; retention_bodies_days: number }
 interface DomainRow { id: string; name: string; sending_state: string; sendable: number }
 type Field = "to" | "cc" | "bcc";
-interface Recipient { a: Addr; field: Field }
+export interface Recipient { a: Addr; field: Field }
 
 const SENDABLE = "d.removed_at IS NULL AND d.sending_state = 'verified' AND d.drop_suppressed = 1 AND d.drop_suppressed_confirmed_at IS NOT NULL";
 
-export async function sendEmail(env: Env, authed: Authed, req: Request, ip: string, deps: SendDeps = {}): Promise<SendOutcome> {
-  const { app, key } = authed;
-  const reject = async (status: number, name: string, message: string, detail?: string, headers?: Record<string, string>) => {
-    await recordRejection(env, { app_id: app.id, key_prefix: key.prefix, reason: name, detail: detail ?? message, ip });
+export type Reject = (status: number, name: string, message: string, detail?: string, headers?: Record<string, string>) => Promise<HttpError>;
+/** Records a pre-admission refusal (the Log's Rejected rows) and returns the error to throw. */
+export function rejecter(env: Env, authed: Authed, ip: string): Reject {
+  return async (status, name, message, detail, headers) => {
+    await recordRejection(env, { app_id: authed.app.id, key_prefix: authed.key.prefix, reason: name, detail: detail ?? message, ip });
     return new HttpError(status, name, message, headers);
   };
+}
+
+/** The idempotency row an email claims: from the header (24 h), or from its fingerprint (60 s, an accidental double POST). */
+export interface IdemPlan { key: string; ttl: number; header: string | null }
+
+/** Everything admission needs, decided before anything is charged or written (so a batch can check every email first). */
+export interface Prepared {
+  parsed: SendRequest; idem: IdemPlan; settings: Settings | null; domain: DomainRow;
+  unique: Recipient[]; suppressed: Set<string>; charged: Recipient[]; n: number; attachments: Attachment[]; sizeBytes: number;
+}
+
+/** A send refused by Cloudflare after admission: the attempt exists (state failed), so a batch can still return its id. */
+export class AdmittedError extends HttpError { attemptId!: string }
+const withAttempt = (e: HttpError, id: string) => Object.assign(new AdmittedError(e.statusCode, e.name, e.message, e.headers), { attemptId: id });
+
+export async function sendEmail(env: Env, authed: Authed, req: Request, ip: string, deps: SendDeps = {}): Promise<SendOutcome> {
+  const reject = rejecter(env, authed, ip);
 
   // Idempotency header first: a malformed one is a contract error whatever the body says.
   const idemHeader = req.headers.get("Idempotency-Key");
@@ -55,24 +73,48 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     throw await reject(400, "invalid_parameter", "The request body must be a JSON object.");
   }
 
+  const p = await prepareSend(env, authed, body, (parsed) => idemHeader !== null
+    ? { key: `k:${idemHeader}`, ttl: IDEM_HEADER_TTL_MS, header: idemHeader }
+    : { key: `fp:${parsed.fingerprint}`, ttl: IDEM_FINGERPRINT_TTL_MS, header: null }, reject, deps);
+  if ("replay" in p) return p.replay;
+  return admitAndSend(env, authed, p.ready, ip, reject, deps);
+}
+
+/**
+ * Parse and check one email: idempotency replay, admission gates, recipient restriction, suppressions, attachments, size.
+ * Throws the refusal (recorded as a rejection); charges nothing and writes no attempt.
+ */
+/** Lookups a batch shares across its emails (the settings row, each sender domain), so 100 emails do not read them 100 times. */
+export interface PrepareCache { settings?: Promise<Settings | null>; domains: Map<string, Promise<DomainRow | null>> }
+
+export async function prepareSend(env: Env, authed: Authed, body: Record<string, unknown>, idemFor: (parsed: SendRequest) => IdemPlan, reject: Reject, deps: SendDeps = {}, opts: { noAttachments?: boolean; cache?: PrepareCache } = {}): Promise<{ replay: SendOutcome } | { ready: Prepared }> {
+  const { app } = authed;
   let parsed: SendRequest;
   try { parsed = await parseSendRequest(body); } catch (e) {
     if (e instanceof HttpError) throw await reject(e.statusCode, e.name, e.message);
     throw e;
   }
+  if (opts.noAttachments && parsed.attachments.length) throw await reject(422, "validation_error", "attachments are not supported in a batch (as on Resend); send that email on its own.");
 
   // Idempotency pre-read comes first: a replay is a read and ignores later pauses, grant removals or the kill switch (rule 7).
   const now = nowIso();
-  const idemKey = idemHeader !== null ? `k:${idemHeader}` : `fp:${parsed.fingerprint}`;
-  const idemTtl = idemHeader !== null ? IDEM_HEADER_TTL_MS : IDEM_FINGERPRINT_TTL_MS;
-  const existing = await readIdem(env, app.id, idemKey, now);
-  if (existing) return replayOrConflict(env, existing, parsed.fingerprint);
+  const idem = idemFor(parsed);
+  const existing = await readIdem(env, app.id, idem.key, now);
+  if (existing) return { replay: await replayOrConflict(env, existing, parsed.fingerprint) };
 
   // Admission gates (rules 1, 2, 4, 15; §5). Checked here for the error, re-checked in SQL by Batch A against a later change.
-  const settings = await env.DB.prepare("SELECT kill_switch, db_size_bytes_last, retention_bodies_days FROM settings WHERE id = 1").first<Settings>();
-  const gate = await gateError(env, app, parsed.from.domain, settings);
+  const c = opts.cache;
+  const readSettings = () => env.DB.prepare("SELECT kill_switch, db_size_bytes_last, retention_bodies_days FROM settings WHERE id = 1").first<Settings>();
+  const settings = await (c ? (c.settings ??= readSettings()) : readSettings());
+  const load = (name: string) => {
+    if (!c) return loadDomain(env, app, name);
+    let d = c.domains.get(name);
+    if (!d) c.domains.set(name, (d = loadDomain(env, app, name)));
+    return d;
+  };
+  const gate = await gateError(env, app, parsed.from.domain, settings, load);
   if (gate) throw await reject(gate.statusCode, gate.name, gate.message, gate.detail);
-  const domain = gate === null ? await loadDomain(env, app, parsed.from.domain) : null;
+  const domain = gate === null ? await load(parsed.from.domain) : null;
   if (!domain) throw await reject(403, "forbidden_sender", `This app may not send from ${parsed.from.domain}.`, parsed.from.domain);
 
   // Recipient restriction (rule 4), then case-insensitive dedup across fields (first occurrence keeps its field).
@@ -103,6 +145,39 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
   }
   const sizeBytes = parsed.approx_bytes + attachments.reduce((s, a) => s + (a.path ? Math.ceil(a.size * 4 / 3) + 256 : 0), 0);
   if (sizeBytes > MAX_MESSAGE_BYTES) throw await reject(422, "validation_error", `message exceeds ${MAX_MESSAGE_BYTES} bytes including attachments.`);
+  return { ready: { parsed, idem, settings, domain, unique, suppressed, charged, n, attachments, sizeBytes } };
+}
+
+/** Admit a prepared email (Batch A), call Cloudflare, and record the outcome (Batch B or C). */
+export async function admitAndSend(env: Env, authed: Authed, p: Prepared, ip: string, reject: Reject, deps: SendDeps = {}): Promise<SendOutcome> {
+  const a = await admit(env, authed, p, ip, reject);
+  if ("replay" in a) return a.replay;
+  const { parsed, unique, suppressed, charged, n, attachments } = p;
+  return deliver(env, authed.app, p.settings, { id: a.admission.id, admitted: a.admission.admitted, parsed, attachments, unique, suppressed, charged, n, recipientIds: a.admission.recipientIds, idemKey: p.idem.key }, deps);
+}
+
+/** What Batch A decided: the attempt id, when, and the recipient rows it wrote. */
+export interface Admission { id: string; admitted: string; minute: string; recipientIds: Map<string, string> }
+
+/** The job a queued attempt waits with (send_jobs.payload_json): everything `deliver` needs that the attempt row does not hold. */
+interface Job { parsed: SendRequest; unique: Recipient[]; suppressed: string[]; n: number; idemKey: string; recipientIds: [string, string][] }
+
+/**
+ * Batch A. `queued`: the attempt is marked for the queue, its job row is written with it, and the idempotency row is finished
+ * at once with `{ id }` (a retry while it waits replays the id instead of a 409 "in flight").
+ */
+export const HELD = "held";
+/** A held attempt its own request is undoing (so a concurrent release cannot take it). Both sort after any ISO time. */
+export const HELD_UNDO = "held-undo";
+export const JOB_MAX_BYTES = 1_900_000; // under D1's 2 MB value limit
+/** An upper bound of the stored job's size: every recipient is counted again for `suppressed` and `recipientIds`. */
+export const jobBytes = (parsed: SendRequest, unique: Recipient[]) => new TextEncoder().encode(JSON.stringify({ parsed, unique, again: unique.map((u) => [u.a.norm, u.a.norm, "rc_00000000000000000000000000"]) })).length;
+
+export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, reject: Reject, opts: { queued?: boolean; held?: boolean } = {}): Promise<{ replay: SendOutcome } | { admission: Admission }> {
+  const { app, key } = authed;
+  const { parsed, domain, unique, suppressed, n, attachments, sizeBytes } = p;
+  const idemKey = p.idem.key, idemTtl = p.idem.ttl, idemHeader = p.idem.header;
+  const queued = !!opts.queued;
 
   // Batch A decides the idempotency race the pre-read could not see, charges, and writes the attempt behind the SQL gates.
   const admitted = nowIso();
@@ -114,12 +189,12 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
   const push = (name: string, s: D1PreparedStatement) => { idx[name] = stmts.length; stmts.push(s); };
 
   push("idem", env.DB.prepare(
-    `INSERT INTO idem (app_id, key, fingerprint, attempt_id, state, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, 'claimed', ?5, ?6)
-       ON CONFLICT (app_id, key) DO UPDATE SET fingerprint = excluded.fingerprint, attempt_id = excluded.attempt_id, state = 'claimed',
-         response_status = NULL, response_json = NULL, expires_at = excluded.expires_at, created_at = excluded.created_at
+    `INSERT INTO idem (app_id, key, fingerprint, attempt_id, state, response_status, response_json, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?7, ?8, ?9, ?5, ?6)
+       ON CONFLICT (app_id, key) DO UPDATE SET fingerprint = excluded.fingerprint, attempt_id = excluded.attempt_id, state = excluded.state,
+         response_status = excluded.response_status, response_json = excluded.response_json, expires_at = excluded.expires_at, created_at = excluded.created_at
        WHERE idem.expires_at <= excluded.created_at
        RETURNING key`,
-  ).bind(app.id, idemKey, parsed.fingerprint, id, plusMs(admitted, idemTtl), admitted));
+  ).bind(app.id, idemKey, parsed.fingerprint, id, plusMs(admitted, idemTtl), admitted, queued ? "done" : "claimed", queued ? 200 : null, queued ? JSON.stringify({ id }) : null));
   if (app.daily_budget_recipients !== null) {
     push("budget_row", env.DB.prepare("INSERT OR IGNORE INTO budgets (app_id, day, limit_recipients, used) VALUES (?1, ?2, ?3, 0)").bind(app.id, day, app.daily_budget_recipients));
     push("budget", env.DB.prepare("UPDATE budgets SET used = used + ?3 WHERE app_id = ?1 AND day = ?2 AND used + ?3 <= limit_recipients RETURNING used").bind(app.id, day, n));
@@ -132,15 +207,15 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
   // The attempt is written only if the gates still hold (app active and live, key live unless system app, which has none, kill switch off unless system, domain granted and sendable).
   push("attempt", env.DB.prepare(
     `INSERT INTO attempts (id, app_id, key_id, domain_id, idem_key, fingerprint, from_addr, from_name, reply_to, subject, recipient_count, charged, budget_day,
-       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19
+       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at, queued_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19, ?21
      WHERE EXISTS (SELECT 1 FROM apps a WHERE a.id = ?2 AND a.state = 'active' AND a.archived_at IS NULL)
        AND (?20 = 1 OR EXISTS (SELECT 1 FROM keys k WHERE k.id = ?3 AND k.app_id = ?2 AND (k.state = 'active' OR (k.state = 'grace' AND k.grace_until > ?19))))
        AND (?20 = 1 OR (SELECT kill_switch FROM settings WHERE id = 1) = 0)
        AND EXISTS (SELECT 1 FROM domains d WHERE d.id = ?4 AND ${SENDABLE} AND (?20 = 1 OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id = ?2 AND g.domain_id = d.id)))`,
   ).bind(id, app.id, app.is_system ? null : key.id, domain.id, idemHeader, parsed.fingerprint, parsed.from.address, parsed.from.name, parsed.reply_to ? fmt(parsed.reply_to) : null, parsed.subject,
     unique.length, n, app.daily_budget_recipients !== null ? day : null, sizeBytes, parsed.tags.length ? JSON.stringify(parsed.tags) : null,
-    Object.keys(parsed.headers).length ? JSON.stringify(parsed.headers) : null, attachmentsMeta.length ? JSON.stringify(attachmentsMeta) : null, ip, admitted, app.is_system ? 1 : 0));
+    Object.keys(parsed.headers).length ? JSON.stringify(parsed.headers) : null, attachmentsMeta.length ? JSON.stringify(attachmentsMeta) : null, ip, admitted, app.is_system ? 1 : 0, queued ? (opts.held ? HELD : admitted) : null));
   const recipientIds = new Map<string, string>();
   const recheck = plusMs(admitted, 2 * 60 * 60_000);
   // Multi-row VALUES (9 bound parameters per row, 10 rows = 90 ≤ 100; VALUES has no compound-select limit), written only with the attempt.
@@ -169,6 +244,13 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     push("hits", env.DB.prepare(`UPDATE suppressions SET last_hit_attempt_id = ?1 WHERE scope IN ('account', ?2) AND (expires_at IS NULL OR expires_at > ?3) AND misses < 2 AND address_norm IN (${marks}) AND EXISTS (SELECT 1 FROM attempts WHERE id = ?1)`).bind(id, domain.name, admitted, ...hits));
   }
 
+  if (queued) {
+    if (attachments.length) throw new Error("a queued send carries no attachments");
+    const job = JSON.stringify({ parsed, unique, suppressed: [...suppressed], n, idemKey, recipientIds: [...recipientIds] } satisfies Job);
+    if (new TextEncoder().encode(job).length > JOB_MAX_BYTES) throw await reject(422, "validation_error", "This email is too large to queue; send it on its own.");
+    push("job", env.DB.prepare("INSERT INTO send_jobs (attempt_id, payload_json, created_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM attempts WHERE id = ?1)").bind(id, job, admitted));
+  }
+
   const results = await env.DB.batch(stmts);
   const won = results[idx.idem].results.length === 1;
   const budgetOk = idx.budget === undefined || results[idx.budget].results.length === 1;
@@ -180,7 +262,7 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     await batchB(env, app.id, id, budgetOk ? n : 0, "idempotency_lost", { burstMinute: burstOk ? minute : null, ...(written ? {} : { day }) });
     const row = await readIdem(env, app.id, idemKey, nowIso());
     if (!row) throw new HttpError(409, "concurrent_idempotent_requests", "Another request with this Idempotency-Key ran at the same time and has finished. Retry to get its result.");
-    return replayOrConflict(env, row, parsed.fingerprint);
+    return { replay: await replayOrConflict(env, row, parsed.fingerprint) };
   }
   if (!written) {
     // A gate closed between the pre-check and Batch A (pause, revoke, kill switch, grant removal, domain drift). Undo and answer with the gate's error.
@@ -197,6 +279,18 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     throw new HttpError(429, "rate_limit_exceeded", `This app may send ${app.burst_per_minute} messages per minute. Nothing was sent.`, { "Retry-After": String(Math.max(1, 60 - new Date(admitted).getUTCSeconds())) });
   }
 
+  return { admission: { id, admitted, minute, recipientIds } };
+}
+
+/** An admitted email on its way to Cloudflare. */
+export interface DeliverCtx {
+  id: string; admitted: string; parsed: SendRequest; attachments: Attachment[]; unique: Recipient[]; suppressed: Set<string>; charged: Recipient[];
+  n: number; recipientIds: Map<string, string>; idemKey: string;
+}
+
+/** Call Cloudflare for an admitted email and record the outcome (Batch C, the refusal, or unknown). */
+export async function deliver(env: Env, app: Authed["app"], settings: Settings | null, ctx: DeliverCtx, deps: SendDeps = {}): Promise<SendOutcome> {
+  const { id, admitted, parsed, attachments, unique, suppressed, charged, n, recipientIds, idemKey } = ctx;
   // Call Cloudflare. Anything that is not a Cloudflare answer or a transport failure (no token, undecryptable token, KV error) undoes admission.
   const payload = buildPayload(parsed, attachments, id, app.name, charged);
   let outcome: { kind: "ok"; result: SendResult; status: number } | { kind: "refused"; e: CfError } | { kind: "unknown"; why: string; raw?: string };
@@ -277,7 +371,7 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
       ...failedDeliveries.map((d) => d.stmt),
     ]);
     await enqueueDeliveries(env, failedDeliveries.map((d) => d.id));
-    throw new HttpError(mapped.status, mapped.name, mapped.body.message, mapped.headers);
+    throw withAttempt(new HttpError(mapped.status, mapped.name, mapped.body.message, mapped.headers), id);
   }
 
   // Unknown (rule 8): honest 202, no retry, reconciliation owns it from here.
@@ -311,11 +405,11 @@ export function allowed(allow: string[], norm: string): boolean {
 
 interface GateError { statusCode: number; name: string; message: string; detail?: string }
 
-async function gateError(env: Env, app: Authed["app"], fromDomain: string, settings: Settings | null): Promise<GateError | null> {
+async function gateError(env: Env, app: Authed["app"], fromDomain: string, settings: Settings | null, load: (name: string) => Promise<DomainRow | null> = (n) => loadDomain(env, app, n)): Promise<GateError | null> {
   if (settings?.kill_switch && !app.is_system) return { statusCode: 503, name: "sending_disabled", message: "Sending is switched off by the owner. Nothing was sent." };
   if ((settings?.db_size_bytes_last ?? 0) >= STOP_SENDS_BYTES) return { statusCode: 503, name: "storage_full", message: "Courier's database is full. Nothing was sent until retention frees space." };
   if (app.state !== "active") return { statusCode: 403, name: "app_paused", message: `This app is paused${app.paused_reason ? ` (${app.paused_reason})` : ""}. Nothing was sent.` };
-  const d = await loadDomain(env, app, fromDomain);
+  const d = await load(fromDomain);
   if (!d) return { statusCode: 403, name: "forbidden_sender", message: `This app may not send from ${fromDomain}. Ask the owner to grant the domain.`, detail: fromDomain };
   if (!d.sendable) return { statusCode: 403, name: "forbidden_sender", message: `${fromDomain} is not ready for sending yet (${d.sending_state === "verified" ? "suppression handling not confirmed" : d.sending_state}).`, detail: fromDomain };
   return null;
@@ -347,7 +441,11 @@ async function replayOrConflict(env: Env, row: IdemRow, fingerprint: string): Pr
   }
   const stored = (row.response_json ? JSON.parse(row.response_json) : {}) as Record<string, unknown> & { statusCode?: number; name?: string; message?: string; headers?: Record<string, string> };
   const status = row.response_status ?? 200;
-  if (status >= 400) throw new HttpError(status, stored.name ?? "provider_error", stored.message ?? "Replayed error.", { ...(stored.headers ?? {}), ...headers });
+  if (status >= 400) {
+    const e = new HttpError(status, stored.name ?? "provider_error", stored.message ?? "Replayed error.", { ...(stored.headers ?? {}), ...headers });
+    // The attempt exists and failed after admission: a batch replay still answers with its id.
+    throw attempt?.state === "failed" && row.attempt_id ? withAttempt(e, row.attempt_id) : e;
+  }
   // An unknown attempt replays its current state (rule 7, deviation listed on the contract page).
   if (status === 202 && attempt && row.attempt_id) return fromAttemptState(row.attempt_id, attempt.state, headers);
   const { headers: _h, ...body } = stored;
@@ -357,14 +455,14 @@ async function replayOrConflict(env: Env, row: IdemRow, fingerprint: string): Pr
 function fromAttemptState(id: string, state: string, headers: Record<string, string>): SendOutcome {
   switch (state) {
     case "sent": case "partial": return { status: 200, body: { id }, headers };
-    case "failed": throw new HttpError(502, "provider_error", "The earlier request with this Idempotency-Key failed at Cloudflare.", headers);
+    case "failed": throw withAttempt(new HttpError(502, "provider_error", "The earlier request with this Idempotency-Key failed at Cloudflare.", headers), id);
     case "rejected": throw new HttpError(409, "idempotent_request_rejected", "The earlier request with this Idempotency-Key was not admitted. Use a new key.", headers);
     default: return { status: 202, body: { id, status: "unknown" }, headers };
   }
 }
 
 /** Batch B: refund exactly once what Batch A charged, mark the attempt rejected; release the claim and the burst slot when asked. */
-async function batchB(env: Env, appId: string, attemptIdv: string, n: number, reason: string, o: { idemKey?: string; burstMinute?: string | null; day?: string } = {}) {
+export async function batchB(env: Env, appId: string, attemptIdv: string, n: number, reason: string, o: { idemKey?: string; burstMinute?: string | null; day?: string } = {}) {
   const now = nowIso();
   const stmts = [
     // Exactly-once through the attempt's `refunded_at`; when the gate refused the attempt row itself (`o.day`), there is no row and this code path runs once.
@@ -376,6 +474,7 @@ async function batchB(env: Env, appId: string, attemptIdv: string, n: number, re
   ];
   if (o.burstMinute) stmts.push(env.DB.prepare("UPDATE bursts SET used = used - 1 WHERE app_id = ?1 AND minute = ?2 AND used > 0").bind(appId, o.burstMinute));
   if (o.idemKey) stmts.push(env.DB.prepare("DELETE FROM idem WHERE app_id = ?1 AND key = ?2 AND attempt_id = ?3").bind(appId, o.idemKey, attemptIdv));
+  stmts.push(env.DB.prepare("DELETE FROM send_jobs WHERE attempt_id = ?1").bind(attemptIdv));
   await env.DB.batch(stmts);
 }
 

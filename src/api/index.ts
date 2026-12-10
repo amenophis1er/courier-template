@@ -1,3 +1,4 @@
+import { sendBatch } from "../send/batch";
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { clientIp, notFound } from "../http";
@@ -35,6 +36,12 @@ api.get("/inbound/:id/attachments/:n", async (c) => {
 api.use("*", async (c, next) => {
   c.set("authed", await authenticateKey(c.env, c.req.header("Authorization"), clientIp(c)));
   await next();
+});
+
+// Resend's batch: up to 100 emails, strict or permissive validation, ids in request order.
+api.post("/emails/batch", async (c) => {
+  const out = await sendBatch(c.env, c.get("authed"), c.req.raw, clientIp(c), { ownHost: new URL(c.req.url).host });
+  return c.json(out.body, out.status as 200);
 });
 
 api.post("/emails", async (c) => {

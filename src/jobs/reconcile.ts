@@ -7,6 +7,7 @@ import { apply, evidenceFromEvent, type RecipientState, type RecipientStatus } f
 import { applyAttachedEvents } from "../events";
 import { enqueueDeliveries, notifyRecipient } from "../webhooks";
 import { newId } from "../ids";
+import { reconcileQueued } from "../send/queued";
 
 /**
  * Reconciliation (spec §6.3), due-work scheduling, no cursor:
@@ -32,7 +33,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
 
   // (a)
   const cutoff = plusMs(now, -ACCEPTED_GRACE_MS);
-  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND a.created_at < ?1 LIMIT 200").bind(cutoff)
+  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND ((a.queued_at IS NULL AND a.created_at < ?1) OR a.dispatched_at < ?1) LIMIT 200").bind(cutoff)
     .all<{ id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string ; rfc_message_id: string | null}>();
   for (const a of stuck.results) {
     const stmts = [
@@ -53,6 +54,9 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
     const r = await env.DB.batch(stmts);
     if (r[0].meta.changes === 1) { report.finished_attempts++; if (ids.length) await enqueueDeliveries(env, ids); }
   }
+
+  // (a') sends waiting for the queue: re-enqueued after 5 minutes, failed after an hour.
+  await reconcileQueued(env).catch((e) => console.warn("queued sends", e instanceof Error ? e.message : String(e)));
 
   // (c) before (b): attached orphans are evidence (b) need not fetch.
   const orphanMsgs = await env.DB.prepare("SELECT DISTINCT e.cf_message_id FROM events e JOIN attempts a ON a.cf_message_id = e.cf_message_id WHERE e.attempt_id IS NULL AND e.cf_message_id IS NOT NULL LIMIT 200").all<{ cf_message_id: string }>();

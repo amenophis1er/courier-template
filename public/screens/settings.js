@@ -8,7 +8,7 @@ import { chip } from "../ui/chip.js";
 import { panel, dl, codeBlock, copyId, tabs } from "../ui/bits.js";
 import { table, panelError, skeleton } from "../ui/table.js";
 import { relTime, absUtc, bytes, num, readable, safeHref, plural } from "../ui/format.js";
-import { field, numberWithUnit, input, toggle } from "../ui/forms.js";
+import { field, numberWithUnit, input, toggle, segmented } from "../ui/forms.js";
 import { confirm, formDialog, errorBox, openDialog, errorDialog, keyReveal } from "../ui/dialog.js";
 import { select } from "../ui/forms.js";
 import { refreshBanners } from "../app.js";
@@ -329,15 +329,75 @@ export async function render(ctx) {
     const agents = panel({ title: "Agents (MCP)", id: "agents", right: [newTok], body: html`<div class="stack"><p class="text-2">An agent operates Courier through <span class="mono">POST ${origin}/mcp/owner</span>: the dashboard as tools (overview, log, messages, apps, domains, suppressions, alerts) and, with the operate scope, what its forms do (pause/resume, suppressions, replays, alerts, domains and their onboarding, rules, apps, keys, webhooks, archive). It never gets the Cloudflare token, an app key or the dashboard itself; every operate action is audited to you.</p><p class="help">This server does not send mail. An agent that should send uses an app's key on the app server, <span class="mono">POST ${origin}/mcp</span>, scoped to that app: see the Keys tab of the app.</p>${otT.el}<div class="stack-sm"><span class="l" style="font-weight: 600">Connect a client</span>${picker}${snippets}</div></div>` });
     return agents;
   };
-  const TABS = [["account", "Account"], ["data", "Data"], ["agents", "Agents"], ["system", "System"]];
+  const activityPanel = () => {
+    // Activity: the audit log, read-only. Sign-ins, agents and every change, newest first.
+    const GROUPS = [{ value: "", label: "All" }, { value: "signin", label: "Sign-ins" }, { value: "agents", label: "Agents" }, { value: "apps", label: "Apps and keys" }, { value: "domains", label: "Domains" }, { value: "settings", label: "Settings" }];
+    let group = "", cursor = null, loaded = 0, gen = 0; // gen: a reply for an older filter is dropped
+    const t = table({ dense: true, columns: [{ label: "When", width: "120px" }, { label: "What" }, { label: "Who", narrowHide: true }, { label: "IP", narrowHide: true }], caption: "Activity",
+      empty: { text: "Nothing recorded yet." }, emptyFiltered: { onClear: () => seg.querySelector("button")?.click() }, // "All", through the control's own change
+      renderRow: (e) => {
+        const facts = summary(e.detail);
+        const tr = html`<tr><td><span class="meta" title="${absUtc(e.at)}">${relTime(e.at)}</span></td><td class="audit-what"><div class="col" style="gap: 2px; min-width: 0"><span>${e.label}${subject(e.detail) || e.target_name ? html`<b>${" " + (subject(e.detail) || e.target_name)}</b>` : ""}</span>${facts ? html`<span class="meta">${facts}</span>` : ""}<span class="meta narrow-only">${e.actor_name}${e.ip ? ` · ${e.ip}` : ""}</span>${hasDetail(e) ? html`<details class="audit-detail"><summary class="meta">Details</summary><pre class="mono">${JSON.stringify({ action: e.action, target: e.target ?? undefined, actor: e.actor, detail: e.detail ?? undefined }, null, 2)}</pre></details>` : ""}</div></td><td class="narrow-hide">${e.actor_name}</td><td class="narrow-hide"><span class="meta mono">${e.ip ?? "—"}</span></td></tr>`;
+        return tr;
+      } });
+    const seg = segmented({ ariaLabel: "Show", radio: false, value: group, options: GROUPS, onChange: (v) => { group = v; load(); } });
+    const qs = () => { const p = new URLSearchParams({ limit: "50" }); if (group) p.set("group", group); if (cursor) p.set("cursor", cursor); return p.toString(); };
+    const foot = () => t.setFooter({ loaded, more: !!cursor, label: cursor ? `${loaded} shown` : `${loaded} total`, onMore: more });
+    async function load() {
+      const my = ++gen;
+      cursor = null; loaded = 0; t.setLoading(5);
+      try {
+        const { data: d } = await get(`/api/audit?${qs()}`);
+        if (my !== gen) return;
+        loaded = d.entries.length; cursor = d.next_cursor; t.setRows(d.entries, { filtered: !!group }); if (loaded) foot();
+      } catch (e) { if (my === gen) t.setError(e, load); }
+    }
+    async function more() {
+      const my = gen;
+      t.setFooter({ loaded, loadingMore: true });
+      try {
+        const { data: d } = await get(`/api/audit?${qs()}`);
+        if (my !== gen) return;
+        loaded += d.entries.length; cursor = d.next_cursor; t.appendRows(d.entries); foot();
+      } catch (e) { if (my === gen) { foot(); errorDialog(e); } }
+    }
+    load();
+    return panel({ title: "Activity", id: "activity", body: html`<div class="stack"><p class="help">What happened on this Courier, newest first: sign-ins, agents and what they did, and every change to apps, keys, domains and settings. Kept for a year.</p><div class="audit-groups">${seg}</div>${t.el}</div>` });
+  };
+  const TABS = [["account", "Account"], ["data", "Data"], ["agents", "Agents"], ["activity", "Activity"], ["system", "System"]];
   const tab = TABS.some((t) => t[0] === ctx.params.tab) ? ctx.params.tab : "account";
-  const sections = { account: [ownerPanel, passkeysPanel, tokenPanel, killPanel], data: [retentionPanel, alertsPanel], agents: [agentsPanel], system: [diagPanel, aboutPanel, uninstallPanel] };
+  const sections = { account: [ownerPanel, passkeysPanel, tokenPanel, killPanel], data: [retentionPanel, alertsPanel], agents: [agentsPanel], activity: [activityPanel], system: [diagPanel, aboutPanel, uninstallPanel] };
   const content = html`<div class="stack"></div>`;
   page.append(tabs(TABS.map(([k, l]) => ({ key: k, label: l, href: `/app/settings${k === "account" ? "" : "/" + k}` })), tab, "Settings sections", content), content);
   // Only the shown tab is built, so the other tabs' requests (alerts, jobs, tokens) are not made.
   content.append(...sections[tab].map((build) => build()));
   if (location.hash) setTimeout(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" }), 0);
   return page;
+}
+
+/** What an audit entry is about, by name: the app, domain or passkey the detail names. */
+const SUBJECT_KEYS = ["name", "app", "domain", "address", "client"];
+function subject(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d)) return "";
+  for (const k of SUBJECT_KEYS) if (typeof d[k] === "string" && d[k] && d[k].length <= 80) return d[k];
+  return "";
+}
+const hasDetail = (e) => !!e.target || (e.detail && typeof e.detail === "object" && Object.keys(e.detail).length > 0);
+
+/** The other facts of an audit detail worth a line: short scalar values, at most four. */
+function summary(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d)) return "";
+  const parts = [];
+  const shown = subject(d);
+  for (const [k, v] of Object.entries(d)) {
+    if (SUBJECT_KEYS.includes(k) && v === shown) continue;
+    if (v === null || v === undefined || typeof v === "object") continue;
+    const s = String(v);
+    if (s.length > 60) continue;
+    parts.push(`${readable(k)}: ${s}`);
+    if (parts.length === 4) break;
+  }
+  return parts.join(" · ");
 }
 
 function tokenBody(t) {

@@ -25,7 +25,8 @@ export type JobMessage =
   | { kind: "webhook.deliver"; delivery_id: string }
   | { kind: "inbound.webhook"; delivery_id: string }
   | { kind: "domain.probe"; domain_id: string; try: number }
-  | { kind: "token.test" };
+  | { kind: "token.test" }
+  | { kind: "email.send"; attempt_id: string };
 
 /** Shape of an Email Sending event as delivered by an event subscription (spec §6.1). */
 export interface EmailEventMessage {

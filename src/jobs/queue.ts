@@ -5,6 +5,7 @@ import { handleEvent, deadLetterStatement } from "../events";
 import { deliverWebhook } from "../webhooks";
 import { runProbe, continueAfterProbe } from "../domains";
 import { HttpError } from "../http";
+import { dispatchQueued } from "../send/queued";
 
 /**
  * Queue entry point. Consumers: courier-events (Email Sending events, §6.1), courier-jobs (webhooks, probes, token tests),
@@ -56,6 +57,11 @@ export async function onJob(m: Message<JobMessage>, env: Env, queueName = "couri
       case "webhook.deliver":
       case "inbound.webhook":
         await deliverWebhook(env, b.delivery_id, await publicHost(env));
+        m.ack();
+        return;
+      case "email.send":
+        // At most once (the claim in dispatchQueued); whatever happens it is recorded on the attempt, so the message is done.
+        await dispatchQueued(env, b.attempt_id);
         m.ack();
         return;
       case "domain.probe": {

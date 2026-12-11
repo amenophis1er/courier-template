@@ -187,6 +187,9 @@ export async function applyAttachedEvents(env: Env, attemptId: string): Promise<
 
 /** Dead-letter row for a message the consumer refuses (malformed), acked rather than retried. */
 export function deadLetterStatement(env: Env, queue: string, body: unknown, error: string) {
-  return env.DB.prepare("INSERT INTO dead_letters (id, queue, app_id, body_json, error, received_at) VALUES (?1, ?2, NULL, ?3, ?4, ?5)")
-    .bind(newId("dl"), queue, JSON.stringify(body ?? null).slice(0, 65536), error.slice(0, 1024), nowIso());
+  // The app the message was for, when it names one (a webhook delivery does), so Diagnostics can say whose it was.
+  const raw = (body as { app_id?: unknown } | null)?.app_id;
+  const appId = typeof raw === "string" && raw.length <= 64 ? raw : null;
+  return env.DB.prepare("INSERT INTO dead_letters (id, queue, app_id, body_json, error, received_at) VALUES (?1, ?2, ?6, ?3, ?4, ?5)")
+    .bind(newId("dl"), queue, JSON.stringify(body ?? null).slice(0, 65536), error.slice(0, 1024), nowIso(), appId);
 }

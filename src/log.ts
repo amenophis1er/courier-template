@@ -11,11 +11,16 @@ export interface LogFilter {
   direction?: "out" | "in" | "rejected" | null; app?: string[]; domain?: string[]; attempt?: string[]; recipient_outcome?: string[]; inbound_outcome?: string[];
   from?: string | null; to?: string | null;
   /** Internal (the Overview): leave out the drop-suppressed probes, whose refusals while Cloudflare applies the setting are expected. */
-  no_probes?: boolean; q_type?: "recipient" | "sender" | "courier_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
+  no_probes?: boolean;
+  /** `only` sandbox emails (sent with a test key; nothing else), or `hide` them. */
+  sandbox?: "only" | "hide" | null;
+  q_type?: "recipient" | "sender" | "courier_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
 }
 export interface LogRow {
   id: string; kind: "email" | "inbound" | "rejection"; at: string; direction: "out" | "in" | "rejected"; app: string | null; app_id: string | null; domain_id: string | null;
-  recipient: string | null; recipients: number; sender: string | null; subject: string | null; state: [string, string]; attempt_state: string | null; summary: string;
+  recipient: string | null; recipients: number; sender: string | null; subject: string | null; state: [string, string]; attempt_state: string | null; summary: string; scheduled_at?: string;
+  /** sent with a test key, so never sent. */
+  sandbox?: boolean;
   /** Inbound rows: the receiving domain's name (they have no app). */
   domain?: string | null;
   /** Email rows: recipients delivered, and those that failed for good (hard bounce, failed, rejected, suppressed),
@@ -46,14 +51,15 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
   checkSet(f.attempt, ATTEMPT_STATES, "attempt"); checkSet(f.recipient_outcome, RECIPIENT_STATES, "recipient_outcome"); checkSet(f.inbound_outcome, INBOUND_OUTCOMES, "inbound_outcome");
   if ((f.app?.length ?? 0) > MAX_LIST) throw new HttpError(400, "invalid_parameter", `app takes at most ${MAX_LIST} values.`);
   if ((f.domain?.length ?? 0) > MAX_LIST) throw new HttpError(400, "invalid_parameter", `domain takes at most ${MAX_LIST} values.`);
+  if (f.sandbox && f.sandbox !== "only" && f.sandbox !== "hide") throw new HttpError(400, "invalid_parameter", "sandbox is only or hide.");
   // A filter that only one row kind can satisfy excludes the other kinds (04 §3): the API answers the same whatever the UI disables.
   const wantsEmail = !!(f.attempt?.length || f.recipient_outcome?.length);
   const wantsInbound = !!f.inbound_outcome?.length;
   const appNone = f.app?.includes(APP_NONE) ?? false;
   const appIds = (f.app ?? []).filter((a) => a !== APP_NONE);
   const includeEmail = !wantsInbound && !(appNone && !appIds.length);
-  const includeInbound = !wantsEmail && !f.app?.length;
-  const includeRejections = !wantsInbound && !f.domain?.length && !f.recipient_outcome?.length && (!f.attempt?.length || f.attempt.includes("rejected"));
+  const includeInbound = !wantsEmail && !f.app?.length && f.sandbox !== "only";
+  const includeRejections = f.sandbox !== "only" && !wantsInbound && !f.domain?.length && !f.recipient_outcome?.length && (!f.attempt?.length || f.attempt.includes("rejected"));
   const from = isoOrNull(f.from, "from");
   let to = isoOrNull(f.to, "to");
   const q = f.q?.trim() || null;
@@ -79,6 +85,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     if (f.domain?.length) w.push(inList("a.domain_id", f.domain));
     if (f.attempt?.length) w.push(inList("a.state", f.attempt));
     if (f.no_probes) w.push("coalesce(a.request_ip, '') <> 'probe'");
+    if (f.sandbox) w.push(f.sandbox === "only" ? "a.sandbox = 1" : "a.sandbox = 0");
     if (f.recipient_outcome?.length) {
       const statuses = f.recipient_outcome.filter((v) => v !== "awaiting" && v !== "stale");
       const preds = [statuses.length ? inList("r.status", statuses) : null, f.recipient_outcome.includes("awaiting") ? "r.terminal = 0" : null, f.recipient_outcome.includes("stale") ? "r.stale = 1" : null].filter(Boolean);
@@ -95,7 +102,9 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
       (SELECT r.address FROM recipients r WHERE r.attempt_id = a.id AND r.field = 'to' ORDER BY r.rowid LIMIT 1) AS recipient, a.recipient_count AS recipients,
       a.from_addr AS sender, a.subject, a.state AS attempt_state, a.reason, a.cf_error_code,
       (SELECT group_concat(r.status || ':' || r.n, ',') FROM (SELECT status, count(*) AS n FROM recipients WHERE attempt_id = a.id GROUP BY status ORDER BY n DESC) r) AS mix,
-      NULL AS outcome, NULL AS key_prefix
+      NULL AS outcome, NULL AS key_prefix,
+      CASE WHEN a.canceled_at IS NOT NULL THEN 'canceled' WHEN a.scheduled_at IS NOT NULL AND a.state = 'accepted' AND a.dispatched_at IS NULL THEN a.scheduled_at END AS sched,
+      a.sandbox
       FROM attempts a JOIN apps p ON p.id = a.app_id WHERE ${w.join(" AND ")}`);
   }
   if ((!dir || dir === "in") && includeInbound) {
@@ -111,7 +120,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
       else w.push(`i.subject >= ${p(q)} AND i.subject < ${p(q + "￿")}`);
     }
     parts.push(`SELECT i.id, 'inbound' AS kind, i.created_at AS at, 'in' AS direction, NULL AS app, NULL AS app_id, i.domain_id, i.envelope_to AS recipient, 1 AS recipients,
-      i.envelope_from AS sender, i.subject, NULL AS attempt_state, i.reason, NULL AS cf_error_code, NULL AS mix, COALESCE(i.outcome, CASE WHEN i.stage = 'done' THEN 'unknown' ELSE 'received' END) AS outcome, NULL AS key_prefix
+      i.envelope_from AS sender, i.subject, NULL AS attempt_state, i.reason, NULL AS cf_error_code, NULL AS mix, COALESCE(i.outcome, CASE WHEN i.stage = 'done' THEN 'unknown' ELSE 'received' END) AS outcome, NULL AS key_prefix, NULL AS sched, 0 AS sandbox
       FROM inbound i WHERE ${w.join(" AND ")}`);
   }
   if ((!dir || dir === "rejected") && includeRejections && (!q || qType === "courier_id")) {
@@ -123,7 +132,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     else if (appNone) w.push("j.app_id IS NULL");
     if (q) w.push(`j.id = ${p(q)}`);
     parts.push(`SELECT j.id, 'rejection' AS kind, j.created_at AS at, 'rejected' AS direction, p.name AS app, j.app_id, NULL AS domain_id, NULL AS recipient, 0 AS recipients,
-      NULL AS sender, NULL AS subject, 'rejected' AS attempt_state, j.reason, NULL AS cf_error_code, NULL AS mix, NULL AS outcome, j.key_prefix
+      NULL AS sender, NULL AS subject, 'rejected' AS attempt_state, j.reason, NULL AS cf_error_code, NULL AS mix, NULL AS outcome, j.key_prefix, NULL AS sched, 0 AS sandbox
       FROM rejections j LEFT JOIN apps p ON p.id = j.app_id WHERE ${w.join(" AND ")}`);
   }
   if (binds.length > 100) throw new HttpError(400, "invalid_parameter", "Too many filter values for one query.");
@@ -140,7 +149,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
   return { rows, next_cursor: r.results.length > limit && last ? encodeCursor(last.at, last.id) : null, as_of: new Date().toISOString() };
 }
 
-interface RawRow { id: string; kind: LogRow["kind"]; at: string; direction: LogRow["direction"]; app: string | null; app_id: string | null; domain_id: string | null; recipient: string | null; recipients: number; sender: string | null; subject: string | null; attempt_state: string | null; reason: string | null; cf_error_code: string | null; mix: string | null; outcome: string | null; key_prefix: string | null }
+interface RawRow { id: string; kind: LogRow["kind"]; at: string; direction: LogRow["direction"]; app: string | null; app_id: string | null; domain_id: string | null; recipient: string | null; recipients: number; sender: string | null; subject: string | null; attempt_state: string | null; reason: string | null; cf_error_code: string | null; mix: string | null; outcome: string | null; key_prefix: string | null; sched?: string | null; sandbox?: number | null }
 
 function guessType(q: string): NonNullable<LogFilter["q_type"]> {
   if (/^(em|in|rj)_[0-9A-Z]{26}$/.test(q)) return "courier_id";
@@ -150,9 +159,12 @@ function guessType(q: string): NonNullable<LogFilter["q_type"]> {
 }
 
 function toRow(r: RawRow): LogRow {
-  const base = { id: r.id, kind: r.kind, at: r.at, direction: r.direction, app: r.app, app_id: r.app_id, domain_id: r.domain_id, recipient: r.recipient, recipients: r.recipients, sender: r.sender, subject: r.subject, attempt_state: r.attempt_state };
+  const base = { id: r.id, kind: r.kind, at: r.at, direction: r.direction, app: r.app, app_id: r.app_id, domain_id: r.domain_id, recipient: r.recipient, recipients: r.recipients, sender: r.sender, subject: r.subject, attempt_state: r.attempt_state, ...(r.sandbox ? { sandbox: true } : {}) };
   if (r.kind === "inbound") return { ...base, state: ["inbound", r.outcome ?? "unknown"], summary: r.reason ?? r.outcome ?? "" };
   if (r.kind === "rejection") return { ...base, state: ["attempt", "rejected"], summary: r.reason ?? "" };
+  // Scheduled sends: waiting for their time, or canceled before it.
+  if (r.sched === "canceled") return { ...base, state: ["attempt", "canceled"], summary: "canceled before it was sent" };
+  if (r.sched) return { ...base, state: ["attempt", "scheduled"], summary: `scheduled for ${r.sched.slice(0, 16).replace("T", " ")} UTC`, scheduled_at: r.sched };
   const mix = (r.mix ?? "").split(",").filter(Boolean).map((s) => { const i = s.lastIndexOf(":"); return [s.slice(0, i), Number(s.slice(i + 1))] as [string, number]; });
   const top = mix.reduce<[string, number] | null>((best, m) => (!best || (RANK[m[0] as RecipientStatus] ?? 0) > (RANK[best[0] as RecipientStatus] ?? 0) ? m : best), null);
   const state: [string, string] = r.attempt_state === "failed" || r.attempt_state === "rejected" || r.attempt_state === "unknown" || !top ? ["attempt", r.attempt_state ?? "accepted"] : ["recipient", top[0]];
@@ -163,7 +175,7 @@ function toRow(r: RawRow): LogRow {
 
 /* ---------- detail ---------- */
 
-export interface AttemptRow { id: string; app_id: string; key_id: string | null; domain_id: string | null; idem_key: string | null; from_addr: string; from_name: string | null; reply_to: string | null; subject: string; recipient_count: number; charged: number; size_bytes: number | null; tags_json: string | null; headers_json: string | null; attachments_json: string | null; body_r2_key: string | null; body_expires_at: string | null; state: string; reason: string | null; cf_message_id: string | null; rfc_message_id: string | null; cf_error_code: string | null; cf_error_text: string | null; response_status: number | null; response_json: string | null; request_ip: string | null; finished_at: string | null; created_at: string }
+export interface AttemptRow { sandbox?: number; id: string; app_id: string; key_id: string | null; domain_id: string | null; idem_key: string | null; from_addr: string; from_name: string | null; reply_to: string | null; subject: string; recipient_count: number; charged: number; size_bytes: number | null; tags_json: string | null; headers_json: string | null; attachments_json: string | null; body_r2_key: string | null; body_expires_at: string | null; state: string; reason: string | null; cf_message_id: string | null; rfc_message_id: string | null; cf_error_code: string | null; cf_error_text: string | null; response_status: number | null; response_json: string | null; request_ip: string | null; finished_at: string | null; created_at: string; scheduled_at?: string | null; canceled_at?: string | null; dispatched_at?: string | null }
 export interface RecipientRow { id: string; address: string; address_norm: string; field: "to" | "cc" | "bcc"; status: RecipientStatus; terminal: number; stale: number; rank: number; last_event_at: string | null; reason: string | null; provider: string | null; delivery_ms: number | null; next_check_at: string | null }
 interface EventRow { id: string; type: string; terminal: number | null; payload_json: string | null; payload_truncated: number; event_at: string; received_at: string; recipient_id: string | null; recipient_norm: string | null }
 
@@ -178,6 +190,13 @@ export async function loadAttempt(env: Env, id: string, appId?: string) {
 }
 
 const LAST_EVENT: Record<RecipientStatus, string | null> = { accepted: null, sent: "sent", deferred: "delivery_delayed", delivered: "delivered", bounced_soft: "bounced", bounced_hard: "bounced", complained: "complained", failed: "failed", rejected: "failed", suppressed: "failed", unknown: "unknown" };
+
+/** A scheduled email reads `scheduled` until it leaves, and `canceled` once canceled, as on Resend. */
+export function scheduledEvent(a: Pick<AttemptRow, "state" | "scheduled_at" | "canceled_at" | "dispatched_at">): string | null {
+  if (a.canceled_at) return "canceled";
+  if (a.scheduled_at && a.state === "accepted" && !a.dispatched_at) return "scheduled";
+  return null;
+}
 
 /** §5.2: highest rank across recipients, ties by the most recent last_event_at. */
 export function lastEvent<T extends Pick<RecipientRow, "status" | "rank" | "last_event_at">>(recipients: T[]): string | null {
@@ -209,7 +228,7 @@ export async function publicEmail(env: Env, id: string, appId: string) {
   const field = (f: string) => recipients.filter((r) => r.field === f).map((r) => r.address);
   return {
     object: "email", id: a.id, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, to: field("to"), cc: field("cc"), bcc: field("bcc"), reply_to: a.reply_to ? [a.reply_to] : null,
-    subject: a.subject, html: body.html, text: body.text, created_at: a.created_at, last_event: lastEvent(recipients), scheduled_at: null,
+    subject: a.subject, html: body.html, text: body.text, created_at: a.created_at, last_event: scheduledEvent(a) ?? lastEvent(recipients), scheduled_at: a.scheduled_at ?? null, ...(a.sandbox ? { sandbox: true } : {}),
     courier: { status: a.state, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, reason: a.reason, recipients: recipients.map((r) => ({ address: r.address, field: r.field, status: r.status, terminal: !!r.terminal, stale: !!r.stale, reason: r.reason, last_event_at: r.last_event_at })) },
   };
 }
@@ -248,7 +267,7 @@ export async function dashboardEmail(env: Env, id: string) {
     email: { id: a.id, app: app ? { id: app.id, name: app.name } : { id: a.app_id, name: null }, subject: a.subject, created_at: a.created_at, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, reply_to: a.reply_to,
       tags: Object.fromEntries(tags.map((t) => [t.name, t.value])), attachments: parse<{ filename: string; size?: number }[]>(a.attachments_json, []).map((x) => ({ name: x.filename, size: x.size ?? null })),
       size_bytes: a.size_bytes, request_ip: a.request_ip, key_prefix: key?.prefix ?? null, idempotency_key: a.idem_key, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, headers: parse<Record<string, string>>(a.headers_json, {}) },
-    attempt: { state: a.state, created_at: a.created_at, finished_at: a.finished_at, cf_status: a.response_status, cf_error_code: a.cf_error_code, cf_error_text: a.cf_error_text, reason: a.reason, charged: a.charged },
+    attempt: { state: a.state, sandbox: !!a.sandbox, scheduled: scheduledEvent(a), scheduled_at: a.scheduled_at ?? null, canceled_at: a.canceled_at ?? null, created_at: a.created_at, finished_at: a.finished_at, cf_status: a.response_status, cf_error_code: a.cf_error_code, cf_error_text: a.cf_error_text, reason: a.reason, charged: a.charged },
     recipients: recipients.map((r) => ({
       id: r.id, address: r.address, field: r.field, status: r.status, reason: r.reason, last_event_at: r.last_event_at, terminal: !!r.terminal, stale: !!r.stale, next_check_at: r.terminal ? null : r.next_check_at, provider: r.provider, delivery_ms: r.delivery_ms,
       // 04 §7: "submitted" means Cloudflare's response named the recipient as queued or delivered; everything else is not a submission.

@@ -8,6 +8,9 @@ import { applyAttachedEvents } from "../events";
 import { enqueueDeliveries, notifyRecipient } from "../webhooks";
 import { newId } from "../ids";
 import { reconcileQueued } from "../send/queued";
+import { sandboxMessageId } from "../send/send";
+import { RANK } from "../send/apply";
+import { adoptUnownedInbound } from "../inbound";
 
 /**
  * Reconciliation (spec §6.3), due-work scheduling, no cursor:
@@ -33,7 +36,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
 
   // (a)
   const cutoff = plusMs(now, -ACCEPTED_GRACE_MS);
-  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND ((a.queued_at IS NULL AND a.created_at < ?1) OR a.dispatched_at < ?1) LIMIT 200").bind(cutoff)
+  const stuck = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, a.rfc_message_id, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND a.sandbox = 0 AND ((a.queued_at IS NULL AND a.created_at < ?1) OR a.dispatched_at < ?1) LIMIT 200").bind(cutoff)
     .all<{ id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string ; rfc_message_id: string | null}>();
   for (const a of stuck.results) {
     const stmts = [
@@ -55,8 +58,37 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
     if (r[0].meta.changes === 1) { report.finished_attempts++; if (ids.length) await enqueueDeliveries(env, ids); }
   }
 
+  // (a-sandbox) a sandbox send interrupted before its outcome was written: nothing went to Cloudflare, so it is
+  // finished as it would have been (every accepted recipient delivered), never marked unknown or looked up in analytics.
+  const stuckSandbox = await env.DB.prepare("SELECT a.id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at, p.webhook_url, p.webhook_state FROM attempts a JOIN apps p ON p.id = a.app_id WHERE a.state = 'accepted' AND a.sandbox = 1 AND ((a.queued_at IS NULL AND a.created_at < ?1) OR a.dispatched_at < ?1) LIMIT 200").bind(cutoff)
+    .all<{ id: string; app_id: string; from_addr: string; from_name: string | null; subject: string; created_at: string; webhook_url: string | null; webhook_state: string }>();
+  for (const a of stuckSandbox.results) {
+    const mid = sandboxMessageId(a.id);
+    const recs = (await env.DB.prepare("SELECT id, address, field, status FROM recipients WHERE attempt_id = ?1 ORDER BY rowid").bind(a.id).all<{ id: string; address: string; field: string; status: string }>()).results;
+    // As deliver() would have finished it: `partial` when a recipient was suppressed before sending, else `sent`.
+    const state = recs.some((r) => r.status === "suppressed") ? "partial" : "sent";
+    const stmts = [
+      env.DB.prepare("UPDATE attempts SET state = ?4, cf_message_id = COALESCE(cf_message_id, ?2), rfc_message_id = COALESCE(rfc_message_id, ?2), finished_at = COALESCE(finished_at, ?3), updated_at = ?3 WHERE id = ?1 AND state = 'accepted' AND sandbox = 1").bind(a.id, mid, now, state),
+      env.DB.prepare("UPDATE recipients SET status = 'delivered', terminal = 1, rank = ?3, reason = NULL, last_event_at = ?2, next_check_at = NULL, updated_at = ?2 WHERE attempt_id = ?1 AND status = 'accepted' AND EXISTS (SELECT 1 FROM attempts WHERE id = ?1 AND state = ?4)").bind(a.id, now, RANK.delivered, state),
+      env.DB.prepare("UPDATE idem SET state = 'done', response_status = 200, response_json = ?3 WHERE app_id = ?1 AND attempt_id = ?2 AND state = 'claimed'").bind(a.app_id, a.id, JSON.stringify({ id: a.id, message_id: mid })),
+    ];
+    // The app's webhook hears email.delivered as it would have: one row per recipient, guarded on that recipient's write.
+    const ids: string[] = [];
+    if (a.webhook_url && a.webhook_state !== "off") {
+      const to = recs.filter((r) => r.field === "to").map((r) => r.address);
+      for (const r of recs.filter((x) => x.status === "accepted")) {
+        const d = notifyRecipient(env, { ...a, rfc_message_id: mid }, to, r, { status: "delivered", terminal: true, reason: null, last_event_at: now }, now);
+        stmts.push(d.stmt); ids.push(d.id);
+      }
+    }
+    const res = await env.DB.batch(stmts);
+    if (res[0].meta.changes === 1) { report.finished_attempts++; if (ids.length) await enqueueDeliveries(env, ids); }
+  }
+
   // (a') sends waiting for the queue: re-enqueued after 5 minutes, failed after an hour.
   await reconcileQueued(env).catch((e) => console.warn("queued sends", e instanceof Error ? e.message : String(e)));
+  // (a'') inbound mail an older Worker finished during an upgrade, given its app.
+  await adoptUnownedInbound(env).catch((e) => console.warn("unowned inbound", e instanceof Error ? e.message : String(e)));
 
   // (c) before (b): attached orphans are evidence (b) need not fetch.
   const orphanMsgs = await env.DB.prepare("SELECT DISTINCT e.cf_message_id FROM events e JOIN attempts a ON a.cf_message_id = e.cf_message_id WHERE e.attempt_id IS NULL AND e.cf_message_id IS NOT NULL LIMIT 200").all<{ cf_message_id: string }>();
@@ -80,7 +112,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
     `SELECT r.id, r.attempt_id, r.address, r.address_norm, r.status, r.terminal, r.rank, r.last_event_at, r.stale, r.reason, r.next_check_at, r.created_at,
             a.cf_message_id, a.rfc_message_id, a.app_id, a.from_addr, a.from_name, a.subject, a.created_at AS attempt_created_at, p.webhook_url, p.webhook_state
      FROM recipients r JOIN attempts a ON a.id = r.attempt_id JOIN apps p ON p.id = a.app_id
-     WHERE r.terminal = 0 AND r.next_check_at IS NOT NULL AND r.next_check_at <= ?1 AND a.cf_message_id IS NOT NULL
+     WHERE r.terminal = 0 AND r.next_check_at IS NOT NULL AND r.next_check_at <= ?1 AND a.cf_message_id IS NOT NULL AND a.sandbox = 0
      ORDER BY r.next_check_at LIMIT ?2`,
   ).bind(now, DUE_BATCH).all<DueRow>();
   if (due.results.length) {

@@ -37,6 +37,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "key.create": "Created an API key",
   "key.rotate": "Rotated an API key",
   "key.revoke": "Revoked an API key",
+  "key.rename": "Renamed an API key",
   "revoked_key_used": "A revoked API key was used",
   "domain.create": "Added a domain",
   "domain.adopt": "Adopted an existing domain",
@@ -65,6 +66,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "setup.complete": "Finished setup",
   "alert.ack": "Acknowledged an alert",
   "delivery.replay": "Replayed a webhook delivery",
+  "email.cancel": "Canceled a scheduled email",
   // Names older versions wrote.
   "app.grant": "Granted a domain to an app",
   "owner_token.revoke": "Revoked an agent connection",
@@ -74,7 +76,7 @@ export const AUDIT_LABELS: Record<string, string> = {
 export const AUDIT_GROUPS = {
   signin: ["passkey.login", "session.once", "passkey.register", "passkey.remove", "passkey.claim", "bootstrap_owner", "not_owner", "auth.mode", "install.recover", "install.reenroll"],
   agents: ["owner_token_create", "owner_token_revoke", "owner_token.revoke", "owner_connection_open", "oauth_consent_approve", "oauth_consent_deny"],
-  apps: ["app.create", "app.update", "app.pause", "app.resume", "app.archive", "app.unarchive", "app.test", "app.grant.add", "app.grant.remove", "app.grant", "app.webhook_secret.rotate", "key.create", "key.rotate", "key.revoke", "revoked_key_used", "delivery.replay"],
+  apps: ["app.create", "app.update", "app.pause", "app.resume", "app.archive", "app.unarchive", "app.test", "app.grant.add", "app.grant.remove", "app.grant", "app.webhook_secret.rotate", "key.create", "key.rotate", "key.revoke", "key.rename", "revoked_key_used", "delivery.replay", "email.cancel"],
   domains: ["domain.create", "domain.adopt", "domain.stage", "domain.update", "domain.rules", "domain.receiving.enable", "domain.receiving.disable", "domain.remove", "destination.add", "suppression.add", "suppression.remove", "suppression.refresh"],
   settings: ["settings.update", "token.set", "token.forget", "token.test", "account.refresh", "setup.claim", "setup.domain", "setup.test", "setup.complete", "alert.ack", "install_access", "install.bootstrap"],
 } as const;

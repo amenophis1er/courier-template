@@ -5,8 +5,9 @@ import { clientIp, notFound } from "../http";
 import { authenticateKey, type Authed } from "../keys";
 import { publicEmail } from "../log";
 import { sendEmail } from "../send/send";
+import { cancelScheduled, rescheduleEmail } from "../send/queued";
 import { HttpError, attachmentDisposition } from "../http";
-import { inboundObject, publicInbound, assertAppInbound } from "../inbound";
+import { inboundObject, publicInbound, assertAppInbound, listAppInbound } from "../inbound";
 import { verifyAttachmentLink } from "../attlinks";
 
 /**
@@ -53,7 +54,17 @@ api.post("/emails", async (c) => {
 // §5.2: an app reads its own emails only; others are 404, never 403.
 api.get("/emails/:id", async (c) => c.json(await publicEmail(c.env, c.req.param("id"), c.get("authed").app.id)));
 
-// an app reads the inbound messages delivered to its webhook, in full, until they expire.
+// Scheduled sends, as on Resend: a new time, or cancel, while the email has not left.
+api.patch("/emails/:id", async (c) => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { throw new HttpError(400, "invalid_parameter", "The request body must be a JSON object."); }
+  return c.json(await rescheduleEmail(c.env, c.req.param("id"), c.get("authed").app.id, body));
+});
+api.post("/emails/:id/cancel", async (c) => c.json(await cancelScheduled(c.env, c.req.param("id"), c.get("authed").app.id)));
+
+// the app's inbound messages, newest first or (after=) oldest first for pollers.
+api.get("/inbound", async (c) => c.json(await listAppInbound(c.env, c.get("authed").app.id, { limit: c.req.query("limit"), before: c.req.query("before"), after: c.req.query("after") })));
+// an app reads the inbound messages routed to it, in full, until they expire.
 api.get("/inbound/:id", async (c) => c.json(await publicInbound(c.env, c.req.param("id"), c.get("authed").app.id, c.env.PUBLIC_HOST || new URL(c.req.url).host)));
 api.get("/inbound/:id/raw", async (c) => {
   await assertAppInbound(c.env, c.req.param("id"), c.get("authed").app.id);

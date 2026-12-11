@@ -5,19 +5,23 @@ import { constantTimeEqual, randomBytes, sha256Hex, toBase64Url, toHex } from ".
 import { recordRejection } from "./rejections";
 import { audit } from "./access";
 
-/** `cr_live_` + 8 hex (the prefix, shown in the dashboard) + `_` + 43 base64url chars (32 random bytes). */
-export const KEY_RE = /^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
+/**
+ * `cr_live_` + 8 hex (the prefix, shown in the dashboard) + `_` + 43 base64url
+ * chars (32 random bytes). Both forms have the same length, so the prefix is the first PREFIX_LEN characters of either.
+ */
+export const KEY_RE = /^cr_(live|test)_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
 export const PREFIX_LEN = "cr_live_".length + 8;
+export type KeyMode = "live" | "test";
 
-export interface MintedKey { full: string; prefix: string; hash: string }
+export interface MintedKey { full: string; prefix: string; hash: string; mode: KeyMode }
 
-export async function mintKey(): Promise<MintedKey> {
-  const prefix = `cr_live_${toHex(randomBytes(4))}`;
+export async function mintKey(mode: KeyMode = "live"): Promise<MintedKey> {
+  const prefix = `cr_${mode}_${toHex(randomBytes(4))}`;
   const full = `${prefix}_${toBase64Url(randomBytes(32))}`;
-  return { full, prefix, hash: await sha256Hex(full) };
+  return { full, prefix, hash: await sha256Hex(full), mode };
 }
 
-export interface KeyRow { id: string; app_id: string; prefix: string; hash: string; state: "active" | "grace" | "revoked"; grace_until: string | null; last_used_at: string | null; revoked_at: string | null; created_at: string; updated_at: string }
+export interface KeyRow { id: string; app_id: string; name: string | null; mode?: KeyMode; prefix: string; hash: string; state: "active" | "grace" | "revoked"; grace_until: string | null; last_used_at: string | null; revoked_at: string | null; created_at: string; updated_at: string }
 export interface AppRow {
   id: string; name: string; description: string | null; state: "active" | "paused"; paused_reason: string | null; default_from: string | null;
   recipient_allow_json: string | null; body_retention: number; daily_budget_recipients: number | null; burst_per_minute: number | null;
@@ -75,10 +79,10 @@ export async function authenticateKey(env: Env, authHeader: string | undefined, 
 const invalid = () => new HttpError(401, "invalid_api_key", "API key is invalid.");
 
 /** Insert statement for a freshly minted key; callers batch it with their other writes. */
-export function insertKeyStatement(env: Env, appId: string, k: MintedKey, id = newId("key")) {
+export function insertKeyStatement(env: Env, appId: string, k: MintedKey, id = newId("key"), name: string | null = null) {
   const now = nowIso();
   // Guarded: no key for an archived or system app, whatever a stale pre-read said (A3). Callers check meta.changes.
-  return { id, stmt: env.DB.prepare("INSERT INTO keys (id, app_id, prefix, hash, state, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, 'active', ?5, ?5 FROM apps WHERE id = ?2 AND archived_at IS NULL AND is_system = 0").bind(id, appId, k.prefix, k.hash, now) };
+  return { id, stmt: env.DB.prepare("INSERT INTO keys (id, app_id, prefix, hash, state, created_at, updated_at, name, mode) SELECT ?1, ?2, ?3, ?4, 'active', ?5, ?5, ?6, ?7 FROM apps WHERE id = ?2 AND archived_at IS NULL AND is_system = 0").bind(id, appId, k.prefix, k.hash, now, name, k.mode) };
 }
 
 /** A key is live when active, or in grace with time left. */

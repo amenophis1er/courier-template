@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { HttpError } from "./http";
 import { newId, nowIso, plusMs } from "./ids";
 import { auditStatement } from "./access";
-import { insertKeyStatement, keyIsLive, mintKey, type AppRow, type KeyRow } from "./keys";
+import { insertKeyStatement, keyIsLive, mintKey, type AppRow, type KeyRow, type KeyMode } from "./keys";
 import { randomBytes, seal, toBase64Url } from "./crypto";
 import { checkOutboundUrl } from "./urlpolicy";
 import { invalid, parseAddress, parseAllowEntry } from "./validate";
@@ -304,13 +304,35 @@ export async function listKeys(env: Env, appId: string): Promise<KeyView[]> {
   return r.results.map(keyView);
 }
 
-export async function createKey(env: Env, id: string, actor: Actor): Promise<{ key: string; row: KeyView }> {
+/**
+ * A key's label: optional, 1 to 64 characters once trimmed, no control characters. null or "" clears it; an
+ * absent field is undefined (no change).
+ */
+export function keyName(v: unknown, field = "name"): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== "string") throw invalid(field, "must be a string or null");
+  const t = v.trim();
+  if (!t) return null;
+  if ([...t].length > 64) throw invalid(field, "is at most 64 characters");
+  if (/[\u0000-\u001f\u007f]/.test(t)) throw invalid(field, "must not contain control characters");
+  return t;
+}
+
+/** `live` (default) or `test`, a sandbox key whose sends are recorded but never leave. */
+export function keyMode(v: unknown, field = "mode"): KeyMode {
+  if (v === undefined || v === null || v === "") return "live";
+  if (v !== "live" && v !== "test") throw invalid(field, "must be live or test");
+  return v;
+}
+
+export async function createKey(env: Env, id: string, actor: Actor, name: string | null = null, mode: KeyMode = "live"): Promise<{ key: string; row: KeyView }> {
   const app = await getApp(env, id);
   requireMutable(app);
-  const minted = await mintKey();
-  const ins = insertKeyStatement(env, id, minted);
+  const minted = await mintKey(mode);
+  const ins = insertKeyStatement(env, id, minted, undefined, name);
   const au = auditId();
-  const results = await env.DB.batch([ins.stmt, auditStatement(env, actor.sub, "key.create", id, { key_prefix: minted.prefix }, actor.ip, au)]);
+  const results = await env.DB.batch([ins.stmt, auditStatement(env, actor.sub, "key.create", id, { key_prefix: minted.prefix, ...(name ? { name } : {}), ...(mode === "test" ? { mode } : {}) }, actor.ip, au)]);
   await changed(env, results, 0, au, archivedMeanwhile);
   return { key: minted.full, row: keyView(await getKey(env, id, ins.id)) };
 }
@@ -331,15 +353,16 @@ export async function rotateKey(env: Env, id: string, keyId: string, graceHours:
   const old = await getKey(env, id, keyId);
   const now = nowIso();
   if (!keyIsLive(old, now)) throw keyRevoked();
-  const minted = await mintKey();
-  const ins = insertKeyStatement(env, id, minted);
+  // The new key carries the old one's name and mode: "Production" rotated is still Production, a test key stays a test key.
+  const minted = await mintKey(old.mode === "test" ? "test" : "live");
+  const ins = insertKeyStatement(env, id, minted, undefined, old.name);
   // The old key is only touched while still live: a revoke that landed meanwhile stays a revoke.
   const live = "(state = 'active' OR (state = 'grace' AND grace_until > ?4))";
   const oldStmt = graceHours === 0
     ? env.DB.prepare(`UPDATE keys SET state = 'revoked', revoked_at = ?2, grace_until = NULL, updated_at = ?2 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, now, id, now, ins.id)
     : env.DB.prepare(`UPDATE keys SET state = 'grace', grace_until = min(coalesce(grace_until, ?2), ?2), updated_at = ?6 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, plusMs(now, graceHours * 3_600_000), id, now, ins.id, now);
   const au = auditId();
-  const results = await env.DB.batch([ins.stmt, oldStmt, auditStatement(env, actor.sub, "key.rotate", id, { old_prefix: old.prefix, new_prefix: minted.prefix, grace_hours: graceHours }, actor.ip, au)]);
+  const results = await env.DB.batch([ins.stmt, oldStmt, auditStatement(env, actor.sub, "key.rotate", id, { old_prefix: old.prefix, new_prefix: minted.prefix, grace_hours: graceHours, ...(old.name ? { name: old.name } : {}) }, actor.ip, au)]);
   await changed(env, results, 0, au, archivedMeanwhile);
   if (!results[1].meta.changes) {
     // The old key was revoked meanwhile: the never-revealed new key goes away again, and so does the audit row.
@@ -361,11 +384,30 @@ export async function revokeKey(env: Env, id: string, keyId: string, actor: Acto
   if (k.state !== "revoked") {
     await env.DB.batch([
       env.DB.prepare("UPDATE keys SET state = 'revoked', revoked_at = ?2, grace_until = NULL, updated_at = ?2 WHERE id = ?1 AND app_id = ?3 AND state != 'revoked'").bind(keyId, now, id),
-      auditStatement(env, actor.sub, "key.revoke", id, { key_prefix: k.prefix }, actor.ip),
+      auditStatement(env, actor.sub, "key.revoke", id, { key_prefix: k.prefix, ...(k.name ? { name: k.name } : {}) }, actor.ip),
     ]);
   }
   const others = await env.DB.prepare("SELECT count(*) AS n FROM keys WHERE app_id = ?1 AND id != ?2 AND (state = 'active' OR (state = 'grace' AND grace_until > ?3))").bind(id, keyId, now).first<{ n: number }>();
   return { row: keyView(await getKey(env, id, keyId)), other_active_keys: others?.n ?? 0 };
+}
+
+/**
+ * Rename a key, revoked ones included: the label is for telling keys apart, the secret does not change. An
+ * archived app is read-only, here as elsewhere; the UPDATE re-checks it, so an archive that lands meanwhile wins.
+ */
+export async function renameKey(env: Env, id: string, keyId: string, name: string | null, actor: Actor): Promise<{ row: KeyView }> {
+  const app = await getApp(env, id);
+  requireMutable(app);
+  const k = await getKey(env, id, keyId);
+  if ((k.name ?? null) !== name) {
+    const au = auditId();
+    const results = await env.DB.batch([
+      env.DB.prepare("UPDATE keys SET name = ?3, updated_at = ?4 WHERE id = ?1 AND app_id = ?2 AND EXISTS (SELECT 1 FROM apps WHERE id = ?2 AND archived_at IS NULL)").bind(keyId, id, name, nowIso()),
+      auditStatement(env, actor.sub, "key.rename", id, { key_prefix: k.prefix, from: k.name ?? null, to: name }, actor.ip, au),
+    ]);
+    await changed(env, results, 0, au, archivedMeanwhile);
+  }
+  return { row: keyView(await getKey(env, id, keyId)) };
 }
 
 export interface ArchivePlan { keys: string[]; grants: string[]; rules: { id: string; name: string }[] }

@@ -14,7 +14,7 @@
   "keep_vars": true,
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.17",
+    "COURIER_VERSION": "0.1.18",
     // The Worker's own name: the Email Routing catch-all Courier creates points at it.
     "WORKER_NAME": "courier",
     "D1_DATABASE_NAME": "courier"
@@ -26,10 +26,8 @@
   "queues": {
     "producers": [{ "binding": "JOBS", "queue": "courier-jobs" }],
     "consumers": [
-      { "queue": "courier-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3, "dead_letter_queue": "courier-events-dlq" },
-      { "queue": "courier-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3, "dead_letter_queue": "courier-jobs-dlq" },
-      { "queue": "courier-events-dlq", "max_batch_size": 10, "max_batch_timeout": 5 },
-      { "queue": "courier-jobs-dlq", "max_batch_size": 10, "max_batch_timeout": 5 }
+      { "queue": "courier-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
+      { "queue": "courier-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
     ]
   },
   "triggers": { "crons": ["*/5 * * * *", "*/15 * * * *", "17 3 * * *"] },

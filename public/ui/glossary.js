@@ -15,6 +15,8 @@ export const GLOSSARY = {
   unknown: "Courier could not tell whether Cloudflare accepted the send.",
   partly_delivered: "Some recipients’ servers accepted the message and the others bounced or were refused; the recipient list says which.",
   // attempt
+  scheduled: "Courier accepted the email and sends it at the time asked for; until then it can be rescheduled or canceled.",
+  canceled: "The scheduled email was canceled before it left; nothing was sent and its recipients were refunded to the budget.",
   partial: "Some recipients were submitted to Cloudflare and some were not.",
   // finality
   final: "No later evidence will change this outcome, except a complaint.",

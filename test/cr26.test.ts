@@ -67,8 +67,11 @@ describe("domains through the owner server", () => {
     await ok("set_domain_receiving", { id, enabled: true });
     const app = await ok("create_app", { name: "desk", grants: [id] });
     expect(app.key.startsWith("cr_live_")).toBe(true); expect(app.shown_once).toBe(true);
-    // A webhook rule needs an app with a webhook URL (the dashboard's rule too).
-    expect((await err("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target_id: app.app.id }] })).name).toBe("app_no_webhook");
+    // An app rule needs an active app.
+    expect((await err("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target: "nosuch" }] })).name).toBe("app_no_webhook");
+    expect((await ok("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target_id: app.app.id }] })).rules[0]).toMatchObject({ target_id: app.app.id });
+    expect((await ok("get_domain_rules", { id })).apps).toEqual([{ id: app.app.id, name: "desk", webhook: false }]);
+    await ok("put_domain_rules", { id, rules: [] });
     await ok("update_app", { id: app.app.id, webhook_url: "https://desk.example.net/hook" });
     const r0 = await ok("get_domain_rules", { id }); expect(r0.rules).toEqual([]); expect(r0.destinations).toContain("owner@example.com");
     const r1 = await ok("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target_id: app.app.id }, { name: "Tickets", match: "wildcard", local_part: "t-*", action: "forward", target: "ops@example.com" }], catchall: "store" });

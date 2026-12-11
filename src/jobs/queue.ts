@@ -8,9 +8,14 @@ import { HttpError } from "../http";
 import { dispatchQueued } from "../send/queued";
 
 /**
- * Queue entry point. Consumers: courier-events (Email Sending events, §6.1), courier-jobs (webhooks, probes, token tests),
- * and the two DLQs, which record dead letters (spec §3.9).
+ * Queue entry point. Consumers: courier-events (Email Sending events, §6.1) and courier-jobs (webhooks, probes, sends).
+ *
+ * Dead letters (spec §3.9) are recorded by these consumers themselves, on a message's last delivery: no
+ * dead-letter queue, whose name the deploy form does not rename, so a renamed install's failures used to land in a queue
+ * nothing read. Installs from before keep their `*-dlq` queues for a while; a batch from one is still recorded.
  */
+/** Must match `max_retries` in wrangler.jsonc: the last delivery is the first one plus that many retries. */
+export const MAX_RETRIES = 3;
 /** Which of Courier's queues a batch is from. The deploy form prefixes the names with the project's (`courier-acme-events`),
  *  so the kind is read from the end of the name. */
 export function queueKind(name: string): "events" | "jobs" | "dlq" | null {
@@ -45,6 +50,21 @@ export async function onEvent(m: Message<EmailEventMessage>, env: Env, queueName
     m.ack();
   } catch (e) {
     console.warn("event failed", e instanceof Error ? e.message : String(e));
+    await retryOrDeadLetter(m, env, queueName, e);
+  }
+}
+
+/**
+ * A failed delivery: retried, or on the last one recorded as a dead letter and acked (Settings › Diagnostics lists it).
+ * Should recording fail too (D1 down), the message is retried, and Cloudflare drops it after its last retry.
+ */
+export async function retryOrDeadLetter(m: Message<unknown>, env: Env, queueName: string, e: unknown) {
+  if (m.attempts <= MAX_RETRIES) { m.retry(); return; }
+  try {
+    await deadLetterStatement(env, queueName, m.body, `failed after ${m.attempts} attempts: ${e instanceof Error ? e.message : String(e)}`).run();
+    m.ack();
+  } catch (err) {
+    console.error("dead letter not recorded", queueName, err instanceof Error ? err.message : String(err));
     m.retry();
   }
 }
@@ -82,12 +102,12 @@ export async function onJob(m: Message<JobMessage>, env: Env, queueName = "couri
         m.ack();
     }
   } catch (e) {
-    console.warn("job failed", b.kind, e instanceof Error ? e.message : String(e));
-    m.retry();
+    console.warn("job failed", (b as { kind?: unknown } | null)?.kind, e instanceof Error ? e.message : String(e));
+    await retryOrDeadLetter(m, env, queueName, e);
   }
 }
 
-/** DLQ consumers have no DLQ of their own: a failed insert is logged and the message acked, so the batch never loops. */
+/** A batch from an older install's dead-letter queue. DLQ consumers have no DLQ of their own: a failed insert is logged and the message acked, so the batch never loops. */
 async function deadLetter(queue: string, m: Message<unknown>, env: Env) {
   try {
     const body = JSON.stringify(m.body ?? null).slice(0, 65536);

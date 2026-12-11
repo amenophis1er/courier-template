@@ -9,12 +9,12 @@ import { MAX_RULES, MAX_SENDER_FILTER, MAX_SIZE_MB, type RuleRow } from "./inbou
 
 /**
  * Inbound rules per domain (spec §3.6, 07 §Domains): the whole ordered list is replaced in one call; the server diffs and
- * applies in one batch. Forward targets must be verified destination addresses at save time (rule 11); webhook targets an app
- * with a live webhook. Catch-all (the domain default) is `domains.receiving_default`.
+ * applies in one batch. Forward targets must be verified destination addresses at save time (rule 11); webhook targets an
+ * active app: posted to its webhook when it has one, and listed for it by GET /api/inbound either way. Catch-all (the domain default) is `domains.receiving_default`.
  */
 export interface RuleView { id: string; name: string; match: "exact" | "wildcard"; local_part: string; sender_filter: string; max_size_mb: number | null; action: RuleRow["action"]; target: string | null; target_id: string | null; enabled: boolean; disabled_reason: string | null; hits: number; last_hit_at: string | null }
 export type Catchall = "drop" | "forward_owner" | "store";
-export interface RulesOut { rules: RuleView[]; catchall: Catchall; destinations: string[]; destinations_url: string | null; apps: { id: string; name: string }[]; warnings: string[] }
+export interface RulesOut { rules: RuleView[]; catchall: Catchall; destinations: string[]; destinations_url: string | null; apps: { id: string; name: string; webhook: boolean }[]; warnings: string[] }
 
 const LOCAL_EXACT = /^[A-Za-z0-9._+-]{1,64}$/;
 const LOCAL_WILD = /^(\*[A-Za-z0-9._+-]{1,63}|[A-Za-z0-9._+-]{1,63}\*)$/;
@@ -84,8 +84,10 @@ export async function addDestination(env: Env, body: Body, actor: { sub: string;
   return { email, verified, existed, verified_list: view.verified, pending: view.pending, dashboard_url: view.dashboard_url };
 }
 
-async function webhookApps(env: Env) {
-  return (await env.DB.prepare("SELECT id, name FROM apps WHERE is_system = 0 AND archived_at IS NULL AND webhook_url IS NOT NULL AND webhook_state <> 'off' ORDER BY lower(name)").all<{ id: string; name: string }>()).results;
+/** Apps a rule can send mail to: every active app; `webhook` says whether it is also posted to one. */
+async function ruleApps(env: Env) {
+  return (await env.DB.prepare("SELECT id, name, (webhook_url IS NOT NULL AND webhook_state <> 'off') AS webhook FROM apps WHERE is_system = 0 AND archived_at IS NULL ORDER BY lower(name)").all<{ id: string; name: string; webhook: number | boolean }>()).results
+    .map((a) => ({ id: a.id, name: a.name, webhook: !!a.webhook }));
 }
 
 export function ruleView(r: RuleRow, appNames: Map<string, string>): RuleView {
@@ -106,7 +108,7 @@ export async function getRules(env: Env, domainId: string): Promise<RulesOut> {
     listDestinations(env),
   ]);
   const names = new Map(apps.results.map((a) => [a.id, a.name]));
-  return { rules: rows.results.map((r) => ruleView(r, names)), catchall: d.receiving_default, destinations: dest.emails, destinations_url: await destinationsUrl(env), apps: await webhookApps(env), warnings: dest.error ? [dest.error] : [] };
+  return { rules: rows.results.map((r) => ruleView(r, names)), catchall: d.receiving_default, destinations: dest.emails, destinations_url: await destinationsUrl(env), apps: await ruleApps(env), warnings: dest.error ? [dest.error] : [] };
 }
 
 interface Incoming { id: string | null; name: string; match_type: "exact" | "wildcard"; match_value: string; sender_filter: string[]; max_size_bytes: number | null; action: RuleRow["action"]; action_target: string | null; action_app_id: string | null; enabled: boolean }
@@ -151,7 +153,7 @@ function parseRule(raw: unknown, i: number, apps: { id: string; name: string }[]
     if (!app) {
       // A disabled rule still pointing at its archived app (apps.archive did that) may be kept as it is, so the rest of the list can be saved; unarchive restores it.
       const kept = prev && prev.action === "webhook" && !enabled && prev.action_app_id && (b.target_id === prev.action_app_id || b.target === prev.action_target);
-      if (!kept) throw new HttpError(422, "app_no_webhook", `rules[${i}]: "${String(b.target ?? b.target_id ?? "").slice(0, 60)}" is not an app with an active webhook URL.`);
+      if (!kept) throw new HttpError(422, "app_no_webhook", `rules[${i}]: "${String(b.target ?? b.target_id ?? "").slice(0, 60)}" is not an active app.`);
       appId = prev.action_app_id; target = prev.action_target;
     } else { appId = app.id; target = app.name; }
   }
@@ -167,7 +169,7 @@ export async function putRules(env: Env, domainId: string, body: unknown, actor:
   if (b.rules.length > MAX_RULES) throw invalid("rules", `takes at most ${MAX_RULES} rules`);
   const catchall = b.catchall === undefined ? d.receiving_default : b.catchall;
   if (catchall !== "drop" && catchall !== "forward_owner" && catchall !== "store") throw invalid("catchall", "must be drop, forward_owner or store");
-  const apps = await webhookApps(env);
+  const apps = await ruleApps(env);
   const existing = (await env.DB.prepare("SELECT * FROM rules WHERE domain_id = ?1").bind(d.id).all<RuleRow>()).results;
   const byId = new Map(existing.map((r) => [r.id, r]));
   const incoming = b.rules.map((r, i) => parseRule(r, i, apps, byId));

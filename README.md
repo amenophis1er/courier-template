@@ -1,6 +1,6 @@
 # Courier
 
-Transactional email for your own apps, on your own Cloudflare account. One Worker you deploy once; it gives every app a key, a Resend-compatible send endpoint, a send log, inbound rules (forward, webhook, store) and the suppression list, all on Cloudflare Email Sending and Email Routing.
+Transactional email for your own apps, on your own Cloudflare account. One Worker you deploy once; it gives every app a key (and sandbox keys for staging and CI), a Resend-compatible send endpoint, a send log, inbound rules (forward, to an app by webhook or polling, store) and the suppression list, all on Cloudflare Email Sending and Email Routing.
 
 Single-tenant by design: you run your copy, nobody else's mail passes through it.
 
@@ -12,11 +12,22 @@ Site and install guide: [courier.amenophis.dev](https://courier.amenophis.dev).
 
 Three ways, the same Courier on your own Cloudflare account. One Courier per account.
 
+### Before you start
+
+What a fresh Cloudflare account needs:
+
+- **Workers Paid, to reach real recipients.** On Workers Free, Email Sending delivers only to addresses verified on the account (Cloudflare refuses the rest with `10208 recipient_plan_restricted`, which Courier reports as an upgrade instruction), so Courier can be tried there but not used. Paid is 5 USD a month with an allowance of outbound messages; see [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/).
+- **R2 enabled.** Add the R2 plan once (free within the allowance: R2 Object Storage → Purchase R2 Plan). The installer checks it and links there; the Deploy button stops with "uses R2 which is only available with an R2 subscription" until it is on.
+- **A zone on Cloudflare** for the domain you will send from.
+- **Deploy button only:** Cloudflare creates a repository named after the project, so if you already have one called `courier`, rename the project in the form. After the deploy, check that the Worker's `workers.dev` address is on (Worker → Settings → Domains & Routes) and switch it on if not. The installer needs no repository and turns the address on itself.
+
 ### With Cloudflare (recommended)
 
 Open [courier.amenophis.dev/install](https://courier.amenophis.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Courier's API token on the account, then you register a passkey on your new Courier and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://courier.amenophis.dev/uninstall/) removes it the same way.
 
 To update later, open the installer again and sign in: it recognises the Courier it made and offers **Update Courier**, which uploads the new release and applies its migrations. Data, passkeys, secrets and Courier's token are kept.
+
+Courier tells you when a release is out: once a day it fetches `https://courier.amenophis.dev/version.json`, a public file holding the latest version number, and shows a banner and a line in Settings › System › About. Nothing about your Courier is sent. Turn it off there, and within a minute Courier makes no request outside Cloudflare for it.
 
 ### Deploy button
 
@@ -54,7 +65,7 @@ With access to several accounts, choose one for every command below: `export CLO
 npx wrangler d1 create courier
 npx wrangler kv namespace create courier
 npx wrangler r2 bucket create courier
-for q in courier-events courier-jobs courier-events-dlq courier-jobs-dlq; do npx wrangler queues create "$q"; done
+for q in courier-events courier-jobs; do npx wrangler queues create "$q"; done
 ```
 
 After each of the first three, wrangler asks *"Would you like Wrangler to add it on your behalf?"*: answer **No**. The bindings are already in `wrangler.jsonc` under Courier's names; yes adds a second, wrong one.
@@ -96,7 +107,7 @@ Courier cannot delete itself: its token is scoped to email and DNS. In order:
 1. In Courier, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Courier deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Courier domain needs them). Suppressions belong to the account and stay.
 2. Open [the uninstall page](https://courier.amenophis.dev/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Courier however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Courier, and for a deploy-button install its build token and your GitHub copy.
 
-By hand instead: delete the Access application, revoke Courier's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the four queues (`courier-events`, `courier-jobs` and their `-dlq` twins). Verified destination addresses stay; they are harmless.
+By hand instead: delete the Access application, revoke Courier's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the queues (`courier-events`, `courier-jobs`, and on installs from before 0.1.18 their `-dlq` twins). Verified destination addresses stay; they are harmless.
 
 ### What Courier needs from Cloudflare
 
@@ -117,3 +128,17 @@ npm run check
 
 `wrangler types` regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`.
 
+## MCP for agents
+
+Every app key also works as an MCP server: `POST /mcp`, stateless Streamable HTTP, with the tools `send_email`, `get_email`, `list_emails`, `reschedule_email`, `cancel_email`, `list_inbound` and `get_inbound`, scoped to that app.
+
+```
+claude mcp add --transport http courier https://<your host>/mcp --header "Authorization: Bearer <app key>"
+```
+
+The owner has a second server, `POST /mcp/owner`, that operates Courier itself: the dashboard as read tools (overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, webhook deliveries) and, with the `operate` scope, everything the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Removals and archives return a plan first; keys and secrets are returned once. Two ways in:
+
+- **OAuth**, the way MCP clients expect: add the server with no token and the client opens Courier's consent page (behind Access, so it is you who approves), where you choose read-only or read-and-operate. `claude mcp add --transport http courier-owner https://<your host>/mcp/owner`.
+- **A token** from Settings › Agents, shown once, sent as `Authorization: Bearer`.
+
+Connections are listed and revoked under Settings › Agents; every operate action is audited as `owner_token:<id>`. Owner tokens never open the dashboard or the app API, and app keys never open the owner server.

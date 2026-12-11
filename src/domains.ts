@@ -41,7 +41,9 @@ export interface DnsRecord { type: string; name: string; content: string; priori
 export interface StatusError { code: string; existing?: DnsRecord; missing?: DnsRecord; multiple?: DnsRecord[]; conflicting_subdomain?: string }
 export interface DnsStatus { status: "ready" | "unconfigured" | "unlocked" | "misconfigured"; records: DnsRecord[]; errors?: StatusError[] }
 export interface Verification { status: "ready" | "pending" | "failed"; reason?: string; drift_since?: string }
-export interface RecordView { type: string; name: string; value: string; priority?: number; existing: string | null; action: "add" | "identical" | "differs" | "added" | "failed"; error?: string; verification?: Verification }
+export interface RecordView { type: string; name: string; value: string; priority?: number; existing: string | null; action: "add" | "identical" | "differs" | "added" | "failed"; error?: string; verification?: Verification
+  /** "differs" only: the differing record is one Courier created (and someone changed since), so removal deletes it. */
+  owned?: boolean }
 interface DnsJson { records: RecordView[]; status: DnsStatus["status"] | null; checked_at: string | null; verified_at: string | null; drift_since: string | null }
 interface CatchAll { id?: string; enabled: boolean | string; actions: { type: string; value?: string[] }[]; matchers: { type: string }[]; name?: string; tag?: string }
 export interface Owned {
@@ -190,12 +192,12 @@ export function compare(required: DnsRecord[], existing: ZoneRecord[], own: Pick
     if (r.type === "MX") {
       // Same host with another priority is a conflict; other hosts only when none of Cloudflare's are there.
       const host = same.find((e) => norm(e.content) === norm(r.content));
-      if (host) { view.existing = `${unquote(host.content)} (priority ${host.priority ?? "?"})`; view.action = "differs"; }
-      else if (same.length && !same.some((e) => isCfMx(e.content))) { view.existing = unquote(same[0].content); view.action = "differs"; }
+      if (host) { view.existing = `${unquote(host.content)} (priority ${host.priority ?? "?"})`; view.action = "differs"; if (own.records.includes(host.id)) view.owned = true; }
+      else if (same.length && !same.some((e) => isCfMx(e.content))) { view.existing = unquote(same[0].content); view.action = "differs"; if (own.records.includes(same[0].id)) view.owned = true; }
       return view;
     }
     const other = same.find((e) => !sameRecord(want, e) && !sameRecord(r, e));
-    if (other) { view.existing = unquote(other.content); view.action = "differs"; }
+    if (other) { view.existing = unquote(other.content); view.action = "differs"; if (own.records.includes(other.id)) view.owned = true; }
     return view;
   });
 }
@@ -990,7 +992,20 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
   const apps = await env.DB.prepare("SELECT a.id, a.name FROM grants g JOIN apps a ON a.id = g.app_id WHERE g.domain_id = ?1 AND a.is_system = 0 AND a.archived_at IS NULL ORDER BY a.name").bind(id).all<{ id: string; name: string }>();
   const rules = await env.DB.prepare("SELECT count(*) AS n FROM rules WHERE domain_id = ?1").bind(id).first<{ n: number }>();
   const deletes: string[] = []; const keeps: string[] = [];
-  for (const rec of d.records) { if (rec.action === "added") deletes.push(`${rec.type} ${rec.name}`); else if (rec.action === "identical" || rec.action === "differs") keeps.push(`${rec.type} ${rec.name}`); }
+  for (const rec of d.records) {
+    if (rec.action === "added") deletes.push(`${rec.type} ${rec.name}`);
+    // Records Cloudflare made itself when the sending domain was created: deleting the sending domain removes
+    // them, except _dmarc, which Cloudflare leaves in place. Harmless: p=reject on an unused name only blocks spoofing.
+    else if (rec.action === "identical" && own.subdomain && isDmarc(rec)) keeps.push(`${rec.type} ${rec.name} (made by Cloudflare, which leaves it in place; harmless, delete it in DNS if you like)`);
+    else if (rec.action === "identical" && own.subdomain) deletes.push(`${rec.type} ${rec.name} (removed by Cloudflare with the sending domain)`);
+    // A record Courier created and someone changed since is still Courier's: removal deletes it by id.
+    else if (rec.action === "differs" && rec.owned) deletes.push(`${rec.type} ${rec.name} (created by Courier, changed since)`);
+    else if (rec.action === "identical" || rec.action === "differs") keeps.push(`${rec.type} ${rec.name}`);
+  }
+  // Records Courier owns that the stored view does not account for (a view written before "owned" existed): removal
+  // deletes every owned id, so the plan says so.
+  const shown = d.records.filter((x) => x.action === "added" || (x.action === "differs" && x.owned)).length;
+  if (own.records.length > shown) deletes.push(`${own.records.length - shown} more DNS record(s) Courier created`);
   if (own.routing_records.length) deletes.push(`${own.routing_records.length} Email Routing record(s) for ${r.name}`);
   if (own.subdomain) deletes.push(`sending domain ${r.name} at Cloudflare`); else if (r.cf_subdomain_id) keeps.push(`sending domain ${r.name} at Cloudflare (existed before Courier)`);
   if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Courier)");

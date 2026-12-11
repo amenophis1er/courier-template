@@ -3,7 +3,7 @@ import { E, IP, MESSAGE_ID, call, connect, appWithKey, msg, resetFake, cfPlan, o
 import { dash, resetDb, seedDomain } from "./dash";
 import { handleEvent, deadLetterStatement, parseEvent } from "../src/events";
 import { RUNNERS } from "../src/jobs/scheduled";
-import { onEvent, onJob, queue } from "../src/jobs/queue";
+import { onEvent, onJob, queue, MAX_RETRIES } from "../src/jobs/queue";
 import { replayDelivery, deliverWebhook, outboxRun, enqueueDeliveries, deliveryInsert, listDeliveries } from "../src/webhooks";
 import { reconcile } from "../src/jobs/reconcile";
 import { lastEvent } from "../src/log";
@@ -292,6 +292,46 @@ describe("queue.ts survivors", () => {
     expect(bad.acked).toBe(true);
     const dl = await E.DB.prepare("SELECT queue FROM dead_letters ORDER BY rowid DESC").first<any>();
     expect(dl.queue).toBe("courier-acme-jobs");
+  });
+
+  it("a failing message is retried, and on its last delivery recorded as a dead letter and acked; no DLQ in the config", async () => {
+    const cfg = JSON.parse((E as any).TEST_CONSUMER_CONFIG);
+    expect(cfg).toEqual({ max_retries: [MAX_RETRIES, MAX_RETRIES], dead_letter_queue: false });
+    // A webhook delivery that throws (its row is missing a column the code reads: force a storage error).
+    const failing = () => { const m = fakeMessage({ kind: "domain.probe", domain_id: "dom_missing", app_id: appId }); return m; };
+    const realPrepare = E.DB.prepare.bind(E.DB);
+    let broken = true;
+    (E.DB as any).prepare = (sql: string) => { if (broken && /FROM domains/.test(sql)) throw new Error("D1 is down"); return realPrepare(sql); };
+    try {
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        const m = failing(); (m as any).attempts = attempt;
+        await queue({ queue: "courier-acme-jobs", messages: [m], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+        expect([m.retried, m.acked]).toEqual([true, false]);
+      }
+      expect(await E.DB.prepare("SELECT count(*) AS n FROM dead_letters").first<number>("n")).toBe(0);
+      const last = failing(); (last as any).attempts = MAX_RETRIES + 1;
+      await queue({ queue: "courier-acme-jobs", messages: [last], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+      expect([last.retried, last.acked]).toEqual([false, true]);
+      const dl = await E.DB.prepare("SELECT queue, app_id, error, body_json FROM dead_letters").first<any>();
+      expect(dl).toMatchObject({ queue: "courier-acme-jobs", app_id: appId, error: `failed after ${MAX_RETRIES + 1} attempts: D1 is down` });
+      expect(JSON.parse(dl.body_json)).toEqual({ kind: "domain.probe", domain_id: "dom_missing", app_id: appId });
+      // When the dead letter cannot be written either, the message is retried rather than acked and lost silently.
+      (E.DB as any).prepare = (sql: string) => { if (/FROM domains|INSERT INTO dead_letters/.test(sql)) throw new Error("D1 is down"); return realPrepare(sql); };
+      const worst = failing(); (worst as any).attempts = MAX_RETRIES + 1;
+      await queue({ queue: "courier-acme-jobs", messages: [worst], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+      expect([worst.retried, worst.acked]).toEqual([true, false]);
+    } finally { broken = false; (E.DB as any).prepare = realPrepare; }
+  });
+
+  it("a null job whose dead letter cannot be written is retried, and the rest of the batch still runs", async () => {
+    const realPrepare = E.DB.prepare.bind(E.DB);
+    (E.DB as any).prepare = (sql: string) => { if (/INSERT INTO dead_letters/.test(sql)) throw new Error("D1 is down"); return realPrepare(sql); };
+    const bad = fakeMessage(null);
+    const good = fakeMessage({ kind: "nonsense" });
+    try { await queue({ queue: "courier-jobs", messages: [bad, good], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E); }
+    finally { (E.DB as any).prepare = realPrepare; }
+    expect([bad.retried, bad.acked]).toEqual([true, false]);
+    expect(good.retried || good.acked).toBe(true);
   });
 
   it("Q4: DLQ batches are recorded under the source queue's name, with the app id, and acked", async () => {

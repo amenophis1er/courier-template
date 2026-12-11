@@ -5,8 +5,9 @@ import type { Authed } from "../keys";
 import { recordRejection } from "../rejections";
 import { suppressedAmong } from "../suppress";
 import { cfCall, CfError, CfTransportError, PLAN_RESTRICTED, PLAN_RESTRICTED_TEXT, type FetchLike, type SendResult } from "../cf";
-import { parseSendRequest, MAX_MESSAGE_BYTES, type Addr, type SendRequest, type Attachment } from "./request";
+import { parseSendRequest, scheduledAt, MAX_MESSAGE_BYTES, type Addr, type SendRequest, type Attachment } from "./request";
 import { resolveAttachments } from "./attachments";
+import { enqueueDue } from "./queued";
 import { apply, RESPONSE_STATUS, evidenceFromEvent, type RecipientState, type RecipientStatus } from "./apply";
 import { enqueueDeliveries, notifyRecipient } from "../webhooks";
 import { applyAttachedEvents } from "../events";
@@ -77,7 +78,20 @@ export async function sendEmail(env: Env, authed: Authed, req: Request, ip: stri
     ? { key: `k:${idemHeader}`, ttl: IDEM_HEADER_TTL_MS, header: idemHeader }
     : { key: `fp:${parsed.fingerprint}`, ttl: IDEM_FINGERPRINT_TTL_MS, header: null }, reject, deps);
   if ("replay" in p) return p.replay;
+  if (p.ready.parsed.scheduled_at) return admitScheduled(env, authed, p.ready, ip, reject);
   return admitAndSend(env, authed, p.ready, ip, reject, deps);
+}
+
+/**
+ * A scheduled send: admitted now (checked, charged against today's budget, written), sent from the queue when due.
+ * Charging at admission means an app over its budget hears so now, with a 429, rather than finding a failed email later;
+ * the gates (kill switch, pause, domain) are checked again when it leaves. Cancel refunds it.
+ */
+async function admitScheduled(env: Env, authed: Authed, p: Prepared, ip: string, reject: Reject): Promise<SendOutcome> {
+  const a = await admit(env, authed, p, ip, reject, { queued: true });
+  if ("replay" in a) return a.replay;
+  await enqueueDue(env, [{ id: a.admission.id, due: p.parsed.scheduled_at }]);
+  return { status: 200, body: { id: a.admission.id } };
 }
 
 /**
@@ -98,9 +112,18 @@ export async function prepareSend(env: Env, authed: Authed, body: Record<string,
 
   // Idempotency pre-read comes first: a replay is a read and ignores later pauses, grant removals or the kill switch (rule 7).
   const now = nowIso();
-  const idem = idemFor(parsed);
+  // Sandbox and live sends never answer for each other: the same body or Idempotency-Key from a test key and a
+  // live key are two requests, so a live email is never "replayed" from a sandbox one that was not sent.
+  const plan = idemFor(parsed);
+  const idem = isSandbox(authed) ? { ...plan, key: `test:${plan.key}` } : plan;
   const existing = await readIdem(env, app.id, idem.key, now);
   if (existing) return { replay: await replayOrConflict(env, existing, parsed.fingerprint) };
+  if (parsed.scheduled_at) {
+    try { parsed.scheduled_at = scheduledAt(parsed.scheduled_at); } catch (e) {
+      if (e instanceof HttpError) throw await reject(e.statusCode, e.name, e.message);
+      throw e;
+    }
+  }
 
   // Admission gates (rules 1, 2, 4, 15; §5). Checked here for the error, re-checked in SQL by Batch A against a later change.
   const c = opts.cache;
@@ -153,14 +176,18 @@ export async function admitAndSend(env: Env, authed: Authed, p: Prepared, ip: st
   const a = await admit(env, authed, p, ip, reject);
   if ("replay" in a) return a.replay;
   const { parsed, unique, suppressed, charged, n, attachments } = p;
-  return deliver(env, authed.app, p.settings, { id: a.admission.id, admitted: a.admission.admitted, parsed, attachments, unique, suppressed, charged, n, recipientIds: a.admission.recipientIds, idemKey: p.idem.key }, deps);
+  return deliver(env, authed.app, p.settings, { id: a.admission.id, admitted: a.admission.admitted, parsed, attachments, unique, suppressed, charged, n, recipientIds: a.admission.recipientIds, idemKey: p.idem.key, sandbox: isSandbox(authed) }, deps);
 }
 
 /** What Batch A decided: the attempt id, when, and the recipient rows it wrote. */
 export interface Admission { id: string; admitted: string; minute: string; recipientIds: Map<string, string> }
 
-/** The job a queued attempt waits with (send_jobs.payload_json): everything `deliver` needs that the attempt row does not hold. */
-interface Job { parsed: SendRequest; unique: Recipient[]; suppressed: string[]; n: number; idemKey: string; recipientIds: [string, string][] }
+/**
+ * The job a queued attempt waits with (send_jobs.payload_json): everything `deliver` needs that the attempt row does not hold.
+ * Attachments (scheduled sends only) wait in R2 under `jobAttachmentsKey`, not in the row: `parsed.attachments` is emptied.
+ */
+interface Job { parsed: SendRequest; unique: Recipient[]; suppressed: string[]; n: number; idemKey: string; recipientIds: [string, string][]; attachments?: boolean }
+export const jobAttachmentsKey = (attemptId: string) => `send-jobs/${attemptId}/attachments.json`;
 
 /**
  * Batch A. `queued`: the attempt is marked for the queue, its job row is written with it, and the idempotency row is finished
@@ -173,8 +200,14 @@ export const JOB_MAX_BYTES = 1_900_000; // under D1's 2 MB value limit
 /** An upper bound of the stored job's size: every recipient is counted again for `suppressed` and `recipientIds`. */
 export const jobBytes = (parsed: SendRequest, unique: Recipient[]) => new TextEncoder().encode(JSON.stringify({ parsed, unique, again: unique.map((u) => [u.a.norm, u.a.norm, "rc_00000000000000000000000000"]) })).length;
 
+/** A sandbox send: made with a test key. Checked and recorded like any other; never sent, never charged to the budget. */
+export const isSandbox = (authed: Authed) => !authed.app.is_system && authed.key?.mode === "test";
+/** The message id a sandbox send is given: never a real one, so nothing can match it. */
+export const sandboxMessageId = (id: string) => `<${id.toLowerCase()}@sandbox.courier.invalid>`;
+
 export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, reject: Reject, opts: { queued?: boolean; held?: boolean } = {}): Promise<{ replay: SendOutcome } | { admission: Admission }> {
   const { app, key } = authed;
+  const sandbox = isSandbox(authed);
   const { parsed, domain, unique, suppressed, n, attachments, sizeBytes } = p;
   const idemKey = p.idem.key, idemTtl = p.idem.ttl, idemHeader = p.idem.header;
   const queued = !!opts.queued;
@@ -195,7 +228,9 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
        WHERE idem.expires_at <= excluded.created_at
        RETURNING key`,
   ).bind(app.id, idemKey, parsed.fingerprint, id, plusMs(admitted, idemTtl), admitted, queued ? "done" : "claimed", queued ? 200 : null, queued ? JSON.stringify({ id }) : null));
-  if (app.daily_budget_recipients !== null) {
+  // What this send takes from the daily budget: nothing for a sandbox send (the burst limit still applies).
+  const charge = sandbox ? 0 : n;
+  if (app.daily_budget_recipients !== null && !sandbox) {
     push("budget_row", env.DB.prepare("INSERT OR IGNORE INTO budgets (app_id, day, limit_recipients, used) VALUES (?1, ?2, ?3, 0)").bind(app.id, day, app.daily_budget_recipients));
     push("budget", env.DB.prepare("UPDATE budgets SET used = used + ?3 WHERE app_id = ?1 AND day = ?2 AND used + ?3 <= limit_recipients RETURNING used").bind(app.id, day, n));
   }
@@ -207,15 +242,17 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
   // The attempt is written only if the gates still hold (app active and live, key live unless system app, which has none, kill switch off unless system, domain granted and sendable).
   push("attempt", env.DB.prepare(
     `INSERT INTO attempts (id, app_id, key_id, domain_id, idem_key, fingerprint, from_addr, from_name, reply_to, subject, recipient_count, charged, budget_day,
-       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at, queued_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19, ?21
+       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at, queued_at, scheduled_at, sandbox)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19, ?21, ?22, ?23
      WHERE EXISTS (SELECT 1 FROM apps a WHERE a.id = ?2 AND a.state = 'active' AND a.archived_at IS NULL)
        AND (?20 = 1 OR EXISTS (SELECT 1 FROM keys k WHERE k.id = ?3 AND k.app_id = ?2 AND (k.state = 'active' OR (k.state = 'grace' AND k.grace_until > ?19))))
        AND (?20 = 1 OR (SELECT kill_switch FROM settings WHERE id = 1) = 0)
        AND EXISTS (SELECT 1 FROM domains d WHERE d.id = ?4 AND ${SENDABLE} AND (?20 = 1 OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id = ?2 AND g.domain_id = d.id)))`,
   ).bind(id, app.id, app.is_system ? null : key.id, domain.id, idemHeader, parsed.fingerprint, parsed.from.address, parsed.from.name, parsed.reply_to ? fmt(parsed.reply_to) : null, parsed.subject,
-    unique.length, n, app.daily_budget_recipients !== null ? day : null, sizeBytes, parsed.tags.length ? JSON.stringify(parsed.tags) : null,
-    Object.keys(parsed.headers).length ? JSON.stringify(parsed.headers) : null, attachmentsMeta.length ? JSON.stringify(attachmentsMeta) : null, ip, admitted, app.is_system ? 1 : 0, queued ? (opts.held ? HELD : admitted) : null));
+    unique.length, charge, app.daily_budget_recipients !== null && !sandbox ? day : null, sizeBytes, parsed.tags.length ? JSON.stringify(parsed.tags) : null,
+    Object.keys(parsed.headers).length ? JSON.stringify(parsed.headers) : null, attachmentsMeta.length ? JSON.stringify(attachmentsMeta) : null, ip, admitted, app.is_system ? 1 : 0,
+    // A queued attempt's queued_at is when it is due: now, or its scheduled time (held: its batch is not all in yet).
+    queued ? (opts.held ? HELD : parsed.scheduled_at ?? admitted) : null, parsed.scheduled_at, sandbox ? 1 : 0));
   const recipientIds = new Map<string, string>();
   const recheck = plusMs(admitted, 2 * 60 * 60_000);
   // Multi-row VALUES (9 bound parameters per row, 10 rows = 90 ≤ 100; VALUES has no compound-select limit), written only with the attempt.
@@ -244,13 +281,25 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
     push("hits", env.DB.prepare(`UPDATE suppressions SET last_hit_attempt_id = ?1 WHERE scope IN ('account', ?2) AND (expires_at IS NULL OR expires_at > ?3) AND misses < 2 AND address_norm IN (${marks}) AND EXISTS (SELECT 1 FROM attempts WHERE id = ?1)`).bind(id, domain.name, admitted, ...hits));
   }
 
+  let stashed = false;
   if (queued) {
-    if (attachments.length) throw new Error("a queued send carries no attachments");
-    const job = JSON.stringify({ parsed, unique, suppressed: [...suppressed], n, idemKey, recipientIds: [...recipientIds] } satisfies Job);
+    const job = JSON.stringify({ parsed: { ...parsed, attachments: [] }, unique, suppressed: [...suppressed], n, idemKey, recipientIds: [...recipientIds], ...(attachments.length ? { attachments: true } : {}) } satisfies Job);
     if (new TextEncoder().encode(job).length > JOB_MAX_BYTES) throw await reject(422, "validation_error", "This email is too large to queue; send it on its own.");
     push("job", env.DB.prepare("INSERT INTO send_jobs (attempt_id, payload_json, created_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM attempts WHERE id = ?1)").bind(id, job, admitted));
+    // The attachments (resolved: URLs already fetched) wait in R2, written before the attempt so a due job always finds them;
+    // removed again below when the attempt is not admitted.
+    if (attachments.length) { await env.R2.put(jobAttachmentsKey(id), JSON.stringify(attachments)); stashed = true; }
+  }
+  try {
+    const out = await commitAdmission();
+    if ("replay" in out && stashed) await env.R2.delete(jobAttachmentsKey(id)).catch(() => {});
+    return out;
+  } catch (e) {
+    if (stashed) await env.R2.delete(jobAttachmentsKey(id)).catch(() => {});
+    throw e;
   }
 
+  async function commitAdmission(): Promise<{ replay: SendOutcome } | { admission: Admission }> {
   const results = await env.DB.batch(stmts);
   const won = results[idx.idem].results.length === 1;
   const budgetOk = idx.budget === undefined || results[idx.budget].results.length === 1;
@@ -259,14 +308,14 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
 
   if (!won) {
     // The budget and burst were charged by this batch (when they were) and must be undone; bursts are refunded here only (A14).
-    await batchB(env, app.id, id, budgetOk ? n : 0, "idempotency_lost", { burstMinute: burstOk ? minute : null, ...(written ? {} : { day }) });
+    await batchB(env, app.id, id, budgetOk ? charge : 0, "idempotency_lost", { burstMinute: burstOk ? minute : null, ...(written ? {} : { day }) });
     const row = await readIdem(env, app.id, idemKey, nowIso());
     if (!row) throw new HttpError(409, "concurrent_idempotent_requests", "Another request with this Idempotency-Key ran at the same time and has finished. Retry to get its result.");
     return { replay: await replayOrConflict(env, row, parsed.fingerprint) };
   }
   if (!written) {
     // A gate closed between the pre-check and Batch A (pause, revoke, kill switch, grant removal, domain drift). Undo and answer with the gate's error.
-    await batchB(env, app.id, id, budgetOk ? n : 0, "admission_refused", { idemKey, burstMinute: burstOk ? minute : null, day });
+    await batchB(env, app.id, id, budgetOk ? charge : 0, "admission_refused", { idemKey, burstMinute: burstOk ? minute : null, day });
     const fresh = await env.DB.prepare("SELECT state, paused_reason FROM apps WHERE id = ?1").bind(app.id).first<{ state: "active" | "paused"; paused_reason: string | null }>();
     const g = await gateError(env, { ...app, state: fresh?.state ?? "paused", paused_reason: fresh?.paused_reason ?? app.paused_reason }, parsed.from.domain, await env.DB.prepare("SELECT kill_switch, db_size_bytes_last, retention_bodies_days FROM settings WHERE id = 1").first<Settings>());
     if (g) throw await reject(g.statusCode, g.name, g.message, g.detail);
@@ -274,18 +323,21 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
   }
   if (!budgetOk || !burstOk) {
     // A refused budget UPDATE charged nothing: refund only what was charged (budget ok but burst refused).
-    await batchB(env, app.id, id, budgetOk ? n : 0, !budgetOk ? "daily_quota_exceeded" : "rate_limit_exceeded", { idemKey });
+    await batchB(env, app.id, id, budgetOk ? charge : 0, !budgetOk ? "daily_quota_exceeded" : "rate_limit_exceeded", { idemKey });
     if (!budgetOk) throw new HttpError(429, "daily_quota_exceeded", `This app's daily budget of ${app.daily_budget_recipients} recipients is used up for ${day} (UTC). Nothing was sent.`);
     throw new HttpError(429, "rate_limit_exceeded", `This app may send ${app.burst_per_minute} messages per minute. Nothing was sent.`, { "Retry-After": String(Math.max(1, 60 - new Date(admitted).getUTCSeconds())) });
   }
 
   return { admission: { id, admitted, minute, recipientIds } };
+  }
 }
 
 /** An admitted email on its way to Cloudflare. */
 export interface DeliverCtx {
   id: string; admitted: string; parsed: SendRequest; attachments: Attachment[]; unique: Recipient[]; suppressed: Set<string>; charged: Recipient[];
   n: number; recipientIds: Map<string, string>; idemKey: string;
+  /** a test key's send. Everything but the call to Cloudflare: every recipient is recorded as delivered. */
+  sandbox?: boolean;
 }
 
 /** Call Cloudflare for an admitted email and record the outcome (Batch C, the refusal, or unknown). */
@@ -294,7 +346,10 @@ export async function deliver(env: Env, app: Authed["app"], settings: Settings |
   // Call Cloudflare. Anything that is not a Cloudflare answer or a transport failure (no token, undecryptable token, KV error) undoes admission.
   const payload = buildPayload(parsed, attachments, id, app.name, charged);
   let outcome: { kind: "ok"; result: SendResult; status: number } | { kind: "refused"; e: CfError } | { kind: "unknown"; why: string; raw?: string };
-  try {
+  if (ctx.sandbox) {
+    // Never sent: the request is built (so it is checked like a real one) and recorded as if Cloudflare had delivered it.
+    outcome = { kind: "ok", status: 200, result: { message_id: sandboxMessageId(id), delivered: charged.map((u) => u.a.address), queued: [], permanent_bounces: [], suppressed_recipients: [] } };
+  } else try {
     const r = await cfCall<SendResult | null>(env, "POST", "/accounts/{account_id}/email/sending/send", payload, { timeoutMs: timing.sendTimeoutMs, fetchImpl: deps.fetchImpl });
     const res = r.result;
     if (!res || typeof res !== "object" || typeof res.message_id !== "string" || !res.message_id) outcome = { kind: "unknown", why: "Cloudflare answered 2xx without a message id", raw: JSON.stringify(r.raw).slice(0, 4096) };
@@ -328,7 +383,7 @@ export async function deliver(env: Env, app: Authed["app"], settings: Settings |
     const state = mixed ? "partial" : "sent";
     // The message id is the one thing that must survive a failure of the batch below: without it, later events are orphans for good.
     await env.DB.prepare("UPDATE attempts SET cf_message_id = ?2, rfc_message_id = ?2, updated_at = ?3 WHERE id = ?1 AND cf_message_id IS NULL").bind(id, res.message_id, finished).run();
-    const bodyKey = await storeBody(env, app, settings, id, parsed, finished);
+    const bodyKey = await storeBody(env, app, settings, id, parsed, finished, ctx.sandbox);
     // Webhook deliveries (§3.7 outbox): one pending row per notified recipient state, inserted with the state change, enqueued after.
     const deliveries: { id: string; stmt: D1PreparedStatement }[] = [];
     if (app.webhook_url && app.webhook_state !== "off") {
@@ -520,8 +575,10 @@ export function mapRefusal(e: CfError): { status: number; name: string; body: { 
   return mk(502, "provider_error", text);
 }
 
-async function storeBody(env: Env, app: Authed["app"], settings: Settings | null, id: string, p: SendRequest, now: string): Promise<{ key: string; expires: string } | null> {
-  if (!app.body_retention) return null;
+async function storeBody(env: Env, app: Authed["app"], settings: Settings | null, id: string, p: SendRequest, now: string, sandbox = false): Promise<{ key: string; expires: string } | null> {
+  // A sandbox email's body is its point, so it is kept even when the app
+  // keeps no bodies; the account's body retention (0 days: never) still applies.
+  if (!app.body_retention && !sandbox) return null;
   if ((settings?.db_size_bytes_last ?? 0) >= STOP_BODIES_BYTES) return null;
   const days = Math.min(7, Math.max(0, settings?.retention_bodies_days ?? 7));
   if (days === 0) return null;

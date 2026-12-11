@@ -4,8 +4,8 @@ import { nowIso } from "../ids";
 import { sha256Hex } from "../crypto";
 import type { Authed } from "../keys";
 import { canonical } from "./request";
-import { prepareSend, admit, batchB, jobBytes, HELD, HELD_UNDO, rejecter, AdmittedError, IDEM_HEADER_TTL_MS, IDEM_FINGERPRINT_TTL_MS, type Prepared, type PrepareCache, type SendDeps, type SendOutcome } from "./send";
-import { enqueueSends } from "./queued";
+import { prepareSend, admit, batchB, isSandbox, jobBytes, HELD, HELD_UNDO, rejecter, AdmittedError, IDEM_HEADER_TTL_MS, IDEM_FINGERPRINT_TTL_MS, type Prepared, type PrepareCache, type SendDeps, type SendOutcome } from "./send";
+import { enqueueDue } from "./queued";
 
 /**
  * `POST /api/emails/batch`, Resend's batch: up to 100 emails, ids returned in request order.
@@ -30,7 +30,7 @@ export const BATCH_EMAIL_MAX_BYTES = 1024 * 1024;
 const CONCURRENCY = 4;
 
 type Slot = { ready: Prepared } | { id: string } | { error: HttpError };
-type Admitted = { id: string; fresh?: { n: number; minute: string; idemKey: string } } | { error: HttpError };
+type Admitted = { id: string; fresh?: { n: number; minute: string; idemKey: string; due: string | null } } | { error: HttpError };
 
 export async function sendBatch(env: Env, authed: Authed, req: Request, ip: string, deps: SendDeps = {}): Promise<SendOutcome> {
   const { app } = authed;
@@ -74,7 +74,7 @@ export async function sendBatch(env: Env, authed: Authed, req: Request, ip: stri
     // The batch as a whole against the budget and the burst, for a clear error before anything is admitted.
     const ready = slots.filter((s): s is { ready: Prepared } => "ready" in s).map((s) => s.ready);
     const now = nowIso();
-    if (app.daily_budget_recipients !== null) {
+    if (app.daily_budget_recipients !== null && !isSandbox(authed)) {
       const used = (await env.DB.prepare("SELECT used FROM budgets WHERE app_id = ?1 AND day = ?2").bind(app.id, now.slice(0, 10)).first<number>("used")) ?? 0;
       const need = ready.reduce((t, p) => t + p.n, 0);
       if (used + need > app.daily_budget_recipients) throw await reject(429, "daily_quota_exceeded", `This batch needs ${need} recipients and this app has ${Math.max(0, app.daily_budget_recipients - used)} left of its daily budget of ${app.daily_budget_recipients} for ${now.slice(0, 10)} (UTC). Nothing in this batch was sent.`);
@@ -94,7 +94,7 @@ export async function sendBatch(env: Env, authed: Authed, req: Request, ip: stri
     try {
       const r = await admit(env, authed, s.ready, ip, reject, { queued: true, held: strict });
       if ("replay" in r) return { id: String(r.replay.body.id) };
-      return { id: r.admission.id, fresh: { n: s.ready.n, minute: r.admission.minute, idemKey: s.ready.idem.key } };
+      return { id: r.admission.id, fresh: { n: s.ready.n, minute: r.admission.minute, idemKey: s.ready.idem.key, due: s.ready.parsed.scheduled_at } };
     } catch (e) {
       if (e instanceof AdmittedError) return { id: e.attemptId };
       if (e instanceof HttpError) return { error: e };
@@ -104,7 +104,7 @@ export async function sendBatch(env: Env, authed: Authed, req: Request, ip: stri
     }
   });
 
-  const fresh = out.filter((o): o is { id: string; fresh: { n: number; minute: string; idemKey: string } } => "fresh" in o && !!o.fresh);
+  const fresh = out.filter((o): o is { id: string; fresh: { n: number; minute: string; idemKey: string; due: string | null } } => "fresh" in o && !!o.fresh);
   if (strict) {
     const bad = out.findIndex((o) => "error" in o);
     if (bad >= 0) {
@@ -129,11 +129,13 @@ export async function sendBatch(env: Env, authed: Authed, req: Request, ip: stri
   const release: D1PreparedStatement[] = [];
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
-    release.push(env.DB.prepare(`UPDATE attempts SET queued_at = ?1 WHERE queued_at = '${HELD}' AND state = 'accepted' AND id IN (${chunk.map((_, j) => `?${j + 2}`).join(", ")}) RETURNING id`).bind(now, ...chunk));
+    // Released to be due now, or at its scheduled time (scheduled_at, per email, as on Resend).
+    release.push(env.DB.prepare(`UPDATE attempts SET queued_at = COALESCE(scheduled_at, ?1) WHERE queued_at = '${HELD}' AND state = 'accepted' AND id IN (${chunk.map((_, j) => `?${j + 2}`).join(", ")}) RETURNING id, scheduled_at`).bind(now, ...chunk));
   }
-  const released = release.length ? (await env.DB.batch<{ id: string }>(release)).flatMap((r) => r.results.map((x) => x.id)) : [];
-  // A failed enqueue is retried by reconciliation.
-  await enqueueSends(env, [...new Set([...fresh.map((o) => o.id), ...released])]);
+  const released = release.length ? (await env.DB.batch<{ id: string; scheduled_at: string | null }>(release)).flatMap((r) => r.results) : [];
+  // A failed enqueue is retried by reconciliation; what is due later is enqueued by it.
+  const due = new Map<string, string | null>([...fresh.map((o) => [o.id, o.fresh.due] as const), ...released.map((r) => [r.id, r.scheduled_at] as const)]);
+  await enqueueDue(env, [...due].map(([id, d]) => ({ id, due: d })));
 
   const data = out.filter((o): o is { id: string } => "id" in o).map((o) => ({ id: o.id }));
   const errors = out.flatMap((o, index) => ("error" in o ? [{ index, message: `${o.error.name}: ${o.error.message}` }] : []));

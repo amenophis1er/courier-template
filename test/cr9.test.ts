@@ -408,7 +408,7 @@ describe("retention (rule 13)", () => {
     const r = await retention(E, lease());
     expect(r.ok).toBe(true);
     expect(Object.fromEntries(Object.entries(r.tables).map(([k, t]) => [k, [t.deleted, t.objects, t.done]]))).toEqual({
-      bodies: [0, 2, true], inbound: [2, 6, true], inbound_seen: [1, 0, true], idem: [1, 0, true], rejections: [1, 0, true], bursts: [1, 0, true], budgets: [1, 0, true], dead_letters: [1, 0, true],
+      bodies: [0, 2, true], inbound: [2, 6, true], inbound_seen: [1, 0, true], idem: [1, 0, true], rejections: [1, 0, true], scheduled_attachments: [0, 0, true], bursts: [1, 0, true], budgets: [1, 0, true], dead_letters: [1, 0, true],
       alerts: [1, 0, true], audit: [1, 0, true], attempts: [1, 1, true], events_orphans: [1, 0, true], deliveries: [1, 1, true],
     });
     // Attempts: the old one and all its children are gone (its body went in the bodies sweep, its payload here); the fresh one keeps its row, lost its expired body object and key, keeps body_expires_at.

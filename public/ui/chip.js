@@ -8,7 +8,7 @@ import { tooltip } from "./popover.js";
 
 // tone per word, per vocabulary (system README "Tokens and tones")
 export const VOCAB = {
-  attempt: { accepted: "progress", sent: "good", partial: "warning", failed: "bad", unknown: "uncertain", rejected: "muted" },
+  attempt: { accepted: "progress", sent: "good", partial: "warning", failed: "bad", unknown: "uncertain", rejected: "muted", scheduled: "waiting", canceled: "muted" },
   recipient: {
     accepted: "progress", sent: "progress", delivered: "good", deferred: "waiting", bounced_soft: "warning",
     bounced_hard: "bad", failed: "bad", rejected: "bad", suppressed: "bad", complained: "bad-strong", unknown: "uncertain", partly_delivered: "warning",

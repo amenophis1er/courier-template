@@ -193,10 +193,42 @@ export async function render(ctx) {
     return diag;
   };
   const aboutPanel = () => {
-    // About (live from whoami)
-    const about = panel({ title: "About", id: "about", body: html`<div class="stack-sm">${dl([{ label: "Installed version", value: html`<span class="mono">v${ctx.whoami?.version ?? s.about.version}</span>` }, { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` }, { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` }])}${s.uninstall?.installer
-      ? html`<p class="help">The installer made this Courier, and updates it the same way: sign in with Cloudflare once, check the account, then Update Courier. It uploads the latest release and applies its database changes; data, passkeys, secrets and Courier's token are kept.</p><div class="row"><a class="btn" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
-      : html`<span class="help">Courier does not check for updates itself. Made with the deploy button, it updates when its GitHub copy changes (Workers Builds deploys it); from a clone, run npm run deploy.</span>`}</div>` });
+    // About (live from whoami), the update check and how this Courier updates.
+    const installer = !!s.uninstall?.installer;
+    const body = html`<div class="stack-sm"></div>`;
+    const about = panel({ title: "About", id: "about", body });
+    let u = s.about.update;
+    const paint = () => {
+      const latest = !u.check ? html`<span class="meta">Check off</span>`
+        : u.latest ? html`<span><span class="mono">v${u.latest.version}</span> <span class="meta">· checked ${relTime(u.latest.checked_at)}</span></span>`
+        : html`<span class="meta">Not checked yet (once a day)</span>`;
+      const rows = [
+        { label: "Installed version", value: html`<span class="mono">v${ctx.whoami?.version ?? s.about.version}</span>` },
+        { label: "Latest release", value: latest },
+        { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` },
+        { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` },
+      ];
+      const avail = u.available ? html`<div class="callout t-progress"><b>Courier ${u.latest.version} is available.</b> <a href="${safeHref(u.latest.changelog_url)}" data-ext target="_blank" rel="noreferrer">What changed</a></div>` : "";
+      const how = installer
+        ? html`<p class="help">The installer made this Courier, and updates it the same way: sign in with Cloudflare once, check the account, then Update Courier. It uploads the latest release and applies its database changes; data, passkeys, secrets and Courier's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
+        : html`<p class="help">Made with the deploy button, Courier updates when its GitHub copy changes: pull the release tag from courier-template into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
+      const sw = toggle({ label: "Check for new releases", checked: u.check,
+        help: "Once a day Courier fetches courier.amenophis.dev/version.json, a public file holding the latest version number. Nothing about this Courier is sent. Off: Courier stops asking within a minute.",
+        onChange: (next) => { save(next); return false; } });
+      const status = html`<span class="meta" aria-live="polite"></span>`;
+      const now = html`<button type="button" class="btn btn-sm">Check now</button>`;
+      now.addEventListener("click", async () => {
+        now.disabled = true; status.textContent = "Checking…";
+        try { const { data } = await post("/api/settings/updates/check"); u = data.update; paint(); refreshBanners(); if (!data.ok) q(body, "[aria-live]").textContent = "No answer from courier.amenophis.dev; the last known release is shown."; }
+        catch (e) { status.textContent = e.message; now.disabled = false; }
+      });
+      mount(body, html`<div class="stack-sm">${dl(rows)}${avail}${how}${sw}${u.check ? html`<div class="row">${now}${status}</div>` : status}</div>`);
+    };
+    const save = async (next) => {
+      try { const { data } = await patch("/api/settings", { updates: { check: next } }); u = data.settings.about.update; paint(); refreshBanners(); }
+      catch (e) { q(body, "[aria-live]").textContent = e.message; }
+    };
+    paint();
     return about;
   };
   const uninstallPanel = () => {
@@ -365,7 +397,9 @@ export async function render(ctx) {
     return panel({ title: "Activity", id: "activity", body: html`<div class="stack"><p class="help">What happened on this Courier, newest first: sign-ins, agents and what they did, and every change to apps, keys, domains and settings. Kept for a year.</p><div class="audit-groups">${seg}</div>${t.el}</div>` });
   };
   const TABS = [["account", "Account"], ["data", "Data"], ["agents", "Agents"], ["activity", "Activity"], ["system", "System"]];
-  const tab = TABS.some((t) => t[0] === ctx.params.tab) ? ctx.params.tab : "account";
+  // A link to a panel (/app/settings#about, as banners write it) opens the tab that holds it.
+  const HASH_TAB = { owner: "account", passkeys: "account", token: "account", "kill-switch": "account", retention: "data", alerts: "data", agents: "agents", activity: "activity", diagnostics: "system", about: "system", uninstall: "system" };
+  const tab = TABS.some((t) => t[0] === ctx.params.tab) ? ctx.params.tab : HASH_TAB[location.hash.slice(1)] ?? "account";
   const sections = { account: [ownerPanel, passkeysPanel, tokenPanel, killPanel], data: [retentionPanel, alertsPanel], agents: [agentsPanel], activity: [activityPanel], system: [diagPanel, aboutPanel, uninstallPanel] };
   const content = html`<div class="stack"></div>`;
   page.append(tabs(TABS.map(([k, l]) => ({ key: k, label: l, href: `/app/settings${k === "account" ? "" : "/" + k}` })), tab, "Settings sections", content), content);

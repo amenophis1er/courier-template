@@ -8,7 +8,8 @@ import { queryLog, dashboardEmail, rejectionDetail } from "../log";
 import { listDeliveries, replayDelivery, replayDead, deadEvents, REPLAY_ALL_MAX, deliveryView } from "../webhooks";
 import * as domains from "../domains";
 import { listAlerts, acknowledgeAlert } from "../alerts";
-import { auditStatement } from "../access";
+import { audit, auditStatement } from "../access";
+import { cancelScheduled } from "../send/queued";
 import { inboundDetail, inboundObject } from "../inbound";
 import { getRules, putRules, addDestination, destinationsView } from "../rules";
 import { listSuppressions, addSuppression, removeSuppression, refreshSuppressions } from "../suppressions";
@@ -17,7 +18,7 @@ import * as passkeys from "../passkeys";
 import { searchAudit } from "../auditlog";
 import * as apptest from "../apptest";
 import { overview, accountView, refreshAccount } from "../overview";
-import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics } from "../settings";
+import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics, checkUpdatesNow } from "../settings";
 import { listOwnerTokens, mintOwnerToken, revokeOwnerToken } from "../ownertokens";
 import { checkRequest, answer } from "../oauth";
 
@@ -123,6 +124,7 @@ routes.post("/api/account/refresh", async (c) => c.json(await refreshAccount(c.e
 routes.get("/api/settings", async (c) => c.json(await settingsView(c.env)));
 routes.patch("/api/settings", async (c) => c.json(await patchSettings(c.env, await readJson(c.req.raw), actor(c))));
 routes.post("/api/settings/token/test", async (c) => c.json(await testToken(c.env, actor(c))));
+routes.post("/api/settings/updates/check", async (c) => c.json(await checkUpdatesNow(c.env)));
 // Owner connections for the owner MCP server: manual tokens shown once, OAuth connections approved on /app/connect.
 routes.get("/api/settings/owner-tokens", async (c) => c.json({ tokens: await listOwnerTokens(c.env) }));
 routes.post("/api/settings/owner-tokens", async (c) => c.json(await mintOwnerToken(c.env, await readJson(c.req.raw), actor(c)), 201));
@@ -206,7 +208,11 @@ routes.get("/api/apps/:id/grants/:domainId/impact", async (c) => c.json(await ap
 routes.delete("/api/apps/:id/grants/:domainId", async (c) => c.json(await apps.removeGrant(c.env, c.req.param("id"), c.req.param("domainId"), actor(c))));
 
 routes.post("/api/apps/:id/keys", async (c) => {
-  const r = await apps.createKey(c.env, c.req.param("id"), actor(c));
+  // The body is optional: older clients post nothing.
+  const text = await c.req.raw.text();
+  let b: Record<string, unknown> = {};
+  if (text.trim()) { try { b = JSON.parse(text); } catch { throw invalid("body", "must be JSON"); } if (!b || typeof b !== "object" || Array.isArray(b)) throw invalid("body", "must be a JSON object"); }
+  const r = await apps.createKey(c.env, c.req.param("id"), actor(c), apps.keyName(b.name) ?? null, apps.keyMode(b.mode));
   return c.json({ key: r.key, row: r.row, shown_once: true }, 201);
 });
 routes.post("/api/apps/:id/keys/:keyId/rotate", async (c) => {
@@ -215,6 +221,11 @@ routes.post("/api/apps/:id/keys/:keyId/rotate", async (c) => {
   if (grace === undefined || grace === null) throw invalid("grace_hours", "is required (0 to 72)");
   const r = await apps.rotateKey(c.env, c.req.param("id"), c.req.param("keyId"), grace, actor(c));
   return c.json({ key: r.key, row: r.row, old: r.old, shown_once: true }, 201);
+});
+routes.post("/api/apps/:id/keys/:keyId/rename", async (c) => {
+  const b = await readJson(c.req.raw);
+  if (!("name" in b)) throw invalid("name", "is required (null clears it)");
+  return c.json(await apps.renameKey(c.env, c.req.param("id"), c.req.param("keyId"), apps.keyName(b.name) ?? null, actor(c)));
 });
 routes.post("/api/apps/:id/keys/:keyId/revoke", async (c) => c.json(await apps.revokeKey(c.env, c.req.param("id"), c.req.param("keyId"), actor(c))));
 
@@ -236,9 +247,17 @@ routes.get("/api/log", async (c) => {
   if (qt && !["recipient", "sender", "courier_id", "message_id", "subject"].includes(qt)) throw new HttpError(400, "invalid_parameter", "q_type is not valid.");
   const limit = q.limit ? Number(q.limit) : undefined;
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw new HttpError(400, "invalid_parameter", "limit is 1 to 200.");
-  return c.json(await queryLog(c.env, { direction: direction as "out" | "in" | "rejected" | undefined, app: list(q.app), domain: list(q.domain), attempt: list(q.attempt), recipient_outcome: list(q.recipient_outcome), inbound_outcome: list(q.inbound_outcome), from: q.from, to: q.to, q_type: qt as never, q: q.q, cursor: q.cursor, limit }));
+  return c.json(await queryLog(c.env, { direction: direction as "out" | "in" | "rejected" | undefined, app: list(q.app), domain: list(q.domain), attempt: list(q.attempt), recipient_outcome: list(q.recipient_outcome), inbound_outcome: list(q.inbound_outcome), from: q.from, to: q.to, q_type: qt as never, q: q.q, cursor: q.cursor, limit, sandbox: (q.sandbox || null) as never }));
 });
 routes.get("/api/emails/:id", async (c) => c.json(await dashboardEmail(c.env, c.req.param("id"))));
+// The owner cancels a scheduled email, as its app can; audited.
+routes.post("/api/emails/:id/cancel", async (c) => {
+  const id = c.req.param("id");
+  const before = await c.env.DB.prepare("SELECT canceled_at, subject, app_id FROM attempts WHERE id = ?1").bind(id).first<{ canceled_at: string | null; subject: string; app_id: string }>();
+  const out = await cancelScheduled(c.env, id, null);
+  if (before && !before.canceled_at) await audit(c.env, actor(c).sub, "email.cancel", id, { subject: before.subject, app_id: before.app_id }, actor(c).ip);
+  return c.json(out);
+});
 routes.get("/api/inbound/:id", async (c) => c.json(await inboundDetail(c.env, c.req.param("id"))));
 routes.get("/api/inbound/:id/raw", async (c) => {
   const o = await inboundObject(c.env, c.req.param("id"), { raw: true });

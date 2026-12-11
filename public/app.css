@@ -115,6 +115,7 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
 .banners:empty { display: none; }
 .banner { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid; }
 .banner-warning { background: var(--tone-warning-bg); border-color: var(--tone-warning-border); }
+.banner-progress { background: var(--tone-progress-bg); border-color: var(--tone-progress-border); }
 .banner-bad { background: var(--tone-bad-bg); border-color: var(--tone-bad-border); }
 .banner-more { display: flex; align-items: center; gap: 12px; padding: 6px 16px; background: var(--c-surface-2); border-bottom: 1px solid var(--c-border); }
 .banner.acked { opacity: 0.72; }
@@ -170,6 +171,10 @@ html.nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
   .logbar:not(.open) .log-more { display: none !important; } /* the date range sets its own display */
   .logbar .log-search { flex: 1 1 100%; }
 }
+/* The fixed columns take 1036px; below that the Subject column would get no width at all, so the table keeps room for
+   it and scrolls sideways instead. Narrow screens hide three columns and need no minimum. */
+.log-screen-tbl table { min-width: 1276px; }
+@media (max-width: 1023px) { .log-screen-tbl table { min-width: 0; } }
 .log-tbl .state-cell { overflow: hidden; }
 .log-tbl .state-cell > span { display: flex; gap: 8px; align-items: center; }
 .log-tbl .state-cell .meta { overflow: hidden; text-overflow: ellipsis; }
@@ -476,3 +481,7 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .audit-groups .seg > button { white-space: nowrap; }
 .narrow-only { display: none; }
 @media (max-width: 1023px) { .narrow-only { display: inline; } }
+
+/* A one-line notice inside a panel (Settings › About: a new release). */
+.callout { padding: 8px 12px; border: 1px solid; border-radius: 4px; }
+.callout a { color: inherit; }

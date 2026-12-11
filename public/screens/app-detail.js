@@ -79,7 +79,7 @@ async function overviewTab(d, ctx) {
   const keys = d.keys.filter((k) => k.state !== "revoked");
   const right = html`<div class="two-col-cell">
     ${panel({ title: "Keys and webhook", body: dl([
-      { label: "Active keys", value: a.is_system ? html`<span class="meta">none: the system app sends only from the dashboard</span>` : keys.length ? keys.map((k) => html`<span class="row"><span class="mono" style="font-size: 12px">${k.prefix}…</span>${chip("key", k.state, k.state === "grace" ? { extra: `until ${absUtc(k.grace_until, { seconds: false })}` } : {})}</span>`) : html`<span class="meta">none</span>` },
+      { label: "Active keys", value: a.is_system ? html`<span class="meta">none: the system app sends only from the dashboard</span>` : keys.length ? keys.map((k) => html`<span class="row">${k.name ? html`<span>${k.name}</span>` : ""}<span class="mono ${k.name ? "meta" : ""}" style="font-size: 12px">${k.prefix}…</span>${chip("key", k.state, k.state === "grace" ? { extra: `until ${absUtc(k.grace_until, { seconds: false })}` } : {})}</span>`) : html`<span class="meta">none</span>` },
       { label: "Webhook", value: a.webhook_url ? html`<span class="row" style="flex-wrap: wrap"><span class="mono ellipsis" style="font-size: 12px; max-width: 260px" title="${a.webhook_url}">${a.webhook_url}</span>${chip("webhook", a.webhook_state)}</span>` : html`<span class="meta">not set</span>` },
       { label: "Inbound rules", value: d.rules.length ? d.rules.map((r) => html`<span class="row"><a href="/app/domains">${r.name}</a><span class="meta">on ${r.domain}${r.enabled ? "" : " · disabled"}</span></span>`) : html`<span class="meta">none route to this app</span>` },
     ]) })}
@@ -174,13 +174,17 @@ async function sendingTab(d, ctx, reload) {
 }
 
 /* ---------- Keys ---------- */
+/** test keys and their emails carry the same tag. */
+const sandboxTag = () => html`<span class="tag" title="Sandbox: checked and logged, never sent">Sandbox</span>`;
+/** A key as a sentence names it: "Production (cr_live_ab12cd34…)", or the prefix alone when it has no name. */
+const keyLabel = (k) => (k.name ? `${k.name} (${k.prefix}…)` : `${k.prefix}…`);
 async function keysTab(d, ctx, reload) {
   const a = d.app;
   const locked = a.is_system || !!a.archived_at;
   const create = html`<button type="button" class="btn btn-primary" disabled=${locked}>Create key</button>`;
   if (a.is_system) create.title = "The system app has no key.";
   const t = table({
-    columns: [{ label: "Prefix" }, { label: "State" }, { label: "Created" }, { label: "Last used" }, { label: "Revoked", narrowHide: true }, { label: "", cls: "actions" }],
+    columns: [{ label: "Key" }, { label: "State" }, { label: "Created" }, { label: "Last used" }, { label: "Revoked", narrowHide: true }, { label: "", cls: "actions" }],
     toolbar: { title: "API keys", right: [create] },
     empty: { text: a.is_system ? "The system app sends only from the dashboard and has no key." : "No key yet. Create one to let this app send." },
     renderRow: (k) => keyRow(k),
@@ -188,24 +192,43 @@ async function keysTab(d, ctx, reload) {
   const render = () => { t.setCount(`${d.keys.filter((k) => k.state !== "revoked").length} active`); t.setRows([...d.keys].sort((x, y) => (x.state === "revoked") - (y.state === "revoked") || new Date(y.created_at) - new Date(x.created_at))); };
   function keyRow(k) {
     const tr = html`<tr>
-      <td class="mono">${k.prefix}…</td>
+      <td class="stackcell"><span class="col" style="gap: 2px">${k.name ? html`<span style="font-weight: 500" class="wrap">${k.name}</span>` : ""}<span class="row" style="gap: 6px"><span class="mono ${k.name ? "meta" : ""}" style="font-size: 12px">${k.prefix}…</span>${k.mode === "test" ? sandboxTag() : ""}</span></span></td>
       <td>${chip("key", k.state, k.state === "grace" ? { extra: `until ${absUtc(k.grace_until, { seconds: false })}` } : {})}</td>
       <td><span class="meta" title="${absUtc(k.created_at)}">${relTime(k.created_at)}</span></td>
       <td><span class="meta" title="${k.last_used_at ? absUtc(k.last_used_at) : ""}">${k.last_used_at ? relTime(k.last_used_at) : "never"}</span></td>
       <td class="narrow-hide"><span class="meta" title="${k.revoked_at ? absUtc(k.revoked_at) : ""}">${k.revoked_at ? relTime(k.revoked_at) : "—"}</span></td>
       <td class="actions"></td>
     </tr>`;
-    if (k.state === "revoked" || locked) return tr;
-    q(tr, ".actions").append(kebab(`Actions for key ${k.prefix}`, (b) => menu(b, [
+    if (locked) return tr;
+    q(tr, ".actions").append(kebab(`Actions for key ${keyLabel(k)}`, (b) => menu(b, [
+      { label: k.name ? "Rename" : "Name", onSelect: () => rename(k) },
       k.state === "active" ? { label: "Rotate", onSelect: () => rotate(k) } : null,
-      { label: "Revoke", danger: true, onSelect: () => revoke(k) },
+      k.state !== "revoked" ? { label: "Revoke", danger: true, onSelect: () => revoke(k) } : null,
     ].filter(Boolean)), 28));
     return tr;
+  }
+  const nameField = (value = "") => field({ label: "Name (optional)", control: input({ value, placeholder: "Production, Claude agent…" }), help: "Up to 64 characters, to tell this app's keys apart. Only you see it." });
+  async function rename(k) {
+    const f = nameField(k.name ?? "");
+    const { done } = formDialog({ title: `Name key ${k.prefix}…`, submitLabel: "Save", fields: [f.el ?? f], onSubmit: async (form) => {
+      const { data } = await post(`/api/apps/${a.id}/keys/${k.id}/rename`, { name: q(form, "input").value });
+      d.keys = d.keys.map((x) => (x.id === k.id ? data.row : x)); render();
+    } });
+    await done;
   }
   async function createKey() {
     create.disabled = true;
     try {
-      const { data } = await post(`/api/apps/${a.id}/keys`);
+      const f = nameField();
+      const mode = segmented({ ariaLabel: "Key type", value: "live", options: [{ value: "live", label: "Live" }, { value: "test", label: "Sandbox" }], onChange: (v) => { mode.value = v; } });
+      const modeField = field({ label: "Type", control: mode, help: "A sandbox key (cr_test_…) is for staging and CI: its emails are checked and logged like any others, but never sent and not charged to the daily budget." });
+      let created = null;
+      const { done } = formDialog({ title: `Create a key for ${a.name}`, submitLabel: "Create key", fields: [f.el ?? f, modeField.el ?? modeField], hint: "The key is shown once, on the next screen.", onSubmit: async (form) => {
+        created = (await post(`/api/apps/${a.id}/keys`, { name: q(form, "input").value, mode: mode.value })).data;
+      } });
+      await done;
+      if (!created) { create.disabled = false; return; }
+      const data = created;
       d.keys.unshift(data.row); render();
       await keyReveal({ title: `API key for ${a.name}`, label: `API key for ${a.name}`, secret: data.key, appName: a.name, warning: "This key is shown once. Courier stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: a.default_from || `${a.name} <noreply@${d.grants[0]?.name ?? "mail.example.com"}>`, to: ctx.whoami?.email || "you@example.com" } });
     } catch (e) { alertErr(e); }
@@ -221,9 +244,9 @@ async function keysTab(d, ctx, reload) {
     const grace = segmented({ ariaLabel: "Grace period", value: "24", options: [{ value: "0", label: "None" }, { value: "1", label: "1 h" }, { value: "24", label: "24 h" }, { value: "72", label: "72 h" }], onChange: describe });
     describe("24");
     const ok = await confirm({
-      title: `Rotate key ${k.prefix}…?`, verb: "Rotate", danger: false,
+      title: `Rotate key ${keyLabel(k)}?`, verb: "Rotate", danger: false,
       consequences: [
-        "A new key is created and shown once.",
+        k.name ? `A new key is created and shown once; it keeps the name ${k.name}.` : "A new key is created and shown once.",
         effect,
         html`<span class="col" style="gap: 6px"><span>Grace period</span>${grace}</span>`,
       ],
@@ -242,10 +265,10 @@ async function keysTab(d, ctx, reload) {
   async function revoke(k) {
     const others = d.keys.filter((x) => x.id !== k.id && x.state !== "revoked");
     await confirm({
-      title: `Revoke key ${k.prefix}…?`, verb: "Revoke key",
+      title: `Revoke key ${keyLabel(k)}?`, verb: "Revoke key",
       consequences: [
         html`<span>Requests with this key get <span class="mono">401 invalid_api_key</span> from now.</span>`,
-        others.length ? html`<span>${a.name} has ${others.length === 1 ? "one other active key" : `${others.length} other active keys`}, <span class="mono">${others.map((o) => o.prefix + "…").join(", ")}</span>, so it can still send if it uses ${others.length === 1 ? "that one" : "one of those"}.</span>` : html`<span>This is the only active key: ${a.name} cannot send until a new key is created.</span>`,
+        others.length ? html`<span>${a.name} has ${others.length === 1 ? "one other active key" : `${others.length} other active keys`}, <span>${others.map((o) => keyLabel(o)).join(", ")}</span>, so it can still send if it uses ${others.length === 1 ? "that one" : "one of those"}.</span>` : html`<span>This is the only active key: ${a.name} cannot send until a new key is created.</span>`,
         "This cannot be undone. To restore access, create a new key.",
       ],
       onConfirm: async () => { const { data } = await post(`/api/apps/${a.id}/keys/${k.id}/revoke`); d.keys = d.keys.map((x) => (x.id === k.id ? data.row : x)); render(); },

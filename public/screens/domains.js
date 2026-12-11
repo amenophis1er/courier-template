@@ -63,11 +63,16 @@ function row(d, ctx, reload) {
   return tr;
 }
 
-export function removeDomain(d) {
+export async function removeDomain(d) {
+  // What stays at Cloudflare comes from the plan: records Courier did not create, and _dmarc, which Cloudflare
+  // leaves behind when the sending domain goes. Without the plan the dialog still works, with the general sentence only.
+  let keeps = [];
+  try { keeps = (await get(`/api/domains/${d.id}/remove-plan`)).data.keeps ?? []; } catch { /* the general sentence covers it */ }
   return confirm({ title: `Remove ${d.name}?`, verb: "Remove domain", consequences: [
     html`<span>Courier stops sending from <span class="mono">${d.name}</span> and removes it from Cloudflare Email Sending.</span>`,
     "Inbound rules on this domain are deleted and the catch-all Courier set is removed.",
     "DNS records, the sending domain, the event subscription and the catch-all Courier created are deleted at Cloudflare; anything that existed before Courier stays.",
+    ...(keeps.length ? [html`<span class="col" style="gap: 2px"><span>Stays at Cloudflare:</span><ul class="list">${keeps.map((k) => html`<li class="wrap">${k}</li>`)}</ul></span>`] : []),
     "The log keeps its rows.",
   ], phrase: d.name, onConfirm: async () => { const { data } = await del(`/api/domains/${d.id}`); if (data && data.removed === false) throw new Error(`Removal incomplete: ${(data.errors || []).join("; ")}. The domain stays until Remove succeeds.`); } });
 }

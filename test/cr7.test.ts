@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { dash, resetDb, OWNER } from "./dash";
 import { E, connect, resetFake, onCf, cfPlan, call, appWithKey, msg } from "./send";
 import { FakeCloudflare } from "./cf-fake";
-import { runProbe, systemGrantsSync, probeAddress, STAGES } from "../src/domains";
+import { runProbe, systemGrantsSync, probeAddress, STAGES, recheckRecords } from "../src/domains";
 import { sync } from "../src/jobs/sync";
 import { onJob } from "../src/jobs/queue";
 import { RUNNERS } from "../src/jobs/scheduled";
@@ -408,6 +408,30 @@ describe("receiving, patch, removal", () => {
     expect(cf.subdomains.get((await row(id)).cf_subdomain_id)!.preview_enabled).toBe(false);
     expect((await row(id)).receiving_default).toBe("drop");
     expect((await dash("PATCH", `/api/domains/${id}`, { receiving_default: "bounce" })).status).toBe(422);
+  });
+
+  it("records Cloudflare made with the sending domain: the plan says Cloudflare removes them, except _dmarc, which stays", async () => {
+    // Cloudflare creates every record itself when the sending subdomain is made on a Cloudflare zone; Courier sees them as identical.
+    for (const r of cf.requiredFor("mail.example.com")) cf.records.push({ id: cf.id("rec"), ...r });
+    const id = await onboarded();
+    const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
+    expect(plan.deletes).toEqual(expect.arrayContaining(["MX cf-bounce.mail.example.com (removed by Cloudflare with the sending domain)", "TXT cf-bounce._domainkey.mail.example.com (removed by Cloudflare with the sending domain)", "sending domain mail.example.com at Cloudflare"]));
+    expect(plan.keeps).toEqual(["TXT _dmarc.mail.example.com (made by Cloudflare, which leaves it in place; harmless, delete it in DNS if you like)"]);
+  });
+
+  it("a record Courier created and someone changed since is planned for deletion, as removal deletes it", async () => {
+    const id = await onboarded();
+    const mine = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;
+    mine.content = "v=DMARC1; p=quarantine"; // edited in place: same id, Courier's
+    await recheckRecords(E, id);
+    const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
+    expect(plan.deletes).toContain("TXT _dmarc.mail.example.com (created by Courier, changed since)");
+    expect(plan.keeps).toEqual([]);
+    // A stored view from before the flag existed still tells: the owned ids it does not account for are counted.
+    const row = await E.DB.prepare("SELECT dns_json FROM domains WHERE id = ?1").bind(id).first<any>();
+    const old = JSON.parse(row.dns_json); for (const rec of old.records) delete rec.owned;
+    await E.DB.prepare("UPDATE domains SET dns_json = ?2 WHERE id = ?1").bind(id, JSON.stringify(old)).run();
+    expect((await dash("GET", `/api/domains/${id}/remove-plan`)).body.deletes).toContain("1 more DNS record(s) Courier created");
   });
 
   it("removal is refused while a non-system app holds a grant; the plan lists what goes; removal deletes only what Courier owns and re-adding reuses the row", async () => {

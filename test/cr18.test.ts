@@ -76,7 +76,7 @@ describe("MCP transport", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 2, method: "resources/list" })).body).toMatchObject({ id: 2, error: { code: -32601 } });
     expect((await call("nope")).body).toMatchObject({ id: 7, error: { code: -32602 } });
     const list = await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list" });
-    expect(list.body.result.tools.map((t: any) => t.name)).toEqual(["send_email", "get_email", "list_emails", "get_inbound"]);
+    expect(list.body.result.tools.map((t: any) => t.name)).toEqual(["send_email", "get_email", "list_emails", "reschedule_email", "cancel_email", "get_inbound", "list_inbound"]);
     expect(list.body.result.tools).toEqual(TOOLS);
     for (const t of list.body.result.tools) { expect(t.inputSchema.type).toBe("object"); expect(t.description.length).toBeGreaterThan(40); }
   });
@@ -130,6 +130,19 @@ describe("MCP tools", () => {
     expect(fault.error.message).not.toContain("d1 down");
   });
 
+  it("send_email with scheduled_at schedules; reschedule_email and cancel_email change it; nothing is sent", async () => {
+    const r = await call("send_email", { from: "Shop <orders@a.example.com>", to: "ann@example.org", subject: "later", text: "later", scheduled_at: "in 1 hour" });
+    const id = r.body.result.structuredContent.id;
+    expect(id).toMatch(/^em_/);
+    expect((await call("get_email", { id })).body.result.structuredContent).toMatchObject({ last_event: "scheduled" });
+    expect((await call("reschedule_email", { id, scheduled_at: "in 2 hours" })).body.result.structuredContent).toEqual({ object: "email", id });
+    expect((await call("cancel_email", { id })).body.result.structuredContent).toEqual({ object: "email", id });
+    expect((await call("get_email", { id })).body.result.structuredContent).toMatchObject({ last_event: "canceled" });
+    const again = await call("reschedule_email", { id, scheduled_at: "now" });
+    expect(again.body.result).toMatchObject({ isError: true });
+    expect(calls).toHaveLength(0);
+  });
+
   it("get_email and list_emails see this app's emails only; list pages newest first", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) { ids.push((await call("send_email", msg({ subject: `S${i}` }))).body.result.structuredContent.id); await new Promise((r) => setTimeout(r, 3)); }
@@ -175,5 +188,15 @@ describe("MCP tools", () => {
     expect(r.body.result.structuredContent.attachments[0].url).toMatch(/^https:\/\/courier\.example\.com\/api\/inbound\//);
     expect((await call("get_inbound", { id: row.id }, otherKey)).body.result).toMatchObject({ isError: true, structuredContent: { error: { statusCode: 404 } } });
     expect((await call("get_inbound", { id: "in_nope" })).body.result.structuredContent.error.statusCode).toBe(404);
+  });
+  it("list_inbound lists this app's inbound mail and polls with after; another app sees none", async () => {
+    expect((await handleInbound(E, mail(mime({ subject: "One", messageId: "<one@sender.example>" })))).outcome).toBe("webhook_queued");
+    expect((await handleInbound(E, mail(mime({ subject: "Two", messageId: "<two@sender.example>" })))).outcome).toBe("webhook_queued");
+    const all = (await call("list_inbound", {})).body.result.structuredContent;
+    expect(all.data.map((m: any) => m.subject)).toEqual(["Two", "One"]);
+    const polled = (await call("list_inbound", { after: "ic_0", limit: 1 })).body.result.structuredContent;
+    expect(polled).toMatchObject({ has_more: true, next_after: "ic_1" }); expect(polled.data[0].subject).toBe("One");
+    expect((await call("list_inbound", {}, otherKey)).body.result.structuredContent.data).toEqual([]);
+    expect((await call("list_inbound", { limit: 0 })).body.result.structuredContent.error.statusCode).toBe(400);
   });
 });

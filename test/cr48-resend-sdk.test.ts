@@ -136,11 +136,31 @@ describe("supported: batch.send", () => {
 
 // Not supported yet. Each answers a clear error the SDK surfaces, and sends nothing. When one lands (scheduled sends are
 // planned), move its case up into a "supported" block and update the table on /vs/resend/.
+describe("supported: scheduled sends", () => {
+  it("emails.send with scheduledAt, emails.get, emails.update and emails.cancel", async () => {
+    const { data, error } = await sdk().emails.send({ from: FROM, to: "a@example.org", subject: "later", text: "later", scheduledAt: "in 1 hour" });
+    expect(error).toBeNull();
+    expect(calls).toHaveLength(0);
+    const got = await sdk().emails.get(data!.id);
+    expect(got.data).toMatchObject({ last_event: "scheduled", scheduled_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+    const at = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const moved = await sdk().emails.update({ id: data!.id, scheduledAt: at });
+    expect(moved.error).toBeNull();
+    expect(moved.data).toEqual({ object: "email", id: data!.id });
+    expect((await sdk().emails.get(data!.id)).data).toMatchObject({ scheduled_at: at });
+    const canceled = await sdk().emails.cancel(data!.id);
+    expect(canceled.error).toBeNull();
+    expect(canceled.data).toEqual({ object: "email", id: data!.id });
+    expect((await sdk().emails.get(data!.id)).data).toMatchObject({ last_event: "canceled" });
+    // Once canceled, it cannot be rescheduled (as on Resend), and nothing was sent.
+    expect((await sdk().emails.update({ id: data!.id, scheduledAt: "in 2 hours" })).error).toMatchObject({ statusCode: 422 });
+    await drain();
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("not supported yet: each is refused cleanly and sends nothing", () => {
   it.each([
-    ["emails.send with scheduledAt", () => sdk().emails.send({ from: FROM, to: "a@example.org", subject: "1", text: "1", scheduledAt: "in 1 hour" }), 422],
-    ["emails.update (reschedule)", () => sdk().emails.update({ id: "em_x", scheduledAt: "2030-01-01T00:00:00Z" }), 404],
-    ["emails.cancel", () => sdk().emails.cancel("em_x"), 404],
     ["emails.list", () => sdk().emails.list(), 404],
     ["emails.send with a template", () => sdk().emails.send({ from: FROM, to: "a@example.org", subject: "1", template: { id: "welcome", variables: {} } } as never), 422],
   ] as const)("%s", async (_name, run, status) => {

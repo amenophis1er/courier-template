@@ -2,7 +2,8 @@
 // Fixture: GET /api/emails/:id.
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
-import { get } from "../api.js";
+import { get, post } from "../api.js";
+import { confirm } from "../ui/dialog.js";
 import { chip, partlyChip, FAILED_FINAL } from "../ui/chip.js";
 import { panel, dl, idStrip, codeBlock } from "../ui/bits.js";
 import { relTime, absUtc, bytes, num } from "../ui/format.js";
@@ -20,7 +21,7 @@ export async function render(ctx) {
   const e = data.email, at = data.attempt;
   ctx.setTitle(e.subject);
   ctx.setCrumbs([{ label: "Log", href: "/app/log" }, { label: e.subject }]);
-  const headState = at.state === "failed" ? chip("attempt", "failed") : at.state === "unknown" ? chip("attempt", "unknown") : worstChip(data.recipients);
+  const headState = at.canceled_at ? chip("attempt", "canceled") : at.scheduled === "scheduled" ? chip("attempt", "scheduled") : at.state === "failed" ? chip("attempt", "failed") : at.state === "unknown" ? chip("attempt", "unknown") : worstChip(data.recipients);
   const head = html`<div class="page-head"><div class="col"><h1 class="page">${e.subject}</h1><span class="row" style="flex-wrap: wrap">${headState}<a href="/app/apps/${e.app.id}">${e.app.name}</a><span class="meta tab">${relTime(e.created_at)} · ${absUtc(e.created_at)}</span></span></div></div>`;
   const ids = idStrip([{ label: "Courier id", id: e.id }, { label: "Cloudflare message id", id: e.cf_message_id }, { label: "RFC Message-ID", id: e.rfc_message_id, keep: 8 }, { label: "Idempotency key", id: e.idempotency_key, full: e.idempotency_key?.length < 24 }]);
 
@@ -39,19 +40,21 @@ export async function render(ctx) {
     ];
     list.append(narrow ? outcomeStack(r, { withEvidence: true, milestones: { accepted_at: at.created_at, submitted_at: at.state === "failed" ? null : at.finished_at } }) : outcomeRow(r, { highlighted: highlight && r.address.toLowerCase() === highlight, expanded: highlight && r.address.toLowerCase() === highlight, actions, milestones: { accepted_at: at.created_at, submitted_at: at.state === "failed" ? null : at.finished_at } }));
   }
-  const recipients = panel({ title: "Recipients", visible: true, right: [html`<span class="meta">${outcomeCounts(data.recipients)}</span>`, help], body: [at.state === "failed" ? attemptFailedNote(at) : null, list], bodyPadding: false });
+  const recipients = panel({ title: "Recipients", visible: true, right: [html`<span class="meta">${outcomeCounts(data.recipients)}</span>`, help], body: [at.state === "failed" && !at.canceled_at ? attemptFailedNote(at) : null, list], bodyPadding: false });
   q(recipients, ".panel-h h2").after(help); help.remove(); q(recipients, ".panel-h h2").insertAdjacentElement("afterend", help);
 
   // Message panel
   const tagsEl = e.tags && Object.keys(e.tags).length ? html`<span class="row" style="flex-wrap: wrap; gap: 4px">${Object.entries(e.tags).map(([k, v]) => html`<span class="tag">${k}=${v}</span>`)}</span>` : html`<span class="meta">none</span>`;
   const msg = panel({ title: "Message", body: html`<div class="stack">
-    <div class="two-col" style="gap: 12px">${dl([{ label: "From", value: html`<span class="mono" style="font-size: 12px">${e.from}</span>` }, { label: "Reply-to", value: e.reply_to ? html`<span class="mono" style="font-size: 12px">${e.reply_to}</span>` : html`<span class="meta">none</span>` }, { label: "Tags", value: tagsEl }, { label: "Attachments", value: e.attachments?.length ? html`<span class="col" style="gap: 2px">${e.attachments.map((a) => html`<span><span class="mono" style="font-size: 12px">${a.name}</span> <span class="meta tab">${bytes(a.size)}</span></span>`)}<span class="help">Names and sizes only; Courier never stores attachment content.</span></span>` : html`<span class="meta">none</span>` }])}${dl([{ label: "Size", value: bytes(e.size_bytes) }, { label: "Request IP", value: html`<span class="mono" style="font-size: 12px">${e.request_ip}</span>` }, { label: "Key prefix", value: html`<span class="mono" style="font-size: 12px">${e.key_prefix}…</span>` }, { label: "Cloudflare status", value: html`<span class="mono" style="font-size: 12px">${at.cf_status ?? "—"}</span>` }])}</div>
+    <div class="two-col" style="gap: 12px">${dl([{ label: "From", value: html`<span class="mono" style="font-size: 12px">${e.from}</span>` }, { label: "Reply-to", value: e.reply_to ? html`<span class="mono" style="font-size: 12px">${e.reply_to}</span>` : html`<span class="meta">none</span>` }, { label: "Tags", value: tagsEl }, { label: "Attachments", value: e.attachments?.length ? html`<span class="col" style="gap: 2px">${e.attachments.map((a) => html`<span><span class="mono" style="font-size: 12px">${a.name}</span> <span class="meta tab">${bytes(a.size)}</span></span>`)}<span class="help">Names and sizes only; Courier keeps attachment content only while a scheduled email waits.</span></span>` : html`<span class="meta">none</span>` }])}${dl([{ label: "Size", value: bytes(e.size_bytes) }, { label: "Request IP", value: html`<span class="mono" style="font-size: 12px">${e.request_ip}</span>` }, { label: "Key prefix", value: html`<span class="mono" style="font-size: 12px">${e.key_prefix}…</span>` }, { label: "Cloudflare status", value: html`<span class="mono" style="font-size: 12px">${at.cf_status ?? "—"}</span>` }])}</div>
     <div class="col" style="gap: 6px"><span class="lbl">Submitted headers</span>${e.headers && Object.keys(e.headers).length ? codeBlock(Object.entries(e.headers).map(([k, v]) => `${k}: ${v}`).join("\n")) : html`<span class="meta">none</span>`}</div>
   </div>` });
   const body = data.body ?? { state: "not_retained" };
   const view = viewer(body, { kind: "outbound", onRetry: () => ctx.refresh() });
   const bodyPanel = html`<div class="col" style="gap: 6px"><span class="row-between"><span class="lbl">Body</span>${body.state === "retained" && body.expires_at ? html`<span class="meta">kept until ${absUtc(body.expires_at, { seconds: false })}</span>` : ""}</span>${view}</div>`;
-  return html`<div class="stack">${head}${ids}${recipients}<div class="two-col">${msg}${bodyPanel}</div></div>`;
+  // a test key's send. Recorded as delivered, never sent.
+  const sandbox = at.sandbox ? html`<div class="note">${icon("info")}<span><strong>Sandbox.</strong> Made with a test key: Courier checks it like any other email and records the outcome a send would have had (recipients it accepts as delivered), but nothing goes to Cloudflare and nobody receives it. It is not charged to the daily budget.</span></div>` : null;
+  return html`<div class="stack">${head}${sandbox}${scheduleNote(ctx, e, at)}${ids}${recipients}<div class="two-col">${msg}${bodyPanel}</div></div>`;
 }
 
 function worstChip(recipients) {
@@ -63,4 +66,19 @@ function worstChip(recipients) {
   if (partly) return partly;
   const n = recipients.filter((r) => r.status === worst.status).length;
   return chip("recipient", worst.status, n > 1 ? { count: n } : {});
+}
+
+/** A scheduled email: when it leaves, and Cancel until then; or that it was canceled. */
+function scheduleNote(ctx, e, at) {
+  if (at.canceled_at) return html`<div class="note">${icon("info")}<span>Canceled ${absUtc(at.canceled_at, { seconds: false })}, before it was sent. Its recipients were refunded to the daily budget.</span></div>`;
+  if (at.scheduled !== "scheduled") return null;
+  const btn = html`<button type="button" class="btn">Cancel send</button>`;
+  btn.addEventListener("click", async () => {
+    const ok = await confirm({ title: "Cancel this scheduled email?", verb: "Cancel send", cancelLabel: "Keep it", consequences: [
+      html`<span>“${e.subject}” is not sent; its recipients are refunded to ${e.app.name}’s daily budget.</span>`,
+      "A canceled email cannot be rescheduled; the app would send it again.",
+    ], onConfirm: async () => { await post(`/api/emails/${encodeURIComponent(e.id)}/cancel`); } });
+    if (ok) ctx.refresh();
+  });
+  return html`<div class="note row-between" style="align-items: center">${icon("calendar")}<span style="flex: 1">Scheduled for ${absUtc(at.scheduled_at, { seconds: false })} (${relTime(at.scheduled_at)}). Courier sends it then, after checking again that the app and domain may still send.</span>${btn}</div>`;
 }

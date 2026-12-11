@@ -33,6 +33,7 @@ export interface InboundRow {
   id: string; domain_id: string | null; rule_id: string | null; stage: "received" | "stored" | "queued" | "done"; rfc_message_id: string | null; envelope_from: string; envelope_to: string;
   from_header: string | null; subject: string | null; size_bytes: number; headers_json: string | null; auth_json: string | null; action: string | null; outcome: InboundOutcome | null; reason: string | null;
   raw_r2_key: string | null; parsed_r2_key: string | null; attachments_json: string | null; expires_at: string | null; created_at: string; updated_at: string;
+  app_id?: string | null; app_seq?: number | null;
 }
 export interface AttachmentMeta { n: number; filename: string | null; content_type: string; size: number; r2_key: string; content_id: string | null; related: boolean }
 export interface Mailbox { name: string | null; address: string }
@@ -260,19 +261,23 @@ export async function handleInbound(env: Env, message: ForwardableEmailMessage):
   const stored = await storeParsed(env, message, rowId, expires);
   const parseNote = stored.parseError ? `the message could not be parsed (${stored.parseError}); stored raw only` : stored.attachmentsDropped ? `${stored.attachmentsDropped} attachment(s) beyond the first ${MAX_STORED_ATTACHMENTS} were not stored` : null;
   const set: Record<string, unknown> = { ...common, raw_r2_key: stored.rawKey, parsed_r2_key: stored.parsedKey, attachments_json: JSON.stringify(stored.attachments), auth_json: JSON.stringify(stored.auth ?? auth) };
+  // a rule to an app makes the message that app's (GET /api/inbound lists it), webhook or not.
+  if (action === "webhook" && appId) set.app_id = appId;
   if (action === "store" || !appId) {
     await finishRow(env, rowId, { ...set, stage: "stored", outcome: "stored", reason: parseNote ?? (rule ? null : "domain default: store") }, hit);
     return { id: rowId, outcome: "stored", resumed };
   }
   const payload = inboundEventPayload({ id: rowId, received_at: now, domain: domain.name, envelope_from: message.from, envelope_to: message.to, subject, size_bytes: message.rawSize, auth: stored.auth ?? auth, rule: rule ? { id: rule.id, name: rule.name } : null, note: parseNote }, stored.parsed, stored.attachments);
-  const dl = deliveryInsert(env, { app_id: appId, subject_id: rowId, recipient_id: null, status: "inbound", event_type: "inbound.received", payload, now, guardSql: `EXISTS (SELECT 1 FROM inbound WHERE id = '${rowId.replace(/'/g, "")}' AND ${OPEN_SQL})` });
+  // The delivery exists only if the row is still open and not another app's (the same fence as the row's update).
+  const fence = `(app_id IS NULL OR app_id = '${appId.replace(/[^A-Za-z0-9_]/g, "")}')`;
+  const dl = deliveryInsert(env, { app_id: appId, subject_id: rowId, recipient_id: null, status: "inbound", event_type: "inbound.received", payload, now, guardSql: `EXISTS (SELECT 1 FROM inbound WHERE id = '${rowId.replace(/'/g, "")}' AND ${OPEN_SQL} AND ${fence})` });
   const res = await finishRow(env, rowId, { ...set, stage: "queued", outcome: "webhook_queued", reason: parseNote }, [dl.stmt, ...hit]);
   if (res[0].meta.changes !== 1) return { id: rowId, outcome: "lost_race", duplicate: true };
   if (res[1].meta.changes === 1) { await enqueueDeliveries(env, [dl.id]); return { id: rowId, outcome: "webhook_queued", resumed }; }
   // No new delivery row: either one exists from an earlier run (a resume) or the app has no live webhook any more.
   const existing = await env.DB.prepare("SELECT id, state FROM deliveries WHERE app_id = ?1 AND event_id = ?2 AND replay_of = ''").bind(appId, dl.event_id).first<{ id: string; state: string }>();
   if (existing) { if (existing.state === "pending") await enqueueDeliveries(env, [existing.id]); return { id: rowId, outcome: "webhook_queued", resumed }; }
-  await finishRow(env, rowId, { action: "store", stage: "stored", outcome: "stored", reason: "the rule's app has no active webhook; the message was stored" }, []);
+  await finishRow(env, rowId, { action: "store", stage: "stored", outcome: "stored", reason: "the rule's app has no active webhook; the message was stored for it to collect over the API" }, []);
   return { id: rowId, outcome: "stored", resumed };
 }
 
@@ -313,10 +318,40 @@ async function insertRow(env: Env, id: string, r: Record<string, unknown> & { no
 /** The row's final state and its side statements in one batch; guarded so a finished row is never rewritten (the first result's `changes` says whether it was). */
 async function finishRow(env: Env, id: string, set: Record<string, unknown>, extra: D1PreparedStatement[]) {
   const keys = Object.keys(set);
-  const sql = `UPDATE inbound SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")}, updated_at = ?${keys.length + 2} WHERE id = ?1 AND ${OPEN_SQL}`;
+  // Becoming an app's: the next value of a counter that only grows, in the same transaction, so the order is D1's
+  // commit order (pollers rely on it). Ownership never changes once set: a stale handler finishing for another app (the
+  // rule changed while it stalled) matches nothing and reports a lost race.
+  const owned = "app_id" in set;
+  const seq = owned ? ", app_seq = coalesce(app_seq, (SELECT value FROM counters WHERE name = 'inbound_seq'))" : "";
+  const fence = owned ? ` AND (app_id IS NULL OR app_id = ?${keys.indexOf("app_id") + 2})` : "";
+  const sql = `UPDATE inbound SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")}${seq}, updated_at = ?${keys.length + 2} WHERE id = ?1 AND ${OPEN_SQL}${fence}`;
+  const bump = owned ? [env.DB.prepare("UPDATE counters SET value = value + 1 WHERE name = 'inbound_seq' AND EXISTS (SELECT 1 FROM inbound WHERE id = ?1 AND app_seq IS NULL)").bind(id)] : [];
   // Side statements first: they are guarded on the row's pre-state, which the row update changes.
-  const res = await env.DB.batch([...extra, env.DB.prepare(sql).bind(id, ...keys.map((k) => set[k]), nowIso())]);
-  return [res[res.length - 1], ...res.slice(0, -1)];
+  const res = await env.DB.batch([...bump, ...extra, env.DB.prepare(sql).bind(id, ...keys.map((k) => set[k]), nowIso())]);
+  return [res[res.length - 1], ...res.slice(bump.length, -1)];
+}
+
+/**
+ * catch-up, from the 5-minute reconciliation: messages finished without an owner by a Worker older than 0008 (mail
+ * in flight while an install upgrades) get the app their webhook delivery went to, with a fresh app_seq, so pollers see
+ * them. The delivery is the only evidence used: a rule's app may have changed since (one stored because its app's
+ * webhook was off stays the owner's alone). Only the last day is looked at.
+ */
+export async function adoptUnownedInbound(env: Env, now = nowIso()): Promise<number> {
+  const rows = (await env.DB.prepare(
+    `SELECT i.id, (SELECT d.app_id FROM deliveries d WHERE d.subject_id = i.id AND d.event_type = 'inbound.received' ORDER BY d.created_at, d.id LIMIT 1) AS app_id
+     FROM inbound i WHERE i.created_at >= ?1 AND i.app_id IS NULL AND i.stage <> 'received'
+       AND EXISTS (SELECT 1 FROM deliveries d WHERE d.subject_id = i.id AND d.event_type = 'inbound.received') LIMIT 100`,
+  ).bind(plusMs(now, -24 * 3600_000)).all<{ id: string; app_id: string }>()).results;
+  let n = 0;
+  for (const r of rows) {
+    const res = await env.DB.batch([
+      env.DB.prepare("UPDATE counters SET value = value + 1 WHERE name = 'inbound_seq' AND EXISTS (SELECT 1 FROM inbound WHERE id = ?1 AND app_id IS NULL)").bind(r.id),
+      env.DB.prepare("UPDATE inbound SET app_id = ?2, app_seq = (SELECT value FROM counters WHERE name = 'inbound_seq') WHERE id = ?1 AND app_id IS NULL").bind(r.id, r.app_id),
+    ]);
+    n += res[1].meta.changes;
+  }
+  return n;
 }
 
 async function bufferRaw(message: ForwardableEmailMessage): Promise<Uint8Array> {
@@ -455,7 +490,7 @@ export async function inboundDetail(env: Env, id: string) {
     env.DB.prepare("SELECT * FROM deliveries WHERE subject_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 200").bind(r.id).all<DeliveryRow>(),
   ]);
   // The app that owns the delivery is the one the message went to; the rule's current app is only a fallback.
-  const appId = deliveryRows.results[0]?.app_id ?? rule?.action_app_id ?? null;
+  const appId = r.app_id ?? deliveryRows.results[0]?.app_id ?? rule?.action_app_id ?? null;
   const app = appId ? await env.DB.prepare("SELECT id, name FROM apps WHERE id = ?1").bind(appId).first<{ id: string; name: string }>() : null;
   const headers = parse<Record<string, string>>(r.headers_json, {});
   const auth = parse<Auth>(r.auth_json, { spf: "unknown", dkim: "unknown", dmarc: "unknown" });
@@ -495,11 +530,11 @@ export async function inboundDetail(env: Env, id: string) {
 const cap = (s: string | null | undefined) => (s === null || s === undefined ? null : s.length > VIEW_BODY_CAP ? `${s.slice(0, VIEW_BODY_CAP)}\n…[truncated]` : s);
 
 /**
- * App-facing read: only a message delivered to this app's webhook, until its stored content expires. 404 for
+ * App-facing read: only a message routed to this app, until its stored content expires. 404 for
  * anything else (another app's message, never stored, expired), never 403: the id alone must not reveal existence.
  */
 export async function assertAppInbound(env: Env, id: string, appId: string): Promise<InboundRow> {
-  const r = await env.DB.prepare("SELECT i.* FROM inbound i WHERE i.id = ?1 AND EXISTS (SELECT 1 FROM deliveries d WHERE d.subject_id = i.id AND d.app_id = ?2 AND d.event_type = 'inbound.received')").bind(id, appId).first<InboundRow>();
+  const r = await env.DB.prepare("SELECT * FROM inbound WHERE id = ?1 AND app_id = ?2").bind(id, appId).first<InboundRow>();
   if (!r) throw new HttpError(404, "not_found", "No inbound message with that id.");
   if (r.expires_at && r.expires_at <= nowIso()) throw new HttpError(404, "not_found", "The stored content of this message has expired.");
   return r;
@@ -530,6 +565,54 @@ export async function publicInbound(env: Env, id: string, appId: string, host: s
     raw_url: r.raw_r2_key ? `${base}/api/inbound/${r.id}/raw` : null,
     expires_at: r.expires_at,
   };
+}
+
+/**
+ * this app's inbound messages, so an app without a webhook can collect its mail. Listed while their stored
+ * content lasts (as GET /api/inbound/{id}). Ordered by app_seq, the order in which they became the app's:
+ * - no cursor, or `before`: newest first, `next_before` for the next page;
+ * - `after`: oldest first from just after the cursor, `next_after` for the next page. A poller keeps the last
+ *   `next_after` (with nothing new, the cursor it sent) and sees each message once; `after=ic_0` starts from the oldest.
+ * A cursor is a value from `next_before` / `next_after` / `cursor`, or an inbound id of this app.
+ */
+export async function listAppInbound(env: Env, appId: string, q: { limit?: unknown; before?: unknown; after?: unknown }) {
+  const limit = q.limit === undefined || q.limit === null || q.limit === "" ? 20 : Number(q.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_parameter", "limit must be an integer from 1 to 100.");
+  const given = (v: unknown) => v !== undefined && v !== null && v !== "";
+  if (given(q.before) && given(q.after)) throw new HttpError(400, "invalid_parameter", "Give before or after, not both.");
+  const which = given(q.after) ? "after" : given(q.before) ? "before" : null;
+  let seq: number | null = null;
+  if (which) seq = await cursorSeq(env, appId, q[which], which);
+  const now = nowIso();
+  const live = "app_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)";
+  const rows = (which === "after"
+    ? env.DB.prepare(`SELECT * FROM inbound WHERE ${live} AND app_seq > ?3 ORDER BY app_seq ASC LIMIT ?4`).bind(appId, now, seq, limit + 1)
+    : env.DB.prepare(`SELECT * FROM inbound WHERE ${live} AND (?3 IS NULL OR app_seq < ?3) ORDER BY app_seq DESC LIMIT ?4`).bind(appId, now, seq, limit + 1));
+  const res = (await rows.all<InboundRow>()).results;
+  const page = res.slice(0, limit);
+  const hasMore = res.length > limit;
+  const last = page[page.length - 1];
+  const data = page.map((r) => ({
+    object: "inbound", id: r.id, cursor: inboundCursor(r.app_seq!), received_at: r.created_at, state: r.outcome ?? "processing",
+    domain: r.envelope_to.split("@")[1] ?? "", envelope: { from: r.envelope_from, to: r.envelope_to }, from: r.from_header ?? r.envelope_from, subject: r.subject,
+    size_bytes: r.size_bytes, attachments: parse<AttachmentMeta[]>(r.attachments_json, []).length, expires_at: r.expires_at,
+  }));
+  if (which === "after") {
+    // Nothing new: hand the cursor back, so a poller can always store next_after as is.
+    return { object: "list", data, has_more: hasMore, next_after: last ? inboundCursor(last.app_seq!) : inboundCursor(seq!) };
+  }
+  return { object: "list", data, has_more: hasMore, next_before: hasMore && last ? inboundCursor(last.app_seq!) : null };
+}
+const inboundCursor = (seq: number) => `ic_${seq}`;
+async function cursorSeq(env: Env, appId: string, v: unknown, name: string): Promise<number> {
+  const bad = () => new HttpError(400, "invalid_parameter", `${name} must be a cursor this API returned (ic_…) or an inbound id of this app.`);
+  if (typeof v !== "string") throw bad();
+  const m = /^ic_(\d{1,15})$/.exec(v);
+  if (m) return Number(m[1]);
+  if (!/^in_[0-9A-Z]{26}$/.test(v)) throw bad();
+  const r = await env.DB.prepare("SELECT app_seq FROM inbound WHERE id = ?1 AND app_id = ?2").bind(v, appId).first<{ app_seq: number | null }>();
+  if (!r || r.app_seq === null) throw new HttpError(400, "invalid_parameter", `${name}: no inbound message of this app has that id (it may have expired and been removed; use the ic_… cursor instead).`);
+  return r.app_seq;
 }
 
 /** The raw message for download (owner) or an attachment by index; 404 when not stored or expired. */

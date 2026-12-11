@@ -157,7 +157,7 @@ async function rulesTab(data, ctx) {
     const ca = select({ options: [{ value: "drop", label: "Drop" }, { value: "forward_owner", label: "Forward to owner" }, { value: "store", label: "Store" }], value: catchall, onChange: (v) => { catchall = v; render(); }, ariaLabel: "Domain default action" });
     ca.style.width = "200px"; ca.style.height = "32px";
     t.tbody.append(html`<tr class="${catchall !== rd.catchall ? "changed" : ""}"><td class="meta">—</td><td class="narrow-hide"></td><td><span class="meta">always</span></td><td><span class="row">Domain default (catch-all)${catchall !== rd.catchall ? tag("changed") : ""}</span></td><td><span class="meta">everything else</span></td><td class="narrow-hide"></td><td class="narrow-hide"></td><td>${ca}</td><td class="narrow-hide"></td><td class="narrow-hide"></td><td></td></tr>`);
-    const notice = html`<div class="note">${icon("info")}<span>Rules route mail to <span class="mono">${d.name}</span> only. Forward destinations must be verified in <a href="${rd.destinations_url ?? "https://dash.cloudflare.com/?to=/:account/email-service/routing/destination-addresses"}" data-ext target="_blank" rel="noreferrer">Cloudflare Email Routing</a> (or added from the rule drawer); webhooks go to an <a href="/app/apps">app</a> with a webhook URL.</span></div>`;
+    const notice = html`<div class="note">${icon("info")}<span>Rules route mail to <span class="mono">${d.name}</span> only. Forward destinations must be verified in <a href="${rd.destinations_url ?? "https://dash.cloudflare.com/?to=/:account/email-service/routing/destination-addresses"}" data-ext target="_blank" rel="noreferrer">Cloudflare Email Routing</a> (or added from the rule drawer). Mail sent to an <a href="/app/apps">app</a> is posted to its webhook when it has one, and the app can always list it over its API key.</span></div>`;
     const parts = [t.el, notice];
     if (ch.length) {
       const list = html`<ul></ul>`;
@@ -198,13 +198,14 @@ async function rulesTab(data, ctx) {
       <td><span class="row">${r.name}${c ? tag(c.kind === "move" ? "moved" : c.kind === "add" ? "new" : "changed") : ""}</span></td>
       <td><span class="col" style="gap: 0"><span class="meta">${r.match === "wildcard" ? "wildcard" : "exact"}</span><span class="mono" style="font-size: 12px">${r.local_part}@${d.name}</span></span></td>
       <td class="mono narrow-hide">${r.sender_filter || html`<span class="meta">any</span>`}</td>
-      <td class="num tab narrow-hide">${r.max_size_mb} MB</td>
+      <td class="num tab narrow-hide">${r.max_size_mb === null || r.max_size_mb === undefined ? html`<span class="meta" title="The inbound size cap in Settings applies">global</span>` : `${r.max_size_mb} MB`}</td>
       <td>${(() => {
-        // A webhook rule whose app has no active webhook behaves as Store: show the effective action, name the app beside it.
-        const hookOff = r.action === "webhook" && r.target_id && !rd.apps.some((a) => a.id === r.target_id);
+        // A rule to an app without an active webhook still gives the app its mail (listed over the API); say there is no post.
+        const app = r.action === "webhook" && r.target_id ? rd.apps.find((a) => a.id === r.target_id) : null;
+        const hookOff = r.action === "webhook" && r.target_id && !app?.webhook;
         return hookOff
-          ? html`<span class="row" title="${r.target} has no active webhook, so matching mail is stored in Courier. Set the app's webhook again, or edit the rule."><span class="tag" style="font-weight: 600">Store</span><span class="meta">${r.target} · webhook off</span></span>`
-          : html`<span class="row"><span class="tag" style="font-weight: 600">${readable(r.action)}</span>${r.target ? html`<span class="mono" style="font-size: 12px">${r.target}</span>` : ""}</span>`;
+          ? html`<span class="row" title="${r.target} has no active webhook, so matching mail is stored for it: the app lists it with GET /api/inbound. Set a webhook on the app to have it posted too."><span class="tag" style="font-weight: 600">App</span><span class="mono" style="font-size: 12px">${r.target}</span><span class="meta">no webhook</span></span>`
+          : html`<span class="row"><span class="tag" style="font-weight: 600">${r.action === "webhook" ? "App" : readable(r.action)}</span>${r.target ? html`<span class="mono" style="font-size: 12px">${r.target}</span>` : ""}</span>`;
       })()}</td>
       <td class="num tab narrow-hide">${num(r.hits)}</td>
       <td class="narrow-hide"><span class="meta" title="${r.last_hit_at ? absUtc(r.last_hit_at) : ""}">${r.last_hit_at ? relTime(r.last_hit_at) : "never"}</span></td>
@@ -221,7 +222,7 @@ async function rulesTab(data, ctx) {
       default: return html`<span>“${c.r.name}” changes ${c.diff.map(readable).join(", ").toLowerCase()}${c.diff.includes("enabled") ? (c.r.enabled ? "; it starts matching" : "; it stops matching, mail falls through") : ""}.</span>`;
     }
   }
-  const verb = (r) => ({ forward: `be forwarded to ${r.target}`, webhook: `be stored and posted to ${r.target}`, store: "be stored", drop: "be dropped" }[r.action]);
+  const verb = (r) => ({ forward: `be forwarded to ${r.target}`, webhook: rd.apps.find((a) => a.name === r.target)?.webhook ? `be stored for ${r.target} and posted to its webhook` : `be stored for ${r.target}`, store: "be stored", drop: "be dropped" }[r.action]);
 
   function editRule(r) {
     const isNew = !r;
@@ -275,9 +276,9 @@ async function rulesTab(data, ctx) {
         addForm.append(pending, html`<div class="row">${addr}${send}${refresh}</div>`, msg, html`<span class="help">Destinations are the account's, shared by every domain; manage them in <a href="${rd.destinations_url ?? "https://dash.cloudflare.com/?to=/:account/email-service/routing/destination-addresses"}" data-ext target="_blank" rel="noreferrer">Cloudflare Email Routing</a>.</span>`);
         targetSlot.append(addForm);
       }
-      else if (draft.action === "webhook") targetSlot.append(field({ label: "Webhook of app", control: select({ options: rd.apps.map((a) => ({ value: a.name, label: a.name })), value: draft.target, onChange: (v) => { draft.target = v; draft.target_id = null; } }), block: true, help: "The app’s webhook URL receives inbound.received with the stored message." }).el);
+      else if (draft.action === "webhook") targetSlot.append(field({ label: "App", control: select({ options: rd.apps.map((a) => ({ value: a.name, label: a.webhook ? a.name : `${a.name} (no webhook)` })), value: draft.target, onChange: (v) => { draft.target = v; draft.target_id = null; } }), block: true, help: "The message is stored for the app, which lists it with GET /api/inbound; an app with a webhook also receives it as inbound.received." }).el);
     };
-    const action = segmented({ ariaLabel: "Action", large: true, value: draft.action, options: [{ value: "forward", label: "Forward" }, { value: "webhook", label: "Webhook" }, { value: "store", label: "Store" }, { value: "drop", label: "Drop" }], onChange: (v) => { draft.action = v; draft.target = v === "forward" ? rd.destinations[0] ?? null : v === "webhook" ? rd.apps[0]?.name ?? null : null; draft.target_id = null; renderTarget(); } });
+    const action = segmented({ ariaLabel: "Action", large: true, value: draft.action, options: [{ value: "forward", label: "Forward" }, { value: "webhook", label: "App" }, { value: "store", label: "Store" }, { value: "drop", label: "Drop" }], onChange: (v) => { draft.action = v; draft.target = v === "forward" ? rd.destinations[0] ?? null : v === "webhook" ? rd.apps[0]?.name ?? null : null; draft.target_id = null; renderTarget(); } });
     renderTarget();
     const cancel = html`<button type="button" class="btn">Cancel</button>`;
     const stage = html`<button type="button" class="btn btn-primary">${isNew ? "Add to staged changes" : "Stage change"}</button>`;

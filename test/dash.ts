@@ -31,6 +31,7 @@ export async function resetDb() {
   for (const tbl of ["audit", "rejections", "keys", "grants", "budgets", "bursts", "webhook_secrets", "rules", "deliveries", "dead_letters", "inbound", "inbound_seen", "recipients", "events", "idem", "suppressions", "attempts", "alerts", "send_jobs"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
   await env.DB.prepare("DELETE FROM apps WHERE id != 'app_system'").run();
   await env.DB.prepare("DELETE FROM domains").run();
+  await env.DB.prepare("UPDATE counters SET value = 0").run();
   for (const tbl of ["oauth_tokens", "oauth_codes", "oauth_clients", "owner_tokens"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
 }
 

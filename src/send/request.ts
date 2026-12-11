@@ -1,6 +1,7 @@
 import { HttpError } from "../http";
 import { parseAddress } from "../validate";
 import { sha256Hex, fromBase64 } from "../crypto";
+import { parseWhen } from "./when";
 
 /**
  * `POST /api/emails` wire format (spec §5.1, rule 6): Resend's fields, validated here into a normalized request.
@@ -16,6 +17,9 @@ export const MAX_HEADERS_BYTES = 16 * 1024;
 export const MAX_NON_X_HEADERS = 20;
 export const MAX_TAGS = 10;
 export const MAX_TAG_BYTES = 256;
+/** Scheduled sends: up to 30 days ahead, as on Resend; a time up to a minute past is read as "now" (clock skew). */
+export const MAX_SCHEDULE_MS = 30 * 86_400_000;
+export const SCHEDULE_PAST_GRACE_MS = 60_000;
 
 /** Cloudflare's allowlist (Email headers reference, 30 Nov 2026) plus `X-*`; `X-Courier-*` is reserved (rule 6). */
 export const HEADER_ALLOWLIST = new Set([
@@ -32,6 +36,8 @@ export interface Attachment { filename: string; content: string | null; path: st
 export interface SendRequest {
   from: Addr; to: Addr[]; cc: Addr[]; bcc: Addr[]; reply_to: Addr | null; subject: string; html: string | null; text: string | null;
   headers: Record<string, string>; attachments: Attachment[]; tags: { name: string; value: string }[]; fingerprint: string; approx_bytes: number;
+  /** As written by the caller until prepareSend reads it; from then on when the email is due (ISO, UTC). Null: sent at once. */
+  scheduled_at: string | null;
 }
 
 const bad = (field: string, why: string) => new HttpError(422, "validation_error", `${field} ${why}.`);
@@ -40,7 +46,10 @@ const bytes = (s: string) => te.encode(s).length;
 
 export async function parseSendRequest(body: Record<string, unknown>): Promise<SendRequest> {
   for (const k of Object.keys(body)) if (!KNOWN_FIELDS.has(k)) throw bad(k, "is not a field of this API (see the compatibility contract)");
-  if ("scheduled_at" in body) throw bad("scheduled_at", "is not supported by Courier");
+  // Kept as written here, and read (into an ISO time, checked against the window) only after the idempotency lookup, in
+  // prepareSend: what "tomorrow" or an absolute time means changes with the clock, and a retry must replay its first answer.
+  if (body.scheduled_at !== undefined && body.scheduled_at !== null && (typeof body.scheduled_at !== "string" || !body.scheduled_at.trim())) throw bad("scheduled_at", "must be an ISO 8601 date or a time in words, such as \"in 1 min\" or \"tomorrow at 9am UTC\"");
+  const scheduled_at = (body.scheduled_at as string | null | undefined) ?? null;
 
   const from = addr(body.from, "from");
   if (!from) throw bad("from", "is required");
@@ -75,7 +84,7 @@ export async function parseSendRequest(body: Record<string, unknown>): Promise<S
   if (approx_bytes > MAX_MESSAGE_BYTES) throw bad("message", `exceeds ${MAX_MESSAGE_BYTES} bytes including attachments`);
 
   const fingerprint = await sha256Hex(canonical(body));
-  return { from, to, cc, bcc, reply_to, subject, html, text, headers, attachments, tags, fingerprint, approx_bytes };
+  return { from, to, cc, bcc, reply_to, subject, html, text, headers, attachments, tags, fingerprint, approx_bytes, scheduled_at };
 }
 
 function addr(v: unknown, field: string): Addr | null {
@@ -166,6 +175,32 @@ function parseTags(v: unknown): { name: string; value: string }[] {
     if (bytes(o.name) > MAX_TAG_BYTES || bytes(o.value) > MAX_TAG_BYTES) throw bad(`tags[${i}]`, `name and value must be at most ${MAX_TAG_BYTES} bytes each`);
     return { name: o.name, value: o.value };
   });
+}
+
+/**
+ * `scheduled_at`: ISO 8601 or plain English (see when.ts), at most 30 days ahead. A time already past by more than a minute
+ * is refused; one within the minute is sent at once.
+ */
+export function scheduledAt(v: unknown, now: Date = new Date()): string | null {
+  const at = readScheduledAt(v, now);
+  return at === null ? null : scheduleWindow(at, now);
+}
+
+/** `scheduled_at` read into an ISO instant (null when absent); 422 when it cannot be read. */
+export function readScheduledAt(v: unknown, now: Date = new Date()): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string" || !v.trim()) throw bad("scheduled_at", "must be an ISO 8601 date or a time in words, such as \"in 1 min\" or \"tomorrow at 9am UTC\"");
+  const at = parseWhen(v, now);
+  if (!at || !Number.isFinite(at.getTime())) throw bad("scheduled_at", `could not be read: "${v.slice(0, 100)}". Use ISO 8601 (2026-08-05T11:52:01Z) or words such as "in 10 min", "tomorrow at 9am" or "Friday at 3pm ET"; times without a zone are UTC, and a local time that a daylight-saving change skips or repeats needs an offset`);
+  return at.toISOString();
+}
+
+/** The window: not more than a minute past (within it: now), at most 30 days ahead. */
+export function scheduleWindow(iso: string, now: Date = new Date()): string {
+  const ms = Date.parse(iso) - now.getTime();
+  if (ms < -SCHEDULE_PAST_GRACE_MS) throw bad("scheduled_at", `is in the past (${iso})`);
+  if (ms > MAX_SCHEDULE_MS) throw bad("scheduled_at", `is more than 30 days ahead (${iso})`);
+  return ms < 0 ? now.toISOString() : iso;
 }
 
 /** Deterministic JSON for fingerprints: object keys sorted recursively. */

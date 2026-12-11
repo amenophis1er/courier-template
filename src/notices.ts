@@ -22,7 +22,7 @@ export interface NoticeReport { sent: number; held: number; skipped: number; err
 }
 
 /** The system app's identity for the send path: it has no key (spec §3.3), so the key is a fixed marker. */
-export const SYSTEM_KEY: KeyRow = { id: "key_system", app_id: SYSTEM_APP_ID, prefix: "system", hash: "", state: "active", grace_until: null, last_used_at: null, revoked_at: null, created_at: "", updated_at: "" };
+export const SYSTEM_KEY: KeyRow = { id: "key_system", app_id: SYSTEM_APP_ID, name: null, prefix: "system", hash: "", state: "active", grace_until: null, last_used_at: null, revoked_at: null, created_at: "", updated_at: "" };
 export async function systemAuthed(env: Env): Promise<Authed | null> {
   const app = await env.DB.prepare("SELECT * FROM apps WHERE id = ?1").bind(SYSTEM_APP_ID).first<AppRow>();
   return app ? { app, key: SYSTEM_KEY } : null;

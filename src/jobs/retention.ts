@@ -14,7 +14,7 @@ export const DAY_MS = 86_400_000;
 export const SWEEP_BATCH = 500;
 export const SWEEP_TABLE_MS = 20_000;
 export const OBJECT_BATCH = 100;
-export const FIXED_DAYS = { rejections: 7, bursts: 1, budgets: 35, dead_letters: 30, alerts_resolved: 90, audit: 365 } as const;
+export const FIXED_DAYS = { rejections: 7, bursts: 1, budgets: 35, dead_letters: 30, alerts_resolved: 90, audit: 365, sandbox: 7 } as const;
 
 export interface TableReport { deleted: number; objects: number; done: boolean; error?: string }
 export interface RetentionReport { tables: Record<string, TableReport>; started_at: string; finished_at: string; ok: boolean }
@@ -45,7 +45,9 @@ export async function retention(env: Env, lease?: Lease): Promise<RetentionRepor
   await run("dead_letters", (c) => sweep(env, "dead_letters", "received_at < ?1", [cut(FIXED_DAYS.dead_letters)], c));
   await run("alerts", (c) => sweep(env, "alerts", "state = 'resolved' AND resolved_at < ?1", [cut(FIXED_DAYS.alerts_resolved)], c));
   await run("audit", (c) => sweep(env, "audit", "created_at < ?1", [cut(FIXED_DAYS.audit)], c));
-  await run("attempts", (c) => sweepAttempts(env, metaCut, c));
+  // Sandbox emails go after a week, or with the rest when metadata is kept for less.
+  await run("attempts", (c) => sweepAttempts(env, metaCut, c, cut(FIXED_DAYS.sandbox) > metaCut ? cut(FIXED_DAYS.sandbox) : metaCut));
+  await run("scheduled_attachments", (c) => sweepJobAttachments(env, c));
   // Rows the attempt sweep does not reach: orphan events (no attempt), inbound webhook deliveries (subject is an inbound id).
   await run("events_orphans", (c) => sweep(env, "events", "attempt_id IS NULL AND received_at < ?1", [metaCut], c));
   await run("deliveries", (c) => sweepDeliveries(env, "created_at < ?1", [metaCut], c));
@@ -131,10 +133,11 @@ async function sweepDeliveries(env: Env, predicate: string, binds: unknown[], c:
 }
 
 /** Attempts older than the metadata retention: ≤ 100 ids at a time, children first, the attempt last; payload objects of their deliveries first of all. */
-async function sweepAttempts(env: Env, cutoff: string, c: Clock): Promise<TableReport> {
+async function sweepAttempts(env: Env, cutoff: string, c: Clock, sandboxCutoff = cutoff): Promise<TableReport> {
   let deleted = 0; let objects = 0;
   for (;;) {
-    const ids = (await env.DB.prepare("SELECT id FROM attempts WHERE created_at < ?1 ORDER BY created_at LIMIT ?2").bind(cutoff, OBJECT_BATCH).all<{ id: string }>()).results.map((r) => r.id);
+    // An email still waiting for the queue (a scheduled send can wait 30 days) is kept whatever its age: it goes once sent.
+    const ids = (await env.DB.prepare(`SELECT id FROM attempts WHERE (created_at < ?1 OR (sandbox = 1 AND created_at < ?3)) AND NOT (${WAITING}) ORDER BY created_at LIMIT ?2`).bind(cutoff, OBJECT_BATCH, sandboxCutoff).all<{ id: string }>()).results.map((r) => r.id);
     if (!ids.length) return { deleted, objects, done: true };
     for (let i = 0; i < ids.length; i += 50) {
       const chunk = ids.slice(i, i + 50);
@@ -155,5 +158,39 @@ async function sweepAttempts(env: Env, cutoff: string, c: Clock): Promise<TableR
     }
     if (ids.length < OBJECT_BATCH) return { deleted, objects, done: true };
     if (Date.now() > c.stopAt) return { deleted, objects, done: false };
+  }
+}
+
+/**
+ * An attempt that waits for the queue (scheduled sends, batch emails not yet sent), or whose claim has not settled yet: a
+ * failure claim is undone when its batch fails, so an accepted queued attempt is kept until its state moves on.
+ */
+const WAITING = "state = 'accepted' AND queued_at IS NOT NULL";
+
+/**
+ * Attachments of scheduled sends whose email no longer waits: sent, canceled, failed or gone. Their job deletes them
+ * at once; this catches what that missed (an R2 error then, or a request that died between the upload and the admission).
+ * Objects younger than an hour are left: their admission may still be in progress.
+ */
+export async function sweepJobAttachments(env: Env, c: Clock, pageSize = 500): Promise<TableReport> {
+  // Where the last run stopped (R2 lists in key order): a long run of waiting emails does not keep later orphans from the sweep.
+  const CURSOR = "retention:send-jobs-cursor";
+  let deleted = 0; let cursor: string | undefined = (await env.KV.get(CURSOR)) ?? undefined;
+  const young = Date.now() - 60 * 60_000;
+  for (;;) {
+    const page = await env.R2.list({ prefix: "send-jobs/", cursor, limit: pageSize });
+    const old = page.objects.filter((o) => o.uploaded.getTime() < young);
+    const ids = [...new Set(old.map((o) => o.key.split("/")[1]).filter(Boolean))];
+    const waiting = new Set<string>();
+    for (let i = 0; i < ids.length; i += 90) {
+      const chunk = ids.slice(i, i + 90);
+      const rows = await env.DB.prepare(`SELECT id FROM attempts WHERE id IN (${chunk.map((_, j) => `?${j + 1}`).join(", ")}) AND ${WAITING}`).bind(...chunk).all<{ id: string }>();
+      for (const r of rows.results) waiting.add(r.id);
+    }
+    const gone = old.filter((o) => !waiting.has(o.key.split("/")[1])).map((o) => o.key);
+    if (gone.length) { await env.R2.delete(gone); deleted += gone.length; }
+    if (!page.truncated) { if (cursor) await env.KV.delete(CURSOR); return { deleted, objects: deleted, done: true }; }
+    cursor = page.cursor;
+    if (Date.now() > c.stopAt) { await env.KV.put(CURSOR, cursor); return { deleted, objects: deleted, done: false }; }
   }
 }

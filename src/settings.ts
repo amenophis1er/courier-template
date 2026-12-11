@@ -10,6 +10,7 @@ import { connectToken, testPermissions, storedPermissions, type PermissionCheck 
 import { openAlert, resolveAlert, listAlerts } from "./alerts";
 import { preflight } from "./preflight";
 import { bootstrapped } from "./bootstrap";
+import { updateView, setCheckEnabled, checkEnabled, checkForUpdate } from "./updates";
 
 /**
  * Settings (04 §11, 07 §3): the single settings row as the screen reads it, PATCH by section, the token re-test, and the
@@ -63,9 +64,10 @@ export async function tokenView(env: Env, r?: SettingsRow): Promise<TokenView> {
 
 export async function settingsView(env: Env) {
   const [r, auth] = await Promise.all([row(env), authState(env)]);
-  const [token, left] = await Promise.all([
+  const [token, left, update] = await Promise.all([
     tokenView(env, r),
     env.DB.prepare("SELECT count(*) AS n FROM domains WHERE removed_at IS NULL").first<{ n: number }>(),
+    updateView(env),
   ]);
   return {
     settings: {
@@ -81,7 +83,7 @@ export async function settingsView(env: Env) {
         bounce_rate_pct: r.alert_bounce_rate_pct, min_recipients_per_hour: r.alert_bounce_min_recipients, cooldown_hours: r.alert_cooldown_hours,
         quota_pct: r.alert_quota_pct, send_to: r.alert_to ?? "",
       },
-      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: UPDATE_URL },
+      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: UPDATE_URL, update },
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
       // names are the template's; an install that renamed them in the deploy form knows its own.
       uninstall: {
@@ -152,6 +154,14 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
     }
     if (Object.keys(c).length) changes.alerts = c;
   }
+  // The update check lives in KV: validated here, written after the rest.
+  let updatesOn: boolean | undefined;
+  if ("updates" in b) {
+    const u = section(b, "updates");
+    if (typeof u.check !== "boolean") throw invalid("updates.check", "must be true or false");
+    updatesOn = u.check;
+    if (updatesOn !== (await checkEnabled(env))) changes.updates = { check: updatesOn };
+  }
   // Every section is validated above before anything is written. The token goes first: it is verified against Cloudflare
   // and refused as a whole, so a refused token leaves the other sections unwritten too.
   if ("token" in b) {
@@ -161,14 +171,28 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
     // The same account as the token being replaced: a rotation never moves the install to another account.
     await connectToken(env, { token: value, account_id: tok.connected ? tok.account_id : undefined }, actor);
   }
-  if (sets.length) {
-    set("updated_at", now);
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`).bind(...binds),
-      auditStatement(env, actor.sub, "settings.update", null, changes, actor.ip),
-    ]);
+  // The switch is written first and put back if the database write fails, so a failed PATCH changes nothing.
+  if (updatesOn !== undefined && changes.updates) await setCheckEnabled(env, updatesOn);
+  try {
+    if (sets.length) {
+      set("updated_at", now);
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`).bind(...binds),
+        auditStatement(env, actor.sub, "settings.update", null, changes, actor.ip),
+      ]);
+    } else if (changes.updates) await auditStatement(env, actor.sub, "settings.update", null, changes, actor.ip).run();
+  } catch (e) {
+    if (updatesOn !== undefined && changes.updates) await setCheckEnabled(env, !updatesOn).catch(() => {});
+    throw e;
   }
   return settingsView(env);
+}
+
+/** POST /api/settings/updates/check: the daily check, now. Off → 409; no answer → the last one, with ok false. */
+export async function checkUpdatesNow(env: Env) {
+  if (!(await checkEnabled(env))) throw new HttpError(409, "update_check_off", "The update check is off. Turn it on first.");
+  const r = await checkForUpdate(env);
+  return { ok: r.ok, update: await updateView(env) };
 }
 
 /**

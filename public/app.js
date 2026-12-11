@@ -10,7 +10,7 @@ import { closePopover, popover } from "./ui/popover.js";
 import { errorDialog } from "./ui/dialog.js";
 import { logout } from "./auth.js";
 import { closeDrawer, drawerId } from "./ui/drawer.js";
-import { timeUtc, absUtc, relTime, num } from "./ui/format.js";
+import { timeUtc, absUtc, relTime, num, safeHref } from "./ui/format.js";
 
 export const APP_BASE = "/app";
 export const VERSION_FALLBACK = "1.0.0";
@@ -315,6 +315,7 @@ function focusLogSearch() {
 
 /* ---------- Banners: storage, kill switch, then open alerts newest first; collapse after three ---------- */
 
+const UPDATE_DISMISSED = "courier.update.dismissed";
 async function loadBanners() {
   const el = state.bannersEl;
   if (!el) return;
@@ -325,6 +326,14 @@ async function loadBanners() {
     if (db >= 9) items.push(banner({ tone: "bad", text: html`<span><b>Storage full:</b> sends stop above 9 GB. Shorten retention to free space.</span>`, link: { href: `${APP_BASE}/settings#retention`, label: "Settings › Retention" } }));
     else if (db >= 7) items.push(banner({ tone: "warning", text: html`<span><b>Storage at ${db.toFixed(1)} GB:</b> bodies stop at 8 GB and sends at 9 GB.</span>`, link: { href: `${APP_BASE}/settings#retention`, label: "Settings › Retention" } }));
     if (s.settings.kill_switch.on) items.push(banner({ tone: "bad", text: html`<span><b>Kill switch on:</b> new sends from apps are refused with <span class="mono">503 sending_disabled</span>; alerts still go out; queues keep running.${s.settings.kill_switch.reason ? ` Reason: ${s.settings.kill_switch.reason}` : ""}</span>`, link: { href: `${APP_BASE}/settings#kill-switch`, label: "Settings › Kill switch" } }));
+    // A newer release: until dismissed for that version.
+    const up = s.settings.about?.update;
+    const dismissed = () => { try { return localStorage.getItem(UPDATE_DISMISSED); } catch { return null; } };
+    if (up?.available && dismissed() !== up.latest.version) {
+      const dismiss = html`<button type="button" class="btn btn-ghost btn-sm">Dismiss</button>`;
+      dismiss.addEventListener("click", () => { try { localStorage.setItem(UPDATE_DISMISSED, up.latest.version); } catch { /* private mode: it shows again next load */ } loadBanners(); });
+      items.push(banner({ tone: "progress", text: html`<span><b>Courier ${up.latest.version} is available.</b> You run ${s.settings.about.version}. <a href="${safeHref(up.latest.changelog_url)}" target="_blank" rel="noreferrer">What changed</a></span>`, action: dismiss, link: { href: `${APP_BASE}/settings#about`, label: "How to update" } }));
+    }
     // Not yet acknowledged first, then failures before warnings, then newest.
     const rank = (x) => (x.acknowledged_at ? 2 : 0) + (x.kind === "domain_failed" ? 0 : 1);
     const open = a.alerts.filter((x) => x.state === "open").sort((x, y) => rank(x) - rank(y) || new Date(y.opened_at) - new Date(x.opened_at));

@@ -203,11 +203,11 @@ describe("POST /api/emails/batch", () => {
     const id = r.body.data[0].id;
     enqueued = [];
     await E.DB.prepare("UPDATE attempts SET queued_at = ?2 WHERE id = ?1").bind(id, new Date(Date.now() - 6 * 60e3).toISOString()).run();
-    expect(await reconcileQueued(E)).toEqual({ requeued: 1, abandoned: 0, held: 0 });
+    expect(await reconcileQueued(E)).toEqual({ requeued: 1, abandoned: 0, held: 0, scheduled: 0 });
     expect(enqueued).toEqual([id]);
     enqueued = [];
     await E.DB.prepare("UPDATE attempts SET queued_at = ?2 WHERE id = ?1").bind(id, new Date(Date.now() - 61 * 60e3).toISOString()).run();
-    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 1, held: 0 });
+    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 1, held: 0, scheduled: 0 });
     expect(await E.DB.prepare("SELECT state, reason FROM attempts WHERE id = ?1").bind(id).first()).toEqual({ state: "failed", reason: "queue_timeout" });
     expect(await dispatchQueued(E, id)).toBe("skipped");
     expect(calls).toHaveLength(0);
@@ -228,7 +228,7 @@ describe("POST /api/emails/batch", () => {
     const left = await E.DB.prepare("SELECT id, state, queued_at FROM attempts WHERE app_id = ?1").bind(appId).first<{ id: string; state: string; queued_at: string }>();
     expect(left).toMatchObject({ state: "accepted", queued_at: expect.stringMatching(/^held/) });
     expect(await dispatchQueued(E, left!.id)).toBe("skipped");
-    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 0, held: 0 });
+    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 0, held: 0, scheduled: 0 });
     expect(enqueued).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
@@ -239,7 +239,7 @@ describe("POST /api/emails/batch", () => {
     const id = r.body.data[0].id;
     await E.DB.prepare("UPDATE attempts SET queued_at = 'held', created_at = ?2 WHERE id = ?1").bind(id, new Date(Date.now() - 11 * 60e3).toISOString()).run();
     expect(await dispatchQueued(E, id)).toBe("skipped");
-    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 0, held: 1 });
+    expect(await reconcileQueued(E)).toEqual({ requeued: 0, abandoned: 0, held: 1, scheduled: 0 });
     expect(await E.DB.prepare("SELECT state FROM attempts WHERE id = ?1").bind(id).first<string>("state")).toBe("failed");
     expect(await E.DB.prepare("SELECT used FROM budgets WHERE app_id = ?1").bind(appId).first<number>("used")).toBe(0);
     expect(await E.DB.prepare("SELECT count(*) AS n FROM idem WHERE attempt_id = ?1").bind(id).first<number>("n")).toBe(0);

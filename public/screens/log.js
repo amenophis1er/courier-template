@@ -39,14 +39,16 @@ export async function render(ctx) {
   const attDd = filterDropdown({ label: "Send attempt", vocab: "attempt", options: ATTEMPT.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.attempt, onChange: (v) => { f.attempt = v; apply(); }, ...dis(f.direction === "in" || f.direction === "rejected", "Only outbound sends have an attempt state.") });
   const recDd = filterDropdown({ label: "Recipient outcome", vocab: "recipient", options: RECIPIENT.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.recipient_outcome, onChange: (v) => { f.recipient_outcome = v; apply(); }, ...dis(f.direction === "in" || f.direction === "rejected", "Only outbound sends have recipient outcomes.") });
   const inDd = filterDropdown({ label: "Inbound outcome", vocab: "inbound", options: INBOUND.map((s) => ({ value: s, label: readable(s), meta: s })), values: f.inbound_outcome, onChange: (v) => { f.inbound_outcome = v; apply(); }, ...dis(f.direction === "out" || f.direction === "rejected", "Only inbound messages have an inbound outcome.") });
+  // emails sent with test keys, shown only or hidden (one choice: the last one picked wins).
+  const sbDd = filterDropdown({ label: "Sandbox", options: [{ value: "only", label: "Only sandbox emails" }, { value: "hide", label: "Hide sandbox emails" }], values: f.sandbox ? [f.sandbox] : [], onChange: (v) => { f.sandbox = v.find((x) => x !== f.sandbox) ?? (v.length ? f.sandbox : null); sbDd.setValues(f.sandbox ? [f.sandbox] : []); apply(); } });
   // Phones fold everything but direction and search behind "Filters (n)" (CSS: .logbar.open).
-  const nActive = () => f.app.length + f.domain.length + f.attempt.length + f.recipient_outcome.length + f.inbound_outcome.length + (f.range.preset !== "24h" ? 1 : 0);
+  const nActive = () => f.app.length + f.domain.length + f.attempt.length + f.recipient_outcome.length + f.inbound_outcome.length + (f.sandbox ? 1 : 0) + (f.range.preset !== "24h" ? 1 : 0);
   const moreBtn = html`<button type="button" class="btn log-more-btn" aria-expanded="false">${icon("filter")}<span></span></button>`;
   const setMoreLabel = () => { q(moreBtn, "span").textContent = nActive() ? `Filters (${nActive()})` : "Filters"; };
   setMoreLabel();
   moreBtn.addEventListener("click", () => { const open = bar.classList.toggle("open"); moreBtn.setAttribute("aria-expanded", String(open)); });
-  for (const el of [appDd, domDd, attDd, recDd, inDd]) el.classList.add("log-more");
-  row1.append(dir, moreBtn, appDd, domDd, attDd, recDd, inDd);
+  for (const el of [appDd, domDd, attDd, recDd, inDd, sbDd]) el.classList.add("log-more");
+  row1.append(dir, moreBtn, appDd, domDd, attDd, recDd, inDd, sbDd);
   const range = dateRange({ range: f.range, onChange: (r) => { f.range = r; apply(); } });
   const search = typedSearch({ type: f.q_type, value: f.q, onSubmit: ({ type, value }) => { f.q_type = type; f.q = value; apply(); } });
   search.classList.add("log-search");
@@ -68,7 +70,7 @@ export async function render(ctx) {
     emptyFiltered: { onClear: () => clear.click() },
     renderRow: (r) => logRow(r, ctx),
   });
-  t.el.classList.add("log-tbl");
+  t.el.classList.add("log-tbl", "log-screen-tbl");
   page.append(t.el);
   let rows = [];
 
@@ -79,7 +81,7 @@ export async function render(ctx) {
     try {
       const b = rangeBounds(f.range);
       const { data } = await get(`/api/log${qs({ ...serialize(f, true), from: b.from, to: b.to, cursor, limit: 50 })}`);
-      stamp.textContent = `as of ${relTime(data.as_of)}`; stamp.title = absUtc(data.as_of);
+      stamp.textContent = `as of ${relTime(data.as_of, Math.max(Date.now(), Date.parse(data.as_of) || 0))}`; /* a server clock ahead of ours reads "0 s ago" */ stamp.title = absUtc(data.as_of);
       if (reset) t.setRows(data.rows, { filtered: isFiltered(f) }); else t.appendRows(data.rows, { arrive: true });
       rows = rows.concat(data.rows);
       loaded += data.rows.length; cursor = data.next_cursor;
@@ -105,6 +107,7 @@ export async function render(ctx) {
     for (const s of f.attempt) items.push([`Send attempt = ${readable(s)}`, () => { f.attempt = f.attempt.filter((x) => x !== s); attDd.setValues(f.attempt); }]);
     for (const s of f.recipient_outcome) items.push([`Recipient outcome = ${readable(s)}`, () => { f.recipient_outcome = f.recipient_outcome.filter((x) => x !== s); recDd.setValues(f.recipient_outcome); }]);
     for (const s of f.inbound_outcome) items.push([`Inbound outcome = ${readable(s)}`, () => { f.inbound_outcome = f.inbound_outcome.filter((x) => x !== s); inDd.setValues(f.inbound_outcome); }]);
+    if (f.sandbox) items.push([f.sandbox === "only" ? "Sandbox emails only" : "Sandbox emails hidden", () => { f.sandbox = null; sbDd.setValues([]); }]);
     if (f.q) items.push([`${SEARCH_TYPES.find((x) => x[0] === f.q_type)?.[3] ?? ""}${f.q}`, () => { f.q = ""; search.set(f.q_type, ""); }]);
     for (const [label, remove] of items) chipsRow.append(filterChip(label, () => { remove(); apply(); }));
     chipsRow.classList.toggle("hidden", !items.length);
@@ -117,14 +120,14 @@ export async function render(ctx) {
 function parse(qy) {
   const list = (s) => (s ? String(s).split(",").filter(Boolean) : []);
   const range = qy.from && qy.to ? { preset: "custom", from: qy.from, to: qy.to } : { preset: qy.range ?? "24h" };
-  return { direction: qy.direction ?? "all", app: list(qy.app), domain: list(qy.domain), attempt: list(qy.attempt), recipient_outcome: list(qy.recipient_outcome), inbound_outcome: list(qy.inbound_outcome), range, q_type: qy.q_type ?? "recipient", q: qy.q ?? "" };
+  return { direction: qy.direction ?? "all", app: list(qy.app), domain: list(qy.domain), attempt: list(qy.attempt), recipient_outcome: list(qy.recipient_outcome), inbound_outcome: list(qy.inbound_outcome), sandbox: qy.sandbox === "only" || qy.sandbox === "hide" ? qy.sandbox : null, range, q_type: qy.q_type ?? "recipient", q: qy.q ?? "" };
 }
 function serialize(f, forApi = false) {
-  const out = { direction: f.direction === "all" ? undefined : f.direction, app: f.app, domain: f.domain, attempt: f.attempt, recipient_outcome: f.recipient_outcome, inbound_outcome: f.inbound_outcome, q_type: f.q ? f.q_type : undefined, q: f.q || undefined };
+  const out = { direction: f.direction === "all" ? undefined : f.direction, app: f.app, domain: f.domain, attempt: f.attempt, recipient_outcome: f.recipient_outcome, inbound_outcome: f.inbound_outcome, sandbox: f.sandbox || undefined, q_type: f.q ? f.q_type : undefined, q: f.q || undefined };
   if (!forApi) { if (f.range.preset === "custom") { out.from = f.range.from; out.to = f.range.to; } else if (f.range.preset !== "24h") out.range = f.range.preset; }
   return out;
 }
-const isFiltered = (f) => f.direction !== "all" || f.app.length || f.domain.length || f.attempt.length || f.recipient_outcome.length || f.inbound_outcome.length || !!f.q;
+const isFiltered = (f) => f.direction !== "all" || f.app.length || f.domain.length || f.attempt.length || f.recipient_outcome.length || f.inbound_outcome.length || !!f.sandbox || !!f.q;
 
 /** The state cell's line: a rejection code becomes its sentence, with the code kept as a tooltip. */
 /** Out and rejected rows name the app; inbound rows have none, so they name the receiving domain. */
@@ -150,7 +153,7 @@ function logRow(r, ctx) {
     <td class="mono narrow-hide ellipsis" title="${r.recipient ?? ""}">${r.recipient ? (r.recipients > 1 ? `${r.recipient} +${r.recipients - 1}` : r.recipient) : "—"}</td>
     <td class="mono narrow-hide ellipsis" title="${r.sender ?? ""}">${r.sender ?? "—"}</td>
     <td class="subject" title="${r.subject ?? ""}">${r.subject ?? html`<span class="meta">—</span>`}</td>
-    <td class="state-cell"><span>${stateChip(r)}${rowSummary(r)}</span></td>
+    <td class="state-cell"><span>${stateChip(r)}${r.sandbox ? html`<span class="tag" title="Sent with a test key: checked and logged, never sent">Sandbox</span>` : ""}${rowSummary(r)}</span></td>
     <td class="mono narrow-hide" style="color: var(--c-text-meta)" title="${r.id}">${middle(r.id, 6)}</td>
   </tr>`;
   tr.classList.add("clickable");

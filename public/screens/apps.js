@@ -13,13 +13,13 @@ import { pauseDialog, archiveDialog } from "./app-detail.js";
 
 export const title = () => "Apps";
 
-/** Server rule (src/apps.ts createApp): 1 to 64 characters, letters, digits, space, dot, underscore or dash, not starting with a space or punctuation; `courier` is the system app. */
+/** Server rule (src/apps.ts createApp): 1 to 64 characters, letters, digits, space, dot, underscore or dash, not starting with a space or punctuation; `ownsend` (and `courier`, its old name) is the system app. */
 export const APP_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
-export const APP_NAME_HELP = "1 to 64 characters: letters, digits, space, dot, underscore or dash, starting with a letter or digit. “courier” is reserved for the system app.";
+export const APP_NAME_HELP = "1 to 64 characters: letters, digits, space, dot, underscore or dash, starting with a letter or digit. “ownsend” and “courier” are reserved for the system app.";
 export function appNameError(n) {
   if (!n) return "Enter a name for the app.";
   if (!APP_NAME.test(n)) return `The name must be ${APP_NAME_HELP.charAt(0).toLowerCase()}${APP_NAME_HELP.slice(1, APP_NAME_HELP.indexOf("."))}.`;
-  if (n.toLowerCase() === "courier") return "“courier” is the system app; choose another name.";
+  if (["ownsend", "courier"].includes(n.toLowerCase())) return `“${n.toLowerCase()}” is reserved for the system app; choose another name.`;
   return null;
 }
 

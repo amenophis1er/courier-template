@@ -52,7 +52,7 @@ export const GLOSSARY = {
   archived: "Hidden from lists, keys revoked, grants removed; the log keeps its rows.",
   grace: "This key still works until its grace period ends, then it is revoked.",
   revoked: "Requests with this key get 401.",
-  sending_disabled: "The kill switch is on: sends from every app except courier are refused with 503 sending_disabled.",
+  sending_disabled: "The kill switch is on: sends from every app except the system app are refused with 503 sending_disabled.",
   system: "System app: no key, granted every sendable domain automatically, unlimited budget, not stopped by the kill switch. It cannot be edited or archived.",
   // reputation and alerts
   healthy: "Cloudflare reports the account’s sending reputation as healthy.",

@@ -628,6 +628,8 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
   const now = nowIso();
   const aid = attemptId();
   const from = `courier@${r.name}`;
+  // The system app's own name (ownsend, or courier where an app of the install took ownsend): the label every system send carries.
+  const sysName = (await env.DB.prepare("SELECT name FROM apps WHERE id = ?1").bind(SYSTEM_APP_ID).first<{ name: string }>())?.name ?? "ownsend";
   const subject = `Ownsend: suppression check for ${r.name}`;
   let result: SendResult | null = null; let last: string;
   let state: "sent" | "partial" | "failed" | "unknown" = "unknown"; let cfCode: string | null = null; let responseJson: string | null = null;
@@ -636,7 +638,7 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
     const res = await cfCall<SendResult>(env, "POST", "/accounts/{account_id}/email/sending/send", {
       from: { address: from, name: "Ownsend" }, to: [{ address: owner }, { address: probeTo }], subject,
       text: `Ownsend checked that ${r.name} drops suppressed recipients. Nothing to do: this message confirms the setting on your side. Probe ${tries} of ${PROBE_MAX_TRIES}.`,
-      headers: { "X-Courier-Id": aid, "X-Courier-App": "courier" },
+      headers: { "X-Courier-Id": aid, "X-Courier-App": sysName },
     });
     result = res.result; responseJson = JSON.stringify(res.raw).slice(0, 16384);
     const ok = (result.queued ?? []).concat(result.delivered ?? []).map((x) => x.toLowerCase());

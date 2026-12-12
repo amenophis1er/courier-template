@@ -265,7 +265,7 @@ async function stepTest(setup, ctx) {
     toF.setError(null); send.disabled = true;
     try { await post("/api/setup/test", { to: v }); update(); } catch (e) { sendMeta.textContent = e.message; send.disabled = false; }
   });
-  const toF = field({ label: "Recipient", control: to, help: viaApp ? `Sent as ${from.name} <${from.address}> by the app ${setup.app.name}, with the key you were shown: the same send your service will make.` : `Sent from ${from.address} by the courier system app.` });
+  const toF = field({ label: "Recipient", control: to, help: viaApp ? `Sent as ${from.name} <${from.address}> by the app ${setup.app.name}, with the key you were shown: the same send your service will make.` : `Sent from ${from.address} by Ownsend's system app.` });
   if (setup.test.sent_at || setup.test.lock_until || setup.test.pending) update();
   const body = html`<div class="stack">${head("Send the first message", "One real message proves the domain, the token, the key and the event subscription work end to end.")}<div class="row" style="align-items: flex-end; flex-wrap: wrap">${toF.el}${send}</div>${sendMeta}${outcome}<fieldset class="panel" style="margin: 0; padding: 16px; border: 1px solid var(--c-border)"><legend class="lbl" style="padding: 0 6px">Both open the dashboard</legend><div class="stack">${delivered}${received}</div></fieldset>${errSlot}</div>`;
   return { body, foot: foot(back(4), skip, finish) };

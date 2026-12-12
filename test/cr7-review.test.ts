@@ -269,8 +269,12 @@ describe("stages", () => {
   it("M14 M18: a probe whose owner copy bounced is not confirmed even with the probe address suppressed; the attempt row is the system app's with request_ip probe", async () => {
     const id = await created();
     await stage(id); await stage(id);
-    cf.send = (body) => ({ result: { message_id: "<p1@example.com>", delivered: [], queued: [], permanent_bounces: [body.to[0].address], suppressed_recipients: [body.to[1].address] } });
+    let headers: Record<string, string> = {};
+    cf.send = (body) => { headers = body.headers; return { result: { message_id: "<p1@example.com>", delivered: [], queued: [], permanent_bounces: [body.to[0].address], suppressed_recipients: [body.to[1].address] } }; };
+    await E.DB.prepare("UPDATE apps SET name = 'courier' WHERE id = 'app_system'").run(); // the header is the system app's current name
     const r = await stage(id);
+    await E.DB.prepare("UPDATE apps SET name = 'ownsend' WHERE id = 'app_system'").run();
+    expect(headers["X-Courier-App"]).toBe("courier");
     expect(r.body.failed).toBeNull();
     expect(r.body.domain).toMatchObject({ stage: "drop_set", drop_suppressed_confirmed_at: null, sendable: false, probe: { tries: 1, last: "owner not queued, probe suppressed" } });
     const a = await E.DB.prepare("SELECT * FROM attempts").first<any>();

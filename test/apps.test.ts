@@ -42,6 +42,7 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     await makeApp("shop");
     expect((await dash("POST", "/api/apps", { name: "Shop", grants: ["dom_a"] })).body).toMatchObject({ statusCode: 409, name: "name_taken" });
     expect((await dash("POST", "/api/apps", { name: "courier", grants: ["dom_a"] })).status).toBe(422);
+    expect((await dash("POST", "/api/apps", { name: "Ownsend", grants: ["dom_a"] })).status).toBe(422);
     expect((await dash("POST", "/api/apps", "{not json")).body).toMatchObject({ statusCode: 400, name: "invalid_parameter" });
   });
 

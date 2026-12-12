@@ -16,6 +16,7 @@ import { invalid, parseAddress, parseAllowEntry } from "./validate";
  */
 
 export const SYSTEM_APP_ID = "app_system";
+export const RESERVED_APP_NAMES = ["ownsend", "courier"];
 export const MAX_GRACE_HOURS = 72;
 export const SECRET_RETIRE_MS = 24 * 60 * 60_000;
 
@@ -83,7 +84,8 @@ export interface CreateInput { name: string; description?: string; grants: strin
 /** New app (screen 4.2): name, ≥ 1 grant, optional default from; the first key is issued in the same batch. */
 export async function createApp(env: Env, input: CreateInput, actor: Actor): Promise<{ app: AppView; key: string; key_id: string }> {
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(input.name)) throw invalid("name", "must be 1 to 64 characters: letters, digits, space, dot, underscore or dash");
-  if (input.name.toLowerCase() === "courier") throw invalid("name", "is reserved for the system app");
+  // The system app is "ownsend"; "courier", its old name, stays reserved too (and is still its name on an install where an app already took "ownsend").
+  if (RESERVED_APP_NAMES.includes(input.name.toLowerCase())) throw invalid("name", "is reserved for the system app");
   if (!input.grants.length) throw invalid("grants", "must name at least one domain");
   const granted = await resolveDomains(env, input.grants, "grants");
   const defaultFrom = checkDefaultFrom(input.default_from, granted) ?? null;

@@ -99,7 +99,7 @@ export async function render(ctx) {
   };
   const killPanel = () => {
     // Kill switch
-    const ks = toggle({ label: "Kill switch", checked: s.kill_switch.on, help: "On: new sends from every app except courier are refused with 503 sending_disabled. Alerts still go out; queues, inbound and the dashboard keep working.", onChange: (next) => { toggleKill(next); return false; } });
+    const ks = toggle({ label: "Kill switch", checked: s.kill_switch.on, help: "On: new sends from every app except the system app are refused with 503 sending_disabled. Alerts still go out; queues, inbound and the dashboard keep working.", onChange: (next) => { toggleKill(next); return false; } });
     const ksMeta = html`<span class="meta">${s.kill_switch.on ? `On since ${absUtc(s.kill_switch.set_at, { seconds: false })}${s.kill_switch.reason ? ` · ${s.kill_switch.reason}` : ""}` : ""}</span>`;
     const kill = panel({ title: "Kill switch", id: "kill-switch", body: html`<div class="stack-sm">${ks}${ksMeta}</div>` });
     async function toggleKill(next) {

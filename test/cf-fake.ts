@@ -15,6 +15,8 @@ export class FakeCloudflare {
   /** D1 databases on the account; the real API reports `file_size` in bytes. */
   databases: { uuid: string; name: string; file_size: number }[] = [{ uuid: "d1-courier-uuid", name: "courier", file_size: 4_194_304 }];
   createMakesRecords = false;
+  /** Like the real API: the sending domain's /dns hands out TXT values quoted. */
+  quoteRequired = false;
   subdomains = new Map<string, { tag: string; zone: string; name: string; drop_suppressed_recipients: boolean; preview_enabled: boolean }>();
   records: Rec[] = [];
   queues = [{ queue_id: "q-events", queue_name: "courier-events" }, { queue_id: "q-jobs", queue_name: "courier-jobs" }];
@@ -55,7 +57,7 @@ export class FakeCloudflare {
     if (Array.isArray(st)) return { status: "misconfigured", records: required, errors: st.map((code) => ({ code })) };
     // Derive from what exists: everything present → ready, else missing codes.
     const errors: { code: string; missing?: unknown }[] = [];
-    const has = (r: Omit<Rec, "id">) => this.records.some((e) => e.type === r.type && e.name === r.name && (e.content === r.content || (r.type === "TXT" && r.name.startsWith("_dmarc.") && e.content.startsWith("v=DMARC1"))));
+    const has = (r: Omit<Rec, "id">) => this.records.some((e) => e.type === r.type && e.name === r.name && (e.content === r.content || (r.type === "TXT" && r.name.startsWith("_dmarc.") && e.content.replace(/^"/, "").startsWith("v=DMARC1"))));
     if (!required.slice(0, 3).every(has)) errors.push({ code: "mx.missing" });
     if (!has(required[3])) errors.push({ code: "spf.missing" });
     if (!has(required[4])) errors.push({ code: "dkim.missing" });
@@ -96,7 +98,7 @@ export class FakeCloudflare {
       this.subdomains.set(sub.tag, sub);
       // Like Cloudflare on a zone of the account: creating the sending domain writes its records (DMARC p=reject included).
       if (this.createMakesRecords) for (const r of this.requiredFor(sub.name)) {
-        if (r.name.startsWith("_dmarc.") && this.records.some((e) => e.name === r.name && e.content.startsWith("v=DMARC1"))) continue; // an existing DMARC is left alone
+        if (r.name.startsWith("_dmarc.") && this.records.some((e) => e.name === r.name && e.content.replace(/^"/, "").startsWith("v=DMARC1"))) continue; // an existing DMARC is left alone
         this.records.push({ id: this.id("rec"), ...r });
       }
       return this.ok({ tag: sub.tag, name: sub.name, drop_suppressed_recipients: false, preview_enabled: true, enabled: true });
@@ -110,10 +112,10 @@ export class FakeCloudflare {
         return this.ok({ tag: sub.tag, name: sub.name, drop_suppressed_recipients: sub.drop_suppressed_recipients, preview_enabled: sub.preview_enabled, enabled: true });
       }
       if (m[4]) return this.ok(this.statusFor(sub.tag, sub.name));
-      if (method === "GET") return this.ok(this.requiredFor(sub.name));
+      if (method === "GET") return this.ok(this.requiredFor(sub.name).map((r) => (this.quoteRequired && r.type === "TXT" ? { ...r, content: `"${r.content}"` } : r)));
       // POST dns = "fix": add what is missing (a DMARC that exists under any policy is left alone).
       for (const r of this.requiredFor(sub.name)) {
-        const exists = this.records.some((e) => e.type === r.type && e.name === r.name && (e.content === r.content || (r.name.startsWith("_dmarc.") && e.content.startsWith("v=DMARC1"))));
+        const exists = this.records.some((e) => e.type === r.type && e.name === r.name && (e.content === r.content || (r.name.startsWith("_dmarc.") && e.content.replace(/^"/, "").startsWith("v=DMARC1"))));
         if (!exists) this.records.push({ id: this.id("rec"), ...r });
       }
       return this.ok(this.statusFor(sub.tag, sub.name));

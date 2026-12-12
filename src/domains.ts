@@ -165,6 +165,8 @@ const isDmarc = (r: { name: string }) => norm(r.name).startsWith("_dmarc.");
 /** The policy tag itself (`p`, not `sp`), at the start or after a `;`: one expression for both the test and the rewrite. */
 const DMARC_REJECT = /(^|;\s*)p\s*=\s*reject\b/i;
 const dmarcNone = (content: string) => content.replace(DMARC_REJECT, "$1p=none");
+/** TXT content as Cloudflare writes it, in one quoted string: unquoted, its dashboard flags the record with a warning. */
+const quotedTxt = (content: string) => `"${unquote(content).replace(/"/g, "")}"`;
 const isCfMx = (content: string) => /mx\.cloudflare\.net$/i.test(norm(content));
 
 interface ZoneRecord extends DnsRecord { id: string }
@@ -218,7 +220,7 @@ export function withStatus(records: RecordView[], st: DnsStatus | null, drift_si
   const rowFor = (code: string, r: RecordView) => {
     const [part] = code.split(".");
     if (part === "mx") return r.type === "MX";
-    if (part === "spf") return r.type === "TXT" && /^v=spf1/i.test(r.value);
+    if (part === "spf") return r.type === "TXT" && /^v=spf1/i.test(unquote(r.value)); // Cloudflare's /dns values come quoted
     if (part === "dkim" || part === "domainkey") return r.type === "TXT" && r.name.includes("._domainkey.");
     if (part === "dmarc") return isDmarc(r);
     return true;
@@ -488,7 +490,7 @@ async function adoptCfDmarc(env: Env, r: DomainRow, own: Owned, before: ZoneReco
   }
   for (const x of before) {
     if (!own.records.includes(x.id) || !isDmarc(x) || kindOf(x) !== "dmarc" || !DMARC_REJECT.test(unquote(x.content))) continue;
-    const content = dmarcNone(unquote(x.content));
+    const content = quotedTxt(dmarcNone(unquote(x.content)));
     await cfCall(env, "PATCH", `/zones/${r.zone_id}/dns_records/${x.id}`, { type: "TXT", name: x.name, content, comment: "Set to p=none by Ownsend" });
     x.content = content;
   }
@@ -517,10 +519,10 @@ async function addRecords(env: Env, r: DomainRow) {
   const dmRow = rows.find(isDmarc);
   if (dm && dmRow?.action === "add" && r.dmarc_policy === "none") {
     // Amendment A4: the owner chose p=none; Ownsend creates that record itself, so it is in owned_json, written at once.
-    const created = await cfCall<{ id: string }>(env, "POST", `/zones/${r.zone_id}/dns_records`, { type: "TXT", name: dm.name, content: dmarcNone(dm.content), ttl: 1, comment: "Added by Ownsend" });
+    const created = await cfCall<{ id: string }>(env, "POST", `/zones/${r.zone_id}/dns_records`, { type: "TXT", name: dm.name, content: quotedTxt(dmarcNone(dm.content)), ttl: 1, comment: "Added by Ownsend" });
     own.records.push(created.result.id);
     await write(env, r.id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } });
-    before.push({ id: created.result.id, type: "TXT", name: dm.name, content: dmarcNone(dm.content) });
+    before.push({ id: created.result.id, type: "TXT", name: dm.name, content: quotedTxt(dmarcNone(dm.content)) });
     rows = compare(required, before, own, r.dmarc_policy);
   }
   const stillMissing = rows.filter((x) => x.action === "add" && !(isDmarc(x) && r.dmarc_policy === "none"));

@@ -180,7 +180,7 @@ describe("stages", () => {
     expect(failedRows[0].error).toContain("DNS write refused");
     // The DMARC record was created by Ownsend before the fix failed, with p=none, and is owned.
     const dm = cf.records.find((x) => x.name === "_dmarc.mail.example.com");
-    expect(dm!.content).toContain("p=none");
+    expect(dm!.content).toBe('"v=DMARC1; p=none; rua=mailto:dmarc@example.com"'); // one quoted string, as Cloudflare writes TXT
     expect((await owned(id)).records).toEqual([dm!.id]);
     r = await stage(id);
     expect(r.body.failed).toBeNull();
@@ -424,18 +424,36 @@ describe("receiving, patch, removal", () => {
     const id = await created("mail.example.com", "none");
     const dm = () => cf.records.filter((x) => x.name === "_dmarc.mail.example.com");
     // Set to p=none at the first step already, so the first table shows the choice (not "differs").
-    expect(dm().map((x) => x.content)).toEqual(["v=DMARC1; p=none; rua=mailto:dmarc@example.com"]);
+    expect(dm().map((x) => x.content)).toEqual(['"v=DMARC1; p=none; rua=mailto:dmarc@example.com"']); // quoted, as Cloudflare writes TXT
     expect((await dash("GET", `/api/domains/${id}`)).body.records.find((x: any) => x.name === "_dmarc.mail.example.com")).toMatchObject({ action: "added" });
     confirmSend();
     for (let i = 0; i < 6; i++) { const r = await stage(id); if (r.body.domain.stage === "done") break; if (r.body.failed) throw new Error(JSON.stringify(r.body.failed)); }
     expect(dm()).toHaveLength(1);
-    expect(dm()[0].content).toBe("v=DMARC1; p=none; rua=mailto:dmarc@example.com");
+    expect(dm()[0].content).toBe('"v=DMARC1; p=none; rua=mailto:dmarc@example.com"');
     expect((await owned(id))).toMatchObject({ records: [dm()[0].id], dmarc_before: null });
     const view = (await dash("GET", `/api/domains/${id}`)).body;
     expect(view.records.find((x: any) => x.name === "_dmarc.mail.example.com")).toMatchObject({ action: "added", existing: "v=DMARC1; p=none; rua=mailto:dmarc@example.com" });
     const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
     expect(plan.deletes).toContain("TXT _dmarc.mail.example.com");
     expect(plan.keeps).toEqual([]);
+  });
+
+  it("with Cloudflare's quoted values, Ownsend's own p=none DMARC (no DMARC made with the domain) is written as one quoted string", async () => {
+    cf.quoteRequired = true;
+    const id = await created("mail.example.com", "none");
+    await stage(id);
+    const dm = cf.records.filter((x) => x.name === "_dmarc.mail.example.com");
+    expect(dm.map((x) => x.content)).toEqual(['"v=DMARC1; p=none; rua=mailto:dmarc@example.com"']);
+    expect((await owned(id)).records).toContain(dm[0].id);
+  });
+
+  it("an SPF error from Cloudflare marks the SPF row, with the quoted values the real API returns", async () => {
+    cf.quoteRequired = true;
+    const id = await created();
+    cf.dnsStatus.set((await row(id)).cf_subdomain_id, ["spf.wrong"]);
+    const r = await stage(id);
+    const spf = r.body.records.find((x: any) => x.type === "TXT" && x.name === "cf-bounce.mail.example.com");
+    expect(spf.verification?.status).not.toBe("ready");
   });
 
   it("the create call succeeds but the stage fails after it; the retry still finds Cloudflare's DMARC new and sets it to p=none", async () => {
@@ -448,7 +466,7 @@ describe("receiving, patch, removal", () => {
     confirmSend();
     for (let i = 0; i < 7; i++) { const s = await stage(id); if (s.body.domain.stage === "done") break; }
     const dm = cf.records.filter((x) => x.name === "_dmarc.mail.example.com");
-    expect(dm.map((x) => x.content)).toEqual(["v=DMARC1; p=none; rua=mailto:dmarc@example.com"]);
+    expect(dm.map((x) => x.content)).toEqual(['"v=DMARC1; p=none; rua=mailto:dmarc@example.com"']);
     expect((await owned(id)).records).toContain(dm[0].id);
   });
 
@@ -495,7 +513,7 @@ describe("receiving, patch, removal", () => {
     await E.DB.prepare("UPDATE domains SET owned_json = ?1 WHERE id = ?2").bind(JSON.stringify({ ...o, records: [dm.id], dmarc_before: null }), id).run();
     expect(dm.content).toContain("p=reject");
     await stage(id);
-    expect(dm.content).toBe("v=DMARC1; p=none; rua=mailto:dmarc@example.com");
+    expect(dm.content).toBe('"v=DMARC1; p=none; rua=mailto:dmarc@example.com"');
   });
 
   it("p=none chosen but the owner's own DMARC p=reject was there first: left alone, shown as differs, not claimed", async () => {

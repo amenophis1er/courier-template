@@ -172,9 +172,9 @@ describe("create and preview", () => {
     expect(p.body.existing_id).toBe(id);
     expect(p.body.records.find((x: any) => x.name.startsWith("_dmarc."))).toEqual({ type: "TXT", name: "_dmarc.mail.example.com", value: "v=DMARC1; p=none; rua=mailto:dmarc@example.com", existing: null, action: "add" });
     expect((await dash("POST", "/api/domains", { name: "other.org", preview: true })).body.existing_id).toBeUndefined();
-    // An existing p=reject DMARC counts as identical even when none was chosen (Ownsend leaves it alone).
+    // the policy counts. An existing p=reject DMARC is "differs" when none was chosen (Ownsend leaves it alone).
     cf.records.push({ id: "dm", type: "TXT", name: "_dmarc.other.org", content: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com" });
-    expect((await dash("POST", "/api/domains", { name: "other.org", preview: true, dmarc: "none" })).body.records.find((x: any) => x.name.startsWith("_dmarc."))).toMatchObject({ action: "identical", existing: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com", value: "v=DMARC1; p=none; rua=mailto:dmarc@example.com" });
+    expect((await dash("POST", "/api/domains", { name: "other.org", preview: true, dmarc: "none" })).body.records.find((x: any) => x.name.startsWith("_dmarc."))).toMatchObject({ action: "differs", existing: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com", value: "v=DMARC1; p=none; rua=mailto:dmarc@example.com" });
     // A DMARC with another rua is "differs" (left alone), whatever the policy chosen.
     cf.records[cf.records.length - 1].content = "v=DMARC1; p=reject";
     expect((await dash("POST", "/api/domains", { name: "other.org", preview: true, dmarc: "none" })).body.records.find((x: any) => x.name.startsWith("_dmarc."))).toMatchObject({ action: "differs", existing: "v=DMARC1; p=reject" });

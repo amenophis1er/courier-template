@@ -14,6 +14,7 @@ export class FakeCloudflare {
   zones: { id: string; name: string }[] = [{ id: "zone1", name: "example.com" }, { id: "zone2", name: "other.org" }];
   /** D1 databases on the account; the real API reports `file_size` in bytes. */
   databases: { uuid: string; name: string; file_size: number }[] = [{ uuid: "d1-courier-uuid", name: "courier", file_size: 4_194_304 }];
+  createMakesRecords = false;
   subdomains = new Map<string, { tag: string; zone: string; name: string; drop_suppressed_recipients: boolean; preview_enabled: boolean }>();
   records: Rec[] = [];
   queues = [{ queue_id: "q-events", queue_name: "courier-events" }, { queue_id: "q-jobs", queue_name: "courier-jobs" }];
@@ -93,6 +94,11 @@ export class FakeCloudflare {
       if ([...this.subdomains.values()].some((s) => s.name === body.name)) return this.err(409, 10301, "sending subdomain already exists");
       const sub = { tag: this.id("sub"), zone: m[1], name: body.name, drop_suppressed_recipients: false, preview_enabled: true };
       this.subdomains.set(sub.tag, sub);
+      // Like Cloudflare on a zone of the account: creating the sending domain writes its records (DMARC p=reject included).
+      if (this.createMakesRecords) for (const r of this.requiredFor(sub.name)) {
+        if (r.name.startsWith("_dmarc.") && this.records.some((e) => e.name === r.name && e.content.startsWith("v=DMARC1"))) continue; // an existing DMARC is left alone
+        this.records.push({ id: this.id("rec"), ...r });
+      }
       return this.ok({ tag: sub.tag, name: sub.name, drop_suppressed_recipients: false, preview_enabled: true, enabled: true });
     }
     if ((m = path.match(/^\/zones\/([^/]+)\/email\/sending\/subdomains\/([^/]+)(\/dns(\/status)?)?$/))) {
@@ -117,6 +123,7 @@ export class FakeCloudflare {
       // The real API returns TXT content quoted (and chunked past 255 bytes); the fake quotes on the way out.
       if (method === "GET") { const name = url.searchParams.get("name"); const type = url.searchParams.get("type"); return this.ok(this.records.filter((r) => (!name || r.name === name) && (!type || r.type === type)).map((r) => (r.type === "TXT" && !r.content.startsWith("\"") ? { ...r, content: `"${r.content}"` } : r))); }
       if (method === "POST") { const r = { id: this.id("rec"), type: body.type, name: body.name, content: body.content, priority: body.priority }; this.records.push(r); return this.ok(r); }
+      if (m[3] && method === "PATCH") { const r = this.records.find((x) => x.id === m![3]); if (!r) return this.err(404, 81044, "Record does not exist."); if (body.content !== undefined) r.content = body.content; return this.ok(r); }
     }
     if (path.match(/^\/accounts\/[^/]+\/queues$/)) return this.ok(this.queues);
     if (path.match(/^\/accounts\/[^/]+\/email\/routing\/addresses$/) && method === "POST") {

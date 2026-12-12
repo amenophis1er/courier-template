@@ -25,7 +25,7 @@ const ACTION = {
 export function dnsTable(records, opts) {
   const { domain, postAdd = false } = opts;
   const el = html`<div class="panel"></div>`;
-  el.append(html`<div class="policy">Ownsend adds records only under <span class="mono">cf-bounce.${domain}</span>, <span class="mono">cf-bounce._domainkey</span> and <span class="mono">_dmarc</span>; it never changes existing SPF, DMARC or MX records.</div>`);
+  el.append(html`<div class="policy">Ownsend adds records only under <span class="mono">cf-bounce.${domain}</span>, <span class="mono">cf-bounce._domainkey</span> and <span class="mono">_dmarc</span>; it never changes existing SPF, DMARC or MX records, except the DMARC record Cloudflare adds with the sending domain, which it sets to <span class="mono">p=none</span> when you choose that.</div>`);
   const t = html`<table class="dns"><colgroup><col style="width: 170px"><col><col><col style="width: 170px">${postAdd ? html`<col style="width: 190px">` : ""}</colgroup><thead><tr><th scope="col">Record</th><th scope="col">Required</th><th scope="col">Existing</th><th scope="col">Action</th>${postAdd ? html`<th scope="col">Verification</th>` : ""}</tr></thead><tbody></tbody></table>`;
   const tb = q(t, "tbody");
   const mx = records.filter((r) => r.type === "MX");
@@ -95,7 +95,6 @@ function breakAtDots(name) {
 }
 
 /** Existing repeats Required word for word when the record matches (the server compared them): say so instead. */
-//  "identical" also covers a stricter DMARC policy than the one asked for, so the values themselves must match too.
 const sameValue = (r) => (r.action === "identical" || r.action === "added") && String(r.existing ?? "").replace(/\s+/g, " ").trim() === String(r.value ?? "").replace(/\s+/g, " ").trim();
 
 function valueCell(r) {

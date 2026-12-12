@@ -11,7 +11,7 @@ import { absUtc } from "../ui/format.js";
 
 export const STAGES = [
   { key: "created", name: "Create domain" }, { key: "records_added", name: "Add DNS records" }, { key: "dns_ready", name: "Verify DNS" },
-  { key: "drop_set", name: "Set catch-all" }, { key: "drop_confirmed", name: "Confirm drop" }, { key: "subscribed", name: "Subscribe to events" }, { key: "done", name: "Done" },
+  { key: "drop_set", name: "Drop suppressed recipients" }, { key: "drop_confirmed", name: "Confirm drop" }, { key: "subscribed", name: "Subscribe to events" }, { key: "done", name: "Done" },
 ];
 export const STAGE_NAMES = Object.fromEntries(STAGES.map((s) => [s.key, s.name]));
 
@@ -56,7 +56,7 @@ export async function render(ctx) {
   }
   const preview = html`<button type="submit" class="btn btn-primary">Check records</button>`;
   const errSlot = html`<div class="hidden"></div>`;
-  const form = html`<form class="stack" novalidate><div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta">Ownsend adds the records Cloudflare requires, verifies them, and sets the catch-all. Leaving keeps the stage reached.</span></div></div>${panel({ title: "Domain", body: html`<div class="stack">${nameF.el}${errSlot}<div class="row">${preview}</div></div>` })}</form>`;
+  const form = html`<form class="stack" novalidate><div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta">Ownsend adds the records Cloudflare requires, verifies them, and has Cloudflare drop mail to suppressed addresses. Leaving keeps the stage reached.</span></div></div>${panel({ title: "Domain", body: html`<div class="stack">${nameF.el}${errSlot}<div class="row">${preview}</div></div>` })}</form>`;
   const result = html`<div></div>`;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -130,7 +130,7 @@ async function resume(ctx, page, id) {
     const content = html`<div class="stack grow"></div>`;
     const next = html`<button type="button" class="btn btn-primary"></button>`;
     const stageIdx = STAGES.findIndex((s) => s.key === current);
-    const labels = { created: "Add records", records_added: "Verify DNS", dns_ready: "Set catch-all", drop_set: "Confirm drop", drop_confirmed: "Subscribe to events", subscribed: "Finish" };
+    const labels = { created: "Add records", records_added: "Verify DNS", dns_ready: "Drop suppressed recipients", drop_set: "Confirm drop", drop_confirmed: "Subscribe to events", subscribed: "Finish" };
     // Cloudflare adds the records itself when the zone is on Cloudflare: nothing to add means the stage only checks them.
     const nothingToAdd = current === "created" && !(rec.records ?? []).some((x) => x.action === "add");
     next.textContent = failed ? "Resume" : nothingToAdd ? "Records are in place: continue" : labels[current] ?? "Finish";
@@ -142,7 +142,7 @@ async function resume(ctx, page, id) {
     };
     next.addEventListener("click", run);
     if (current === "done") {
-      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> is verified and receiving is enabled. Grant it to an app to start sending.</span></div>`, returnTo(ctx) ? html`<div class="row"><a class="btn btn-primary" href="${returnTo(ctx)}?domain=${encodeURIComponent(id)}">${ctx.whoami?.setup_step ? "Back to setup" : "Back to Add an app"}</a><a class="btn" href="/app/domains/${id}">Open domain</a></div>` : html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
+      content.append(html`<div class="note plain">${icon("good")}<span><span class="mono">${d.name}</span> ${d.sendable ? "is verified and ready to send. Grant it to an app to start sending." : "finished setup but cannot send right now; the domain page says why."}${d.receiving === "off" ? html`<span> Receiving is off; turn it on in the domain’s <a href="/app/domains/${id}/receiving">Receiving</a> tab.</span>` : ""}</span></div>`, returnTo(ctx) ? html`<div class="row"><a class="btn btn-primary" href="${returnTo(ctx)}?domain=${encodeURIComponent(id)}">${ctx.whoami?.setup_step ? "Back to setup" : "Back to Add an app"}</a><a class="btn" href="/app/domains/${id}">Open domain</a></div>` : html`<div class="row"><a class="btn btn-primary" href="/app/domains/${id}">Open domain</a><a class="btn" href="/app/apps">Apps</a></div>`);
     } else {
       content.append(dnsTable(rec.records, { domain: d.name, postAdd: current !== "created" }));
       if (current === "records_added" || current === "dns_ready") content.append(html`<span class="help">Cloudflare checks the records on its own schedule; verification can take a few minutes after the records resolve. Checked ${absUtc(rec.checked_at)}.</span>`);
@@ -165,7 +165,7 @@ async function resume(ctx, page, id) {
         content.append(html`<div class="note plain">${icon("progress")}<span><span role="status">Try ${pending.tries} of ${pending.max_tries}: Cloudflare hasn’t applied the drop setting yet; it usually takes one or two minutes.</span> <span aria-hidden="true">${left}</span> This page moves on by itself.</span></div>`);
       }
       if (current === "drop_set" && !waiting) content.append(html`<span class="help">Ownsend sends a probe to you and to a suppressed address and waits for Cloudflare to drop the second one. Cloudflare honours the setting up to a minute after it is turned on, so Ownsend keeps probing every 30 s (up to 10 tries); this page follows along, and once confirmed the remaining stages run on their own.</span>`);
-      if (current === "dns_ready") content.append(html`<span class="help">Set catch-all makes Ownsend own the domain’s catch-all rule in Email Routing (action: drop) so inbound rules can be added later. Existing routing rules are kept.</span>`);
+      if (current === "dns_ready") content.append(html`<span class="help">Turns on Cloudflare’s “drop suppressed recipients” for this sending domain, so mail to an address on the suppression list is dropped instead of bounced, then sends a check message to confirm it. Email Routing and receiving are not touched.</span>`);
       content.append(errSlot, html`<div class="row" style="justify-content: flex-end">${next}</div>`);
     }
     mount(body, [stageRail(STAGES, { current: failed ? failed.key : current, failed, onResume: run, horizontal: ctx.isNarrow() }), content]);

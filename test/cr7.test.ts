@@ -419,6 +419,102 @@ describe("receiving, patch, removal", () => {
     expect(plan.keeps).toEqual(["TXT _dmarc.mail.example.com (made by Cloudflare, which leaves it in place; harmless, delete it in DNS if you like)"]);
   });
 
+  it("p=none chosen and Cloudflare writes DMARC p=reject with the sending domain: Ownsend sets it to p=none, owns it, removal deletes it", async () => {
+    cf.createMakesRecords = true;
+    const id = await created("mail.example.com", "none");
+    const dm = () => cf.records.filter((x) => x.name === "_dmarc.mail.example.com");
+    // Set to p=none at the first step already, so the first table shows the choice (not "differs").
+    expect(dm().map((x) => x.content)).toEqual(["v=DMARC1; p=none; rua=mailto:dmarc@example.com"]);
+    expect((await dash("GET", `/api/domains/${id}`)).body.records.find((x: any) => x.name === "_dmarc.mail.example.com")).toMatchObject({ action: "added" });
+    confirmSend();
+    for (let i = 0; i < 6; i++) { const r = await stage(id); if (r.body.domain.stage === "done") break; if (r.body.failed) throw new Error(JSON.stringify(r.body.failed)); }
+    expect(dm()).toHaveLength(1);
+    expect(dm()[0].content).toBe("v=DMARC1; p=none; rua=mailto:dmarc@example.com");
+    expect((await owned(id))).toMatchObject({ records: [dm()[0].id], dmarc_before: null });
+    const view = (await dash("GET", `/api/domains/${id}`)).body;
+    expect(view.records.find((x: any) => x.name === "_dmarc.mail.example.com")).toMatchObject({ action: "added", existing: "v=DMARC1; p=none; rua=mailto:dmarc@example.com" });
+    const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
+    expect(plan.deletes).toContain("TXT _dmarc.mail.example.com");
+    expect(plan.keeps).toEqual([]);
+  });
+
+  it("the create call succeeds but the stage fails after it; the retry still finds Cloudflare's DMARC new and sets it to p=none", async () => {
+    cf.createMakesRecords = true;
+    cf.fail(/\/email\/sending\/subdomains\/[^/]+\/dns$/, 500, 1000, "lost", 1, "GET");
+    const r = await dash("POST", "/api/domains", { name: "mail.example.com", dmarc: "none" });
+    const id = r.body.domain.id as string;
+    expect(r.body.failed).not.toBeNull();
+    expect((await row(id)).cf_subdomain_id).toBeNull(); // the tag was never saved
+    confirmSend();
+    for (let i = 0; i < 7; i++) { const s = await stage(id); if (s.body.domain.stage === "done") break; }
+    const dm = cf.records.filter((x) => x.name === "_dmarc.mail.example.com");
+    expect(dm.map((x) => x.content)).toEqual(["v=DMARC1; p=none; rua=mailto:dmarc@example.com"]);
+    expect((await owned(id)).records).toContain(dm[0].id);
+  });
+
+  it("a refused create drops the snapshot: a DMARC the owner adds before resuming stays theirs", async () => {
+    cf.fail(/\/email\/sending\/subdomains$/, 400, 1000, "refused", 1, "POST");
+    const r = await dash("POST", "/api/domains", { name: "mail.example.com", dmarc: "none" });
+    const id = r.body.domain.id as string;
+    expect(r.body.failed).not.toBeNull();
+    expect((await owned(id)).dmarc_before ?? null).toBeNull();
+    cf.records.push({ id: "owner-dm", type: "TXT", name: "_dmarc.mail.example.com", content: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com" });
+    cf.createMakesRecords = true;
+    for (let i = 0; i < 3; i++) await stage(id);
+    expect(cf.records.find((x) => x.id === "owner-dm")!.content).toContain("p=reject");
+    expect((await owned(id)).records).not.toContain("owner-dm");
+  });
+
+  it("a sending domain that already existed (409) drops the snapshot taken in that run", async () => {
+    cf.subdomains.set("pre", { tag: "pre", zone: "zone1", name: "mail.example.com", drop_suppressed_recipients: false, preview_enabled: true });
+    const id = await created("mail.example.com", "none");
+    expect((await owned(id))).toMatchObject({ subdomain: false, dmarc_before: null });
+  });
+
+  it("p=reject chosen: Cloudflare's DMARC is left as it is and not claimed", async () => {
+    cf.createMakesRecords = true;
+    const id = await onboarded();
+    const dm = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;
+    expect(dm.content).toContain("p=reject");
+    expect((await owned(id)).records).not.toContain(dm.id);
+  });
+
+  it("p=reject chosen and Ownsend's fix call made the DMARC: owned, and p=reject", async () => {
+    const id = await onboarded(); // the fake's create writes nothing: the fix call adds the DMARC, which Ownsend claims
+    const dm = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;
+    expect((await owned(id)).records).toContain(dm.id);
+    expect(dm.content).toBe("v=DMARC1; p=reject; rua=mailto:dmarc@example.com");
+  });
+
+  it("a run that claimed Cloudflare's DMARC but stopped before editing it finishes the edit next time", async () => {
+    cf.createMakesRecords = true;
+    const id = await created("mail.example.com", "none");
+    const dm = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;
+    dm.content = "v=DMARC1; p=reject; rua=mailto:dmarc@example.com"; // as if the edit never happened
+    const o = await owned(id);
+    await E.DB.prepare("UPDATE domains SET owned_json = ?1 WHERE id = ?2").bind(JSON.stringify({ ...o, records: [dm.id], dmarc_before: null }), id).run();
+    expect(dm.content).toContain("p=reject");
+    await stage(id);
+    expect(dm.content).toBe("v=DMARC1; p=none; rua=mailto:dmarc@example.com");
+  });
+
+  it("p=none chosen but the owner's own DMARC p=reject was there first: left alone, shown as differs, not claimed", async () => {
+    cf.createMakesRecords = true;
+    cf.records.push({ id: "owner-dm", type: "TXT", name: "_dmarc.mail.example.com", content: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com" });
+    const before = cf.records.length;
+    const id = await created("mail.example.com", "none");
+    const owner = cf.records.find((x) => x.id === "owner-dm")!;
+    expect(owner.content).toBe("v=DMARC1; p=reject; rua=mailto:dmarc@example.com");
+    expect(cf.records.filter((x) => x.name === "_dmarc.mail.example.com")).toHaveLength(1);
+    expect((await owned(id)).records).toEqual([]);
+    expect(cf.records.length).toBeGreaterThan(before);
+    await stage(id); // the records step
+    expect(owner.content).toBe("v=DMARC1; p=reject; rua=mailto:dmarc@example.com");
+    expect((await owned(id)).records.includes("owner-dm")).toBe(false);
+    const view = (await dash("GET", `/api/domains/${id}`)).body;
+    expect(view.records.find((x: any) => x.name === "_dmarc.mail.example.com")).toMatchObject({ action: "differs" });
+  });
+
   it("a record Ownsend created and someone changed since is planned for deletion, as removal deletes it", async () => {
     const id = await onboarded();
     const mine = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;

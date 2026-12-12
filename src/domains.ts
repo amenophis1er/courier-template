@@ -20,7 +20,7 @@ import { resolveAlert } from "./alerts";
  */
 export const STAGES = [
   { key: "created", name: "Create domain" }, { key: "records_added", name: "Add DNS records" }, { key: "dns_ready", name: "Verify DNS" },
-  { key: "drop_set", name: "Set catch-all" }, { key: "drop_confirmed", name: "Confirm drop" }, { key: "subscribed", name: "Subscribe to events" }, { key: "done", name: "Done" },
+  { key: "drop_set", name: "Drop suppressed recipients" }, { key: "drop_confirmed", name: "Confirm drop" }, { key: "subscribed", name: "Subscribe to events" }, { key: "done", name: "Done" },
 ] as const;
 export type Stage = (typeof STAGES)[number]["key"];
 const ORDER: Stage[] = STAGES.map((s) => s.key);
@@ -56,6 +56,12 @@ export interface Owned {
   catch_all_prev: CatchAll | null;
   /** Record ids under the required names just before Ownsend's fix call: anything new after it is ours. Cleared after. */
   fix_before: string[] | null;
+  /**
+   * , with p=none chosen: the `_dmarc` record ids before Ownsend asked Cloudflare to create the sending domain
+   * (Cloudflare writes DMARC p=reject with it). Saved before that call; the records step claims the one DMARC record
+   * that is new, sets it to p=none, and clears this.
+   */
+  dmarc_before?: string[] | null;
 }
 const OWNED_DEFAULT: Owned = { subdomain: false, records: [], subscription: false, routing_enabled_by_us: false, catch_all_by_us: false, routing_zone_by_us: false, routing_records: [], catch_all_prev: null, fix_before: null };
 interface ProbeJson { tries: number; last?: string; confirmed_at?: string; next_try?: number }
@@ -156,7 +162,9 @@ const kindOf = (r: { type: string; name: string; content: string }): Kind => {
 const sameContent = (a: DnsRecord, b: DnsRecord) => (kindOf(a) === "dkim" ? unquote(a.content).replace(/\s+/g, "") === unquote(b.content).replace(/\s+/g, "") : norm(a.content) === norm(b.content));
 const sameRecord = (a: DnsRecord, b: DnsRecord) => a.type === b.type && norm(a.name) === norm(b.name) && sameContent(a, b) && (a.type !== "MX" || (a.priority ?? null) === (b.priority ?? null));
 const isDmarc = (r: { name: string }) => norm(r.name).startsWith("_dmarc.");
-const dmarcNone = (content: string) => content.replace(/p=reject/i, "p=none");
+/** The policy tag itself (`p`, not `sp`), at the start or after a `;`: one expression for both the test and the rewrite. */
+const DMARC_REJECT = /(^|;\s*)p\s*=\s*reject\b/i;
+const dmarcNone = (content: string) => content.replace(DMARC_REJECT, "$1p=none");
 const isCfMx = (content: string) => /mx\.cloudflare\.net$/i.test(norm(content));
 
 interface ZoneRecord extends DnsRecord { id: string }
@@ -185,7 +193,8 @@ export function compare(required: DnsRecord[], existing: ZoneRecord[], own: Pick
     const want: DnsRecord = isDmarc(r) && dmarc === "none" ? { ...r, content: dmarcNone(r.content) } : r;
     const kind = kindOf(r);
     const same = existing.filter((e) => e.type === r.type && norm(e.name) === norm(r.name) && (r.type !== "TXT" || kindOf(e) === kind));
-    const match = same.find((e) => sameRecord(want, e)) ?? (isDmarc(r) ? same.find((e) => sameRecord(r, e)) : undefined);
+    // The policy counts: with p=none chosen, an existing p=reject is "differs", not "identical".
+    const match = same.find((e) => sameRecord(want, e));
     const view: RecordView = { type: r.type, name: r.name, value: want.content, existing: null, action: "add" };
     if (r.priority !== undefined) view.priority = r.priority;
     if (match) { view.existing = unquote(match.content); view.action = own.records.includes(match.id) ? "added" : "identical"; return view; }
@@ -196,7 +205,7 @@ export function compare(required: DnsRecord[], existing: ZoneRecord[], own: Pick
       else if (same.length && !same.some((e) => isCfMx(e.content))) { view.existing = unquote(same[0].content); view.action = "differs"; if (own.records.includes(same[0].id)) view.owned = true; }
       return view;
     }
-    const other = same.find((e) => !sameRecord(want, e) && !sameRecord(r, e));
+    const other = same.find((e) => !sameRecord(want, e));
     if (other) { view.existing = unquote(other.content); view.action = "differs"; if (own.records.includes(other.id)) view.owned = true; }
     return view;
   });
@@ -363,11 +372,21 @@ async function createSub(env: Env, r: DomainRow, actor: Actor | null) {
     sub = (list.result ?? []).find((s) => s.tag === r.cf_subdomain_id) ?? null;
   }
   if (!sub) {
+    // Cloudflare writes the domain's DNS records itself when it creates the sending domain, DMARC p=reject among them
+    //. What is under _dmarc before the call is the owner's; a DMARC record that appears with it is Cloudflare's.
+    // A snapshot from an earlier run means that run's create call may have gone through (its answer lost): kept.
+    // One taken now is dropped if Cloudflare refuses the call, since then nothing new under _dmarc is Ownsend's.
+    const snapNow = r.dmarc_policy === "none" && !own.dmarc_before;
+    if (snapNow) {
+      own.dmarc_before = (await existingRecords(env, r.zone_id, [`_dmarc.${r.name}`])).map((x) => x.id);
+      await write(env, r.id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } });
+    }
     try {
       sub = (await cfCall<{ tag: string; drop_suppressed_recipients?: boolean; preview_enabled?: boolean }>(env, "POST", `/zones/${r.zone_id}/email/sending/subdomains`, { name: r.name })).result;
       own.subdomain = true;
     } catch (e) {
-      if (!(e instanceof CfError) || e.status >= 500) throw e;
+      if (!(e instanceof CfError) || e.status >= 500) throw e; // the call may have gone through: the snapshot stays
+      if (snapNow) { own.dmarc_before = null; await write(env, r.id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } }); }
       const list = await cfCall<{ tag: string; name: string; drop_suppressed_recipients?: boolean; preview_enabled?: boolean }[]>(env, "GET", `/zones/${r.zone_id}/email/sending/subdomains`);
       const found = (list.result ?? []).find((s) => s.name.toLowerCase() === r.name);
       if (!found) throw new HttpError(400, "provider_refused", describe(e));
@@ -379,6 +398,8 @@ async function createSub(env: Env, r: DomainRow, actor: Actor | null) {
   const required = (await cfCall<DnsRecord[]>(env, "GET", `/zones/${r.zone_id}/email/sending/subdomains/${sub.tag}/dns`)).result ?? [];
   const have = await existingRecords(env, r.zone_id, required.map((x) => x.name));
   own.records = own.records.filter((id) => have.some((h) => h.id === id)); // still there?
+  // Cloudflare's DMARC is already there: set it to p=none now, so the first table shows what the owner chose.
+  if (r.dmarc_policy === "none") await adoptCfDmarc(env, r, own, have);
   const records = compare(required, have, own, r.dmarc_policy);
   const now = nowIso();
   await write(env, r.id, {
@@ -453,6 +474,26 @@ export async function runStage(env: Env, id: string, actor: Actor | null, force?
   return out(env, id);
 }
 
+/**
+ * p=none chosen. The one DMARC record that appeared with the sending domain is Cloudflare's: it becomes Ownsend's
+ * (claimed and written first, so removal deletes it; Cloudflare would leave it). Then any p=reject DMARC Ownsend owns
+ * is set to p=none: this also finishes a run that stopped between the claim and the edit. The owner's records are never edited.
+ */
+async function adoptCfDmarc(env: Env, r: DomainRow, own: Owned, before: ZoneRecord[]) {
+  if (own.dmarc_before) {
+    const made = before.filter((x) => isDmarc(x) && kindOf(x) === "dmarc" && !own.dmarc_before!.includes(x.id) && !own.records.includes(x.id));
+    if (made.length === 1) own.records.push(made[0].id); // more than one: Ownsend cannot tell which, so it claims none
+    own.dmarc_before = null;
+    await write(env, r.id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } });
+  }
+  for (const x of before) {
+    if (!own.records.includes(x.id) || !isDmarc(x) || kindOf(x) !== "dmarc" || !DMARC_REJECT.test(unquote(x.content))) continue;
+    const content = dmarcNone(unquote(x.content));
+    await cfCall(env, "PATCH", `/zones/${r.zone_id}/dns_records/${x.id}`, { type: "TXT", name: x.name, content, comment: "Set to p=none by Ownsend" });
+    x.content = content;
+  }
+}
+
 /** A zone record under a required name that is not in `knownBefore` and satisfies a required record is Ownsend's. */
 function claimNew(own: Owned, after: ZoneRecord[], knownBefore: string[], required: DnsRecord[], dmarc: "reject" | "none") {
   const before = new Set(knownBefore);
@@ -470,6 +511,7 @@ async function addRecords(env: Env, r: DomainRow) {
   const before = await existingRecords(env, r.zone_id, required.map((x) => x.name));
   if (own.fix_before) { claimNew(own, before, own.fix_before, required, r.dmarc_policy); own.fix_before = null; }
   own.records = own.records.filter((id) => before.some((b) => b.id === id));
+  if (r.dmarc_policy === "none") await adoptCfDmarc(env, r, own, before);
   let rows = compare(required, before, own, r.dmarc_policy);
   const dm = required.find(isDmarc);
   const dmRow = rows.find(isDmarc);

@@ -123,7 +123,7 @@ describe("Overview", () => {
     expect(rows.map((x) => x.kind)).toEqual(["receiving_degraded", "domain_failed", "domain_onboarding", "domain_pending", "app_paused", "budget_exhausted", "webhook_failing", "reconcile_lag", "job_failing", "outbox_stuck", "orphan_events", "dead_letters", "db_size"]);
     const by = Object.fromEntries(rows.map((x) => [x.kind, x]));
     expect(by.domain_failed).toMatchObject({ chip: ["onboarding", "failed"], href: "/app/domains/dom_f/add", destination: "Resume" });
-    expect(by.domain_failed.text).toContain("“Set catch-all”");
+    expect(by.domain_failed.text).toContain("“Drop suppressed recipients”");
     expect(by.domain_pending).toMatchObject({ chip: ["sending", "pending"], href: "/app/domains/dom_p" });
     expect(by.domain_pending.text).toContain("DKIM record not found");
     expect(by.receiving_degraded.href).toBe("/app/domains/dom_a/receiving");

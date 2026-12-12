@@ -159,16 +159,24 @@ async function editor(ctx, id) {
   const subjLine = html`<div class="tpl-subject"></div>`;
   const view = html`<div></div>`;
   const testBtn = html`<button type="button" class="btn btn-sm">${icon("mail")}Send a test to me</button>`;
-  const previewPanel = panel({ title: "Preview", right: [testBtn], body: [samples, warn, subjLine, view] });
+  // The test's outcome, next to the button that sent it (it used to go by Save draft, out of sight).
+  const testNote = html`<span class="meta" role="status" aria-live="polite" style="min-width: 0; overflow-wrap: anywhere; text-align: right"></span>`;
+  const previewPanel = panel({ title: "Preview", right: [testNote, testBtn], body: [samples, warn, subjLine, view] });
 
+  let samplesKey = null;
   const renderSamples = () => {
     const vars = readVars();
+    // Rebuilt only when the variables change: rebuilding on every refresh detached the field being typed in.
+    const ph = (v) => (v.fallback_value !== undefined ? String(v.fallback_value) : "required");
+    const key = JSON.stringify(vars.map((v) => [v.key, ph(v)])); // the placeholder text itself (a NaN fallback is not "none")
+    if (key === samplesKey) return;
+    samplesKey = key;
     for (const k of [...sampleInputs.keys()]) if (!vars.some((v) => v.key === k)) sampleInputs.delete(k);
     mount(samples, vars.length ? html`<div class="tpl-samples">${vars.map((v) => {
       let i = sampleInputs.get(v.key);
-      if (!i) { i = input({ placeholder: v.fallback_value !== undefined ? String(v.fallback_value) : "required" }); i.addEventListener("input", schedule); sampleInputs.set(v.key, i); }
-      else i.placeholder = v.fallback_value !== undefined ? String(v.fallback_value) : "required";
-      return field({ label: html`<span class="mono" style="font-size: 12px">${v.key}</span>`, control: i }).el;
+      if (!i) { i = input({ placeholder: ph(v) }); i.addEventListener("input", schedule); sampleInputs.set(v.key, i); }
+      else i.placeholder = ph(v);
+      return field({ label: html`<span class="mono" style="font-size: 12px">${v.key}</span>`, control: i, id: i.id || undefined }).el; // a reused input keeps its label
     })}</div>` : html`<span class="meta">No variables. Add one to fill a {{{KEY}}} placeholder.</span>`);
   };
   const sampleValues = () => Object.fromEntries([...sampleInputs].filter(([, i]) => i.value !== "").map(([k, i]) => [k, i.value]));
@@ -191,7 +199,8 @@ async function editor(ctx, id) {
       }
       mount(warn, notes); warn.classList.toggle("hidden", !notes.length);
       mount(subjLine, html`<span><span class="meta">Subject </span>${data.subject ?? "none: each request must give one"}</span>`);
-      mount(view, viewer({ state: "retained", html: data.html, text: data.text }));
+      const next = { state: "retained", html: data.html, text: data.text };
+      if (view.firstElementChild?.update) view.firstElementChild.update(next); else mount(view, viewer(next));
       varsNote.textContent = "";
     } catch (e) {
       if (my !== seq) return;
@@ -218,11 +227,18 @@ async function editor(ctx, id) {
       onConfirm: async () => { ({ data: t } = await post(`/api/templates/${t.id}/publish`)); } });
     if (ok) { paint(); await loadVersions(); }
   });
+  testBtn.style.flex = "none"; // the note beside it wraps, the button does not shrink off the panel
+  const testLabel = testBtn.innerHTML;
   testBtn.addEventListener("click", async () => {
-    if (!(await save())) return;
-    try { const { data } = await post(`/api/templates/${t.id}/test`, { values: Object.fromEntries(readVars().filter((v) => sampleValues()[v.key] !== undefined).map((v) => [v.key, v.type === "number" ? Number(sampleValues()[v.key]) : sampleValues()[v.key]])) });
-      saveNote.textContent = data.ok ? `Test sent to ${data.to}.` : "The test was not sent."; }
-    catch (e) { errorDialog(e, "The test was not sent"); }
+    // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
+    if (testBtn.getAttribute("aria-disabled") === "true") return;
+    testBtn.setAttribute("aria-disabled", "true"); testBtn.setAttribute("aria-busy", "true"); testBtn.textContent = "Sending…"; testNote.textContent = "";
+    try {
+      if (!(await save())) return;
+      const { data } = await post(`/api/templates/${t.id}/test`, { values: Object.fromEntries(readVars().filter((v) => sampleValues()[v.key] !== undefined).map((v) => [v.key, v.type === "number" ? Number(sampleValues()[v.key]) : sampleValues()[v.key]])) });
+      testNote.textContent = data.ok ? `Sent to ${data.to}` : "Not sent";
+    } catch (e) { errorDialog(e, "The test was not sent"); }
+    finally { testBtn.removeAttribute("aria-disabled"); testBtn.removeAttribute("aria-busy"); testBtn.innerHTML = testLabel; }
   });
   for (const k of ["subject", "html"]) f[k].control.addEventListener("input", schedule);
   textArea.addEventListener("input", schedule);

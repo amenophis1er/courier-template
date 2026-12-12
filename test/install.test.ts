@@ -13,7 +13,7 @@ describe("install before Access exists (deploy-button first run)", () => {
     const e = bare({ TEAM_DOMAIN: "", POLICY_AUD: "" });
     const page = await worker.fetch(new Request("https://courier.x.workers.dev/app/"), e, ctx);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("Finish installing Courier");
+    expect(await page.text()).toContain("Finish installing Ownsend");
     const st = await worker.fetch(new Request("https://courier.x.workers.dev/app/install.json"), e, ctx);
     const d = await st.json() as { host: string; worker_name: string; checks: { item: string }[] };
     expect(d.host).toBe("courier.x.workers.dev");

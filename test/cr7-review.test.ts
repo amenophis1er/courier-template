@@ -172,7 +172,7 @@ describe("create and preview", () => {
     expect(p.body.existing_id).toBe(id);
     expect(p.body.records.find((x: any) => x.name.startsWith("_dmarc."))).toEqual({ type: "TXT", name: "_dmarc.mail.example.com", value: "v=DMARC1; p=none; rua=mailto:dmarc@example.com", existing: null, action: "add" });
     expect((await dash("POST", "/api/domains", { name: "other.org", preview: true })).body.existing_id).toBeUndefined();
-    // An existing p=reject DMARC counts as identical even when none was chosen (Courier leaves it alone).
+    // An existing p=reject DMARC counts as identical even when none was chosen (Ownsend leaves it alone).
     cf.records.push({ id: "dm", type: "TXT", name: "_dmarc.other.org", content: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com" });
     expect((await dash("POST", "/api/domains", { name: "other.org", preview: true, dmarc: "none" })).body.records.find((x: any) => x.name.startsWith("_dmarc."))).toMatchObject({ action: "identical", existing: "v=DMARC1; p=reject; rua=mailto:dmarc@example.com", value: "v=DMARC1; p=none; rua=mailto:dmarc@example.com" });
     // A DMARC with another rua is "differs" (left alone), whatever the policy chosen.
@@ -275,7 +275,7 @@ describe("stages", () => {
     expect(r.body.domain).toMatchObject({ stage: "drop_set", drop_suppressed_confirmed_at: null, sendable: false, probe: { tries: 1, last: "owner not queued, probe suppressed" } });
     const a = await E.DB.prepare("SELECT * FROM attempts").first<any>();
     expect(a).toMatchObject({
-      app_id: "app_system", key_id: null, domain_id: id, from_addr: "courier@mail.example.com", from_name: "Courier", subject: "Courier: suppression check for mail.example.com",
+      app_id: "app_system", key_id: null, domain_id: id, from_addr: "courier@mail.example.com", from_name: "Ownsend", subject: "Ownsend: suppression check for mail.example.com",
       recipient_count: 2, charged: 0, state: "partial", reason: null, cf_message_id: "<p1@example.com>", rfc_message_id: "<p1@example.com>", cf_error_code: null, request_ip: "probe",
     });
     expect(a.finished_at).toBe(a.created_at);
@@ -435,7 +435,7 @@ describe("receiving and patch", () => {
       routing: { enabled: false, status: "unconfigured" }, mx: [{ content: "aspmx.l.google.com", priority: 1, name: "example.com" }], foreign_mx: true,
       rules: [{ name: "sales", enabled: true, matchers: [{ type: "literal", field: "to", value: "sales@example.com" }], actions: [{ type: "forward", value: ["a@b.c"] }] }],
       catch_all: null, can_enable: false,
-      refusal: "MX for example.com points at another mail provider (aspmx.l.google.com). Enabling Email Routing would take over its incoming mail. Courier refuses.",
+      refusal: "MX for example.com points at another mail provider (aspmx.l.google.com). Enabling Email Routing would take over its incoming mail. Ownsend refuses.",
     });
     const refused = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
     expect(refused.body).toEqual({ statusCode: 409, name: "mx_in_use", message: plan.body.refusal });
@@ -483,7 +483,7 @@ describe("removal", () => {
     const id2 = await created("other.org");
     const plan2 = await dash("GET", `/api/domains/${id2}/remove-plan`);
     // Rows whose action is still "add" (never created) are neither deleted nor kept: they do not exist.
-    expect(plan2.body).toMatchObject({ deletes: [], keeps: ["sending domain other.org at Cloudflare (existed before Courier)"], receiving: "receiving was off" });
+    expect(plan2.body).toMatchObject({ deletes: [], keeps: ["sending domain other.org at Cloudflare (existed before Ownsend)"], receiving: "receiving was off" });
     await dash("DELETE", `/api/domains/${id2}`);
     expect(cf.subdomains.has("pre")).toBe(true);
   });

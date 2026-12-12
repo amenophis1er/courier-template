@@ -1,4 +1,4 @@
-// Courier dashboard entry: router (history API, real paths under /app), shell (nav, top bar, banner slot, theme),
+// Ownsend dashboard entry: router (history API, real paths under /app), shell (nav, top bar, banner slot, theme),
 // and the interstitials that replace the shell (preflight, owner inconsistent, not owner, session expired).
 // One module per screen under screens/; each exports `render(ctx) → Node | Promise<Node>` and may export
 // `title(ctx)` and `crumbs(ctx)`. ctx = { params, query, path, navigate, setCrumbs, setTitle, shell }.
@@ -31,6 +31,8 @@ const ROUTES = [
   ["/domains/:id/add", () => import("./screens/add-domain.js")],
   ["/domains/:id", () => import("./screens/domain-detail.js")],
   ["/domains/:id/:tab", () => import("./screens/domain-detail.js")],
+  ["/templates", () => import("./screens/templates.js")],
+  ["/templates/:id", () => import("./screens/templates.js")],
   ["/suppressions", () => import("./screens/suppressions.js")],
   ["/settings", () => import("./screens/settings.js")],
   ["/settings/:tab", () => import("./screens/settings.js")],
@@ -42,13 +44,13 @@ const ROUTES = [
 
 const NAV = [
   ["Overview", "/", "overview"], ["Log", "/log", "log"], ["Apps", "/apps", "apps"], ["Domains", "/domains", "domains"],
-  ["Suppressions", "/suppressions", "suppressions"], ["Settings", "/settings", "settings"],
+  ["Templates", "/templates", "templates"], ["Suppressions", "/suppressions", "suppressions"], ["Settings", "/settings", "settings"],
 ];
 
 // Recovery procedure for `owner_inconsistent`, verbatim from src/app/routes.ts RECOVERY. The interstitial shows it
 // even when GET /app/api/recovery is refused (it sits behind the same owner gate), then swaps in the server copy.
 const RECOVERY = {
-  message: "Courier stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
+  message: "Ownsend stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
   steps: [
     "wrangler kv key delete owner:v1 --binding KV",
     "wrangler d1 execute courier --remote --command \"UPDATE settings SET owner_sub = NULL\"",
@@ -146,7 +148,7 @@ async function route(ev) {
   }
   ensureShell();
   highlightNav(m.path);
-  setCrumbs(mod.crumbs ? mod.crumbs(ctx) : [{ label: mod.title?.(ctx) ?? "Courier" }]);
+  setCrumbs(mod.crumbs ? mod.crumbs(ctx) : [{ label: mod.title?.(ctx) ?? "Ownsend" }]);
   setTitle(mod.title?.(ctx));
   state.contentEl.replaceChildren(skeletonPage());
   try {
@@ -180,7 +182,7 @@ function renderNotFound() {
   ensureShell();
   setCrumbs([{ label: "Not found" }]);
   setTitle("Not found");
-  mount(state.contentEl, html`<div class="stack"><h1 class="page">Nothing at this address</h1><p class="text-2">The path <span class="mono">${location.pathname}</span> is not a Courier page.</p><div><a class="btn" href="/app/">Overview</a></div></div>`);
+  mount(state.contentEl, html`<div class="stack"><h1 class="page">Nothing at this address</h1><p class="text-2">The path <span class="mono">${location.pathname}</span> is not a Ownsend page.</p><div><a class="btn" href="/app/">Overview</a></div></div>`);
 }
 
 /* ---------- Shell ---------- */
@@ -191,7 +193,7 @@ function ensureShell() {
   const shell = html`<div class="shell">
     <div class="nav-scrim"></div>
     <nav aria-label="Main" class="nav">
-      <div class="nav-brand"><span class="brand-full"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span><span class="brand-short" aria-hidden="true">${icon("mail", 18)}</span></div>
+      <div class="nav-brand"><span class="brand-full"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Ownsend</span><span class="brand-short" aria-hidden="true">${icon("mail", 18)}</span></div>
       <div class="nav-links"></div>
       <div class="nav-foot"><span class="meta mono" title="Installed version">v${who?.version ?? VERSION_FALLBACK}</span><button type="button" class="btn btn-ghost btn-icon theme" aria-label="Theme">${icon("moon")}</button><button type="button" class="btn btn-ghost btn-icon nav-toggle" aria-label="Collapse navigation">${icon("collapse")}</button></div>
     </nav>
@@ -271,7 +273,7 @@ function accountMenu(anchor, who) {
       // The mode now, not at page load: Settings can switch it without a reload.
       let now = a;
       try { now = (await get("/api/whoami")).data.auth ?? a; } catch { /* the cached one */ }
-      // Access alone: Cloudflare holds the session, so its logout ends it. Otherwise end Courier's session, then the
+      // Access alone: Cloudflare holds the session, so its logout ends it. Otherwise end Ownsend's session, then the
       // sign-in page shows (in "both", Access still asks for the passkey).
       if (now.mode === "access" || !now.session) { location.href = "/cdn-cgi/access/logout"; return; }
       await logout(); location.href = `${APP_BASE}/`;
@@ -305,7 +307,7 @@ export function setCrumbs(items) {
     state.crumbsEl.append(it.href && i < items.length - 1 ? html`<a href="${it.href}">${it.label}</a>` : html`<span class="cur">${it.label}</span>`);
   });
 }
-export function setTitle(t) { document.title = t ? `${t} · Courier` : "Courier"; }
+export function setTitle(t) { document.title = t ? `${t} · Ownsend` : "Ownsend"; }
 
 function focusLogSearch() {
   const input = document.querySelector(".log-search input");
@@ -332,7 +334,7 @@ async function loadBanners() {
     if (up?.available && dismissed() !== up.latest.version) {
       const dismiss = html`<button type="button" class="btn btn-ghost btn-sm">Dismiss</button>`;
       dismiss.addEventListener("click", () => { try { localStorage.setItem(UPDATE_DISMISSED, up.latest.version); } catch { /* private mode: it shows again next load */ } loadBanners(); });
-      items.push(banner({ tone: "progress", text: html`<span><b>Courier ${up.latest.version} is available.</b> You run ${s.settings.about.version}. <a href="${safeHref(up.latest.changelog_url)}" target="_blank" rel="noreferrer">What changed</a></span>`, action: dismiss, link: { href: `${APP_BASE}/settings#about`, label: "How to update" } }));
+      items.push(banner({ tone: "progress", text: html`<span><b>Ownsend ${up.latest.version} is available.</b> You run ${s.settings.about.version}. <a href="${safeHref(up.latest.changelog_url)}" target="_blank" rel="noreferrer">What changed</a></span>`, action: dismiss, link: { href: `${APP_BASE}/settings#about`, label: "How to update" } }));
     }
     // Not yet acknowledged first, then failures before warnings, then newest.
     const rank = (x) => (x.acknowledged_at ? 2 : 0) + (x.kind === "domain_failed" ? 0 : 1);
@@ -371,7 +373,7 @@ function showInterstitial(err) {
   if (err.name === "not_owner") {
     // whoami is refused with the same 403, so the identity comes from the error body ("Signed in as X. …").
     const email = state.whoami?.email ?? /^Signed in as (\S+?)\.?(?:\s|$)/.exec(err.message ?? "")?.[1] ?? null;
-    mount(root, interstitial({ title: "This Courier belongs to another identity", lead: `Signed in as ${email ?? "another identity"}. Only the identity that completed setup can open the dashboard. Sign out of Cloudflare Access and sign in as the owner.`, body: html`<div class="col" style="gap: 8px"><a class="btn btn-primary" href="/cdn-cgi/access/logout" style="align-self: flex-start">Sign out</a><span class="meta">Lost the owner identity? The recovery procedure is in Settings › Owner, or in the README.</span></div>`, requestId: err.requestId }));
+    mount(root, interstitial({ title: "This Ownsend belongs to another identity", lead: `Signed in as ${email ?? "another identity"}. Only the identity that completed setup can open the dashboard. Sign out of Cloudflare Access and sign in as the owner.`, body: html`<div class="col" style="gap: 8px"><a class="btn btn-primary" href="/cdn-cgi/access/logout" style="align-self: flex-start">Sign out</a><span class="meta">Lost the owner identity? The recovery procedure is in Settings › Owner, or in the README.</span></div>`, requestId: err.requestId }));
     return;
   }
   if (err.name === "owner_inconsistent") {

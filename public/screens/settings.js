@@ -8,7 +8,7 @@ import { chip } from "../ui/chip.js";
 import { panel, dl, codeBlock, copyId, tabs } from "../ui/bits.js";
 import { table, panelError, skeleton } from "../ui/table.js";
 import { relTime, absUtc, bytes, num, readable, safeHref, plural } from "../ui/format.js";
-import { field, numberWithUnit, input, toggle, segmented } from "../ui/forms.js";
+import { field, numberWithUnit, input, toggle, segmented, checkbox } from "../ui/forms.js";
 import { confirm, formDialog, errorBox, openDialog, errorDialog, keyReveal } from "../ui/dialog.js";
 import { select } from "../ui/forms.js";
 import { refreshBanners } from "../app.js";
@@ -62,13 +62,13 @@ export async function render(ctx) {
       // A mode that needs a passkey is offered only once one exists; a passkey owner has no Access identity to go back to.
       const modeSel = select({ options: [{ value: "access", label: MODE.access, disabled: pkOwner, meta: pkOwner ? "no Access identity" : undefined }, { value: "both", label: MODE.both, disabled: pkOwner || none, meta: pkOwner ? "no Access identity" : none ? "add a passkey first" : undefined }, { value: "passkey", label: MODE.passkey, disabled: none, meta: none ? "add a passkey first" : undefined }], value: d.mode, ariaLabel: "Sign-in mode", onChange: async (v) => {
         if (v === "passkey" && d.mode !== "passkey") {
-          const ok = await confirm({ title: "Sign in with a passkey only?", consequences: ["Courier stops requiring Cloudflare Access; your passkey is the only way in.", ...(d.access_at_edge ? ["Cloudflare Access is in front of this page right now. It keeps asking at the edge until you delete the Access application in Zero Trust; do that after this switch, not before. The secrets TEAM_DOMAIN and POLICY_AUD can then go."] : []), "You can come back to Access from here while its secrets exist."], verb: "Use passkey only", danger: false });
+          const ok = await confirm({ title: "Sign in with a passkey only?", consequences: ["Ownsend stops requiring Cloudflare Access; your passkey is the only way in.", ...(d.access_at_edge ? ["Cloudflare Access is in front of this page right now. It keeps asking at the edge until you delete the Access application in Zero Trust; do that after this switch, not before. The secrets TEAM_DOMAIN and POLICY_AUD can then go."] : []), "You can come back to Access from here while its secrets exist."], verb: "Use passkey only", danger: false });
           if (!ok) { modeSel.value = d.mode; modeSel.dispatchEvent(new Event("rerender")); return; }
         }
         try { await post("/api/auth/mode", { mode: v }); await load(); if (v !== "access") location.reload(); }
         catch (e) { errorDialog(e); modeSel.value = d.mode; modeSel.dispatchEvent(new Event("rerender")); }
       } });
-      const modeF = field({ label: "Sign-in mode", control: !d.access_configured ? html`<span>${MODE[d.mode] ?? d.mode}</span>` : modeSel, help: !d.access_configured ? "Cloudflare Access is not configured on this Worker, so the passkey is the way in. Access can be put in front at the edge later; the owner stays as it is." : d.mode === "passkey" ? (d.access_at_edge ? "Courier no longer requires Access, but Zero Trust still asks at the edge: delete the Access application there (Access → Applications), then the secrets TEAM_DOMAIN and POLICY_AUD can go." : "Courier no longer requires Access, and nothing asks at the edge any more.") : "Access, then a passkey: a second factor, and the owner stays the one Access identity even when the Access policy admits several people. Passkey only: leave Zero Trust." });
+      const modeF = field({ label: "Sign-in mode", control: !d.access_configured ? html`<span>${MODE[d.mode] ?? d.mode}</span>` : modeSel, help: !d.access_configured ? "Cloudflare Access is not configured on this Worker, so the passkey is the way in. Access can be put in front at the edge later; the owner stays as it is." : d.mode === "passkey" ? (d.access_at_edge ? "Ownsend no longer requires Access, but Zero Trust still asks at the edge: delete the Access application there (Access → Applications), then the secrets TEAM_DOMAIN and POLICY_AUD can go." : "Ownsend no longer requires Access, and nothing asks at the edge any more.") : "Access, then a passkey: a second factor, and the owner stays the one Access identity even when the Access policy admits several people. Passkey only: leave Zero Trust." });
       const others = html`<button type="button" class="btn btn-sm" disabled=${d.sessions <= 1}>Sign out everywhere else</button>`;
       others.addEventListener("click", async () => { try { const { data: r } = await post("/api/sessions/revoke-others"); others.textContent = `Signed out ${plural(r.revoked, "session")}`; others.disabled = true; } catch (e) { errorDialog(e); } });
       const out = html`<button type="button" class="btn btn-sm">Sign out</button>`;
@@ -91,7 +91,7 @@ export async function render(ctx) {
     const token = panel({ title: "Cloudflare token", id: "token", right: [retest, rotate], body: tokenBody(s.token) });
     retest.addEventListener("click", async () => { retest.disabled = true; retest.setAttribute("aria-busy", "true"); retest.textContent = "Testing…"; try { const { data: r } = await post("/api/settings/token/test"); token.setBody(tokenBody(r.token)); } catch (e) { token.setBody([errorBox(e), tokenBody(s.token)]); } retest.disabled = false; retest.removeAttribute("aria-busy"); retest.textContent = "Re-test"; });
     rotate.addEventListener("click", async () => {
-      const tf = field({ label: "New token", control: input({ type: "password", mono: true, autocomplete: "off" }), help: "Pasted once and tested; Courier stores it encrypted and shows only its fingerprint." });
+      const tf = field({ label: "New token", control: input({ type: "password", mono: true, autocomplete: "off" }), help: "Pasted once and tested; Ownsend stores it encrypted and shows only its fingerprint." });
       const { done } = formDialog({ title: "Rotate the Cloudflare token", submitLabel: "Test and save", fields: [tf.el], onSubmit: async () => { if (tf.control.value.trim().length < 20) { tf.setError("Paste the whole token; it is longer than this."); throw new Error("Fix the token."); } await patch("/api/settings", { token: { value: tf.control.value.trim() } }); } });
       if (await done) ctx.refresh();
     });
@@ -141,25 +141,71 @@ export async function render(ctx) {
     return retention;
   };
   const alertsPanel = () => {
-    // Alerts
+    // Alerts: thresholds, where notices go (email, a signed webhook), which kinds, quiet hours.
     const a = s.alerts;
     const br = numberWithUnit({ value: a.bounce_rate_pct, unit: "%", min: 1, max: 50 });
+    const cr = numberWithUnit({ value: a.complaint_rate_pct, unit: "%", min: 0.1, max: 10 });
+    cr.control.step = "0.1";
     const minR = numberWithUnit({ value: a.min_recipients_per_hour, unit: "recipients / h", min: 1 });
     const cool = numberWithUnit({ value: a.cooldown_hours, unit: "h", min: 1, max: 72 });
     const quota = numberWithUnit({ value: a.quota_pct, unit: "%", min: 50, max: 100 });
     const to = input({ value: a.send_to, placeholder: "owner@example.com" });
+    const hook = input({ value: a.webhook_url, placeholder: "https://hooks.slack.com/services/…", mono: true });
+    const kindBoxes = a.kinds.map((k) => ({ kind: k.kind, box: checkbox({ label: k.label, checked: k.on }) }));
+    const quietOn = checkbox({ label: "Quiet hours", checked: !!a.quiet_hours, help: "Notices wait, then go out together as one digest." });
+    const qStart = numberWithUnit({ value: a.quiet_hours?.start ?? 22, unit: "h", min: 0, max: 23, width: "64px" });
+    const qEnd = numberWithUnit({ value: a.quiet_hours?.end ?? 7, unit: "h", min: 0, max: 23, width: "64px" });
+    const qTz = input({ value: a.quiet_hours?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC", placeholder: "Europe/Paris", width: "200px" });
+    const quietRow = html`<div class="row" style="gap: 8px; flex-wrap: wrap"><span class="meta">From</span>${qStart}<span class="meta">to</span>${qEnd}<span class="meta">in</span>${qTz}</div>`;
+    const syncQuiet = () => { for (const c of [qStart.control, qEnd.control, qTz]) c.disabled = !quietOn.input.checked; };
+    quietOn.input.addEventListener("change", syncQuiet); syncQuiet();
+
     const saveAl = html`<button type="button" class="btn btn-primary">Save</button>`;
+    const testBtn = html`<button type="button" class="btn">Send a test alert</button>`;
+    const rotateBtn = html`<button type="button" class="btn btn-ghost btn-sm${a.webhook_secret_set ? "" : " hidden"}">New signing secret</button>`;
     const alStatus = html`<span class="meta" role="status"></span>`;
-    saveAl.addEventListener("click", async () => {
+    const revealSecret = (secret) => keyReveal({ title: "Alert webhook signing secret", label: "Signing secret", secret, warning: "Shown once. Check each alert's Courier-Signature header with it, as for app webhooks. Slack and Discord ignore the header." });
+    const body = () => ({
+      bounce_rate_pct: Number(br.control.value), complaint_rate_pct: Number(cr.control.value), min_recipients_per_hour: Number(minR.control.value),
+      cooldown_hours: Number(cool.control.value), quota_pct: Number(quota.control.value), send_to: to.value.trim(), webhook_url: hook.value.trim(),
+      kinds_off: kindBoxes.filter((k) => !k.box.input.checked).map((k) => k.kind),
+      quiet_hours: quietOn.input.checked ? { start: Number(qStart.control.value), end: Number(qEnd.control.value), tz: qTz.value.trim() || "UTC" } : null,
+    });
+    const save = async (extra = {}) => {
       saveAl.disabled = true; alStatus.textContent = "Saving…";
-      try { await patch("/api/settings", { alerts: { bounce_rate_pct: Number(br.control.value), min_recipients_per_hour: Number(minR.control.value), cooldown_hours: Number(cool.control.value), quota_pct: Number(quota.control.value), send_to: to.value.trim() } }); alStatus.textContent = "Saved."; } catch (e) { alStatus.textContent = e.message; }
+      try {
+        const { data } = await patch("/api/settings", { alerts: { ...body(), ...extra } });
+        Object.assign(a, data.settings.alerts);
+        rotateBtn.classList.toggle("hidden", !a.webhook_secret_set);
+        alStatus.textContent = "Saved.";
+        if (data.alert_webhook_secret) await revealSecret(data.alert_webhook_secret);
+      } catch (e) { alStatus.textContent = e.message; }
       saveAl.disabled = false;
+    };
+    saveAl.addEventListener("click", () => save());
+    rotateBtn.addEventListener("click", async () => {
+      if (await confirm({ title: "Issue a new signing secret?", verb: "Issue new secret", consequences: ["The current secret stops working at once.", "Update whatever checks the Courier-Signature header."] })) await save({ rotate_webhook_secret: true });
+    });
+    testBtn.addEventListener("click", async () => {
+      testBtn.disabled = true; alStatus.textContent = "Sending a test…";
+      try {
+        const { data } = await post("/api/settings/alerts/test", {});
+        const w = data.webhook ? (data.webhook.ok ? "webhook: delivered" : `webhook: ${data.webhook.error}`) : "webhook: none set";
+        const m = data.email.ok ? `email: sent to ${data.email.to}` : `email: ${data.email.error}`;
+        alStatus.textContent = `Test sent. ${w}; ${m}. Save first to test new values.`;
+      } catch (e) { alStatus.textContent = e.message; }
+      testBtn.disabled = false;
     });
     const alertsTable = table({ dense: true, columns: [{ label: "Alert" }, { label: "Scope", narrowHide: true }, { label: "Opened" }, { label: "State" }, { label: "Acknowledged", narrowHide: true }, { label: "Resolved", narrowHide: true }], toolbar: { title: "Alert history" }, empty: { text: "No alert has opened yet." },
       renderRow: (al) => html`<tr><td>${al.link ? html`<a class="rowlink" href="${safeHref(al.link)}">${al.text}</a>` : al.text}</td><td class="narrow-hide">${al.scope}</td><td><span class="meta" title="${absUtc(al.opened_at)}">${relTime(al.opened_at)}</span></td><td>${chip("alert", al.state)}</td><td class="narrow-hide"><span class="meta">${al.acknowledged_at ? relTime(al.acknowledged_at) : "—"}</span></td><td class="narrow-hide"><span class="meta">${al.resolved_at ? relTime(al.resolved_at) : "—"}</span></td></tr>` });
     alertsTable.setLoading(3);
     get("/api/alerts").then(({ data: d }) => alertsTable.setRows(d.alerts)).catch((e) => alertsTable.setError(e));
-    const alerts = panel({ title: "Alerts", id: "alerts", body: html`<div class="stack"><div class="fieldgrid five">${field({ label: "Bounce rate", control: br, block: true, help: "Over the last hour." }).el}${field({ label: "Minimum recipients", control: minR, block: true, help: "Below this the rate is not judged." }).el}${field({ label: "Cooldown", control: cool, block: true }).el}${field({ label: "Quota", control: quota, block: true, help: "Of the daily quota." }).el}${field({ label: "Send alerts to", control: to, help: "Through the courier system app." }).el}</div><div class="row">${saveAl}${alStatus}</div>${alertsTable.el}</div>` });
+    const alerts = panel({ title: "Alerts", id: "alerts", body: html`<div class="stack">
+      <div class="fieldgrid five">${field({ label: "Bounce rate", control: br, block: true, help: "Over the last hour." }).el}${field({ label: "Complaint rate", control: cr, block: true, help: "Over 24 hours. Providers ask for under 0.3 %." }).el}${field({ label: "Minimum recipients", control: minR, block: true, help: "Below this the rates are not judged." }).el}${field({ label: "Daily budget", control: quota, block: true, help: "An app's share of its budget that alerts." }).el}${field({ label: "Cooldown", control: cool, block: true, help: "Before the same alert mails again." }).el}</div>
+      <div class="fieldgrid">${field({ label: "Send alerts to", control: to, help: "By email, through Ownsend's own system app. Empty: the owner's address." }).el}<div style="grid-column: span 3">${field({ label: "Webhook", control: hook, help: "A signed JSON POST per alert. Slack and Discord incoming webhooks show it as it is. If sending itself is the problem, the email may not arrive: add a webhook too." }).el}</div></div>
+      <div class="lab"><span class="l">Tell me about</span><div class="alert-kinds">${kindBoxes.map((k) => k.box)}</div><span class="help">An unticked kind still opens in the dashboard; nobody is told.</span></div>
+      <div class="col" style="gap: 6px">${quietOn}${quietRow}</div>
+      <div class="row">${saveAl}${testBtn}${rotateBtn}${alStatus}</div>${alertsTable.el}</div>` });
     return alerts;
   };
   const diagPanel = () => {
@@ -180,12 +226,12 @@ export async function render(ctx) {
         const close = html`<button type="button" class="btn">Close</button>`;
         const list = html`<div class="stack-sm"></div>`;
         for (const x of dd.dead_letters) list.append(html`<div class="col" style="gap: 2px; padding: 8px 0; border-top: 1px solid var(--c-border)"><span class="row"><span class="mono" style="font-size: 12px">${x.id}</span><span class="tag">${x.queue}</span><span class="meta">${relTime(x.at)}</span></span><span class="outcome-reason">${x.error}</span><pre class="code" style="font-size: 11px">${x.body_excerpt}</pre></div>`);
-        const dlg = openDialog({ title: "Failed background tasks", width: "wide", body: [html`<span class="meta">Work Courier queued for itself (events to apply, jobs to run) that could not be done: retried until it gave up, or unreadable. Webhook deliveries are on each app’s Webhook tab.</span>`, list], footer: [close] });
+        const dlg = openDialog({ title: "Failed background tasks", width: "wide", body: [html`<span class="meta">Work Ownsend queued for itself (events to apply, jobs to run) that could not be done: retried until it gave up, or unreadable. Webhook deliveries are on each app’s Webhook tab.</span>`, list], footer: [close] });
         close.addEventListener("click", () => dlg.close());
       });
       mount(queue, [
         panel({ title: "Failed background tasks", body: html`<div class="col" style="gap: 6px; align-items: flex-start"><span style="font: var(--text-display)">${num(d.queue.dead_letters)}</span><span class="meta">could not be done; webhook deliveries are on each app’s Webhook tab</span>${d.queue.dead_letters ? showDl : ""}</div>` }),
-        panel({ title: "Orphan events", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.orphan_events)}</span><span class="meta">events whose message Courier does not know</span></div>` }),
+        panel({ title: "Orphan events", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.orphan_events)}</span><span class="meta">events whose message Ownsend does not know</span></div>` }),
         panel({ title: "Outbox backlog", body: html`<div class="col" style="gap: 6px"><span style="font: var(--text-display)">${num(d.queue.outbox_backlog)}</span><span class="meta">webhook deliveries waiting to be posted</span></div>` }),
       ]);
     }).catch((e) => { jobsT.setError(e); mount(queue, panelError(e)); });
@@ -193,7 +239,7 @@ export async function render(ctx) {
     return diag;
   };
   const aboutPanel = () => {
-    // About (live from whoami), the update check and how this Courier updates.
+    // About (live from whoami), the update check and how this Ownsend updates.
     const installer = !!s.uninstall?.installer;
     const body = html`<div class="stack-sm"></div>`;
     const about = panel({ title: "About", id: "about", body });
@@ -208,18 +254,18 @@ export async function render(ctx) {
         { label: "Releases", value: html`<a href="${safeHref(s.about.releases_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.releases_url ?? "").replace(/^https?:\/\//, "")}</a>` },
         { label: "API reference", value: html`<a href="${safeHref(s.about.contract_url)}" data-ext target="_blank" rel="noreferrer">${String(s.about.contract_url ?? "").replace(/^https?:\/\//, "")}</a>` },
       ];
-      const avail = u.available ? html`<div class="callout t-progress"><b>Courier ${u.latest.version} is available.</b> <a href="${safeHref(u.latest.changelog_url)}" data-ext target="_blank" rel="noreferrer">What changed</a></div>` : "";
+      const avail = u.available ? html`<div class="callout t-progress"><b>Ownsend ${u.latest.version} is available.</b> <a href="${safeHref(u.latest.changelog_url)}" data-ext target="_blank" rel="noreferrer">What changed</a></div>` : "";
       const how = installer
-        ? html`<p class="help">The installer made this Courier, and updates it the same way: sign in with Cloudflare once, check the account, then Update Courier. It uploads the latest release and applies its database changes; data, passkeys, secrets and Courier's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
-        : html`<p class="help">Made with the deploy button, Courier updates when its GitHub copy changes: pull the release tag from courier-template into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
+        ? html`<p class="help">The installer made this Ownsend, and updates it the same way: sign in with Cloudflare once, check the account, then Update Ownsend. It uploads the latest release and applies its database changes; data, passkeys, secrets and Ownsend's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
+        : html`<p class="help">Made with the deploy button, Ownsend updates when its GitHub copy changes: pull the release tag from courier-template into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
       const sw = toggle({ label: "Check for new releases", checked: u.check,
-        help: "Once a day Courier fetches courier.amenophis.dev/version.json, a public file holding the latest version number. Nothing about this Courier is sent. Off: Courier stops asking within a minute.",
+        help: "Once a day Ownsend fetches ownsend.dev/version.json, a public file holding the latest version number. Nothing about this Ownsend is sent. Off: Ownsend stops asking within a minute.",
         onChange: (next) => { save(next); return false; } });
       const status = html`<span class="meta" aria-live="polite"></span>`;
       const now = html`<button type="button" class="btn btn-sm">Check now</button>`;
       now.addEventListener("click", async () => {
         now.disabled = true; status.textContent = "Checking…";
-        try { const { data } = await post("/api/settings/updates/check"); u = data.update; paint(); refreshBanners(); if (!data.ok) q(body, "[aria-live]").textContent = "No answer from courier.amenophis.dev; the last known release is shown."; }
+        try { const { data } = await post("/api/settings/updates/check"); u = data.update; paint(); refreshBanners(); if (!data.ok) q(body, "[aria-live]").textContent = "No answer from ownsend.dev; the last known release is shown."; }
         catch (e) { status.textContent = e.message; now.disabled = false; }
       });
       mount(body, html`<div class="stack-sm">${dl(rows)}${avail}${how}${sw}${u.check ? html`<div class="row">${now}${status}</div>` : status}</div>`);
@@ -232,15 +278,15 @@ export async function render(ctx) {
     return about;
   };
   const uninstallPanel = () => {
-    // Uninstall: one button does what Courier can do itself, in the order the installer requires:
-    // archive the apps (their grants go), remove the domains (Courier deletes what it created at Cloudflare), then
+    // Uninstall: one button does what Ownsend can do itself, in the order the installer requires:
+    // archive the apps (their grants go), remove the domains (Ownsend deletes what it created at Cloudflare), then
     // hand over to the installer's uninstall page, which deletes the Worker and its storage after a fresh sign-in.
     const u = s.uninstall;
     const mono = (x) => html`<span class="mono">${x}</span>`;
     const href = u.installer
       ? `${u.uninstall_url}${u.account_id ? `?account=${encodeURIComponent(u.account_id)}` : ""}`
       : `${u.uninstall_url}?${new URLSearchParams({ ...(u.account_id ? { account: u.account_id } : {}), ...(u.worker_known ? { worker: u.worker_name } : {}) })}`;
-    const go = html`<button type="button" class="btn btn-danger">Uninstall Courier…</button>`;
+    const go = html`<button type="button" class="btn btn-danger">Uninstall Ownsend…</button>`;
     go.addEventListener("click", () => runUninstall());
 
     async function runUninstall() {
@@ -255,19 +301,19 @@ export async function render(ctx) {
             ? html`<span><b>Archive ${plural(apps.length, "app")}</b>: ${names(apps)}. Their API keys stop working at once and their sends are refused.</span>`
             : html`<span class="meta">No app to archive.</span>`,
           domains.length
-            ? html`<span><b>Remove ${plural(domains.length, "domain")}</b>: ${names(domains)}. Courier deletes the DNS records, sending domains, event subscriptions and Email Routing setup it created; what existed before stays. Mail to a domain that receives through Courier bounces from then on. A removed domain comes back only by adding it again.</span>`
+            ? html`<span><b>Remove ${plural(domains.length, "domain")}</b>: ${names(domains)}. Ownsend deletes the DNS records, sending domains, event subscriptions and Email Routing setup it created; what existed before stays. Mail to a domain that receives through Ownsend bounces from then on. A removed domain comes back only by adding it again.</span>`
             : html`<span class="meta">No domain to remove.</span>`,
-          html`<span><b>Then Courier’s uninstall page opens</b>: sign in with Cloudflare once, check the list, and confirm. It deletes the Worker ${mono(u.worker_name)}, its database, KV, bucket and queues${u.installer ? " and Courier’s token" : ""}; until then the dashboard still works.</span>`,
+          html`<span><b>Then Ownsend’s uninstall page opens</b>: sign in with Cloudflare once, check the list, and confirm. It deletes the Worker ${mono(u.worker_name)}, its database, KV, bucket and queues${u.installer ? " and Ownsend’s token" : ""}; until then the dashboard still works.</span>`,
           "If a step fails, it stops there and says why; what is done stays done, and trying again carries on from there.",
         ];
       });
       const done = { apps: 0, domains: 0 }, finished = new Set(); // "Try again" in the dialog skips what is done
       const ok = await confirm({
-        title: "Uninstall Courier?", verb: "Archive, remove and continue", busyLabel: "Archiving apps and removing domains…",
+        title: "Uninstall Ownsend?", verb: "Archive, remove and continue", busyLabel: "Archiving apps and removing domains…",
         loading, phrase: u.worker_name,
         onConfirm: async () => {
           // Without the list there is nothing to show or do: never go on to the uninstall page blind.
-          if (!loaded) throw new Error("Courier could not read its apps and domains, so nothing was done. Close this and open Uninstall again.");
+          if (!loaded) throw new Error("Ownsend could not read its apps and domains, so nothing was done. Close this and open Uninstall again.");
           const sofar = () => [done.apps && `archived ${plural(done.apps, "app")}`, done.domains && `removed ${plural(done.domains, "domain")}`].filter(Boolean).join(" and ");
           const stop = (what, e) => { throw new Error(`${sofar() ? `${sofar()[0].toUpperCase()}${sofar().slice(1)}, then ` : ""}${what}: ${e instanceof Error ? e.message : String(e)} Fix that, then try again.`); };
           for (const a of apps) { if (finished.has(a.id)) continue; try { await post(`/api/apps/${a.id}/archive`); } catch (e) { if (e?.name !== "app_archived") stop(`archiving ${a.name} failed`, e); } done.apps++; finished.add(a.id); } // already archived (another tab, a lost reply) counts as done
@@ -287,16 +333,16 @@ export async function render(ctx) {
     const queues = html`<span></span>`;
     u.queues.forEach((qn, i) => queues.append(i ? ", " : "", mono(qn)));
     const byHand = u.installer ? "" : html`<details><summary class="text-2">Or entirely by hand</summary><ol class="inter-steps">
-        <li>Archive every app, then remove every domain in Courier: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>
+        <li>Archive every app, then remove every domain in Ownsend: ${u.domains_left ? html`<a href="/app/domains">${plural(u.domains_left, "domain")} left</a>` : html`<span class="meta">none left</span>`}. Each removal plan lists what goes and what stays; suppressions belong to the account and stay.</li>
         <li>If you signed in through Cloudflare Access: in Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
-        <li>Revoke the API tokens: the one Courier used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and, made with the deploy button, ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
+        <li>Revoke the API tokens: the one Ownsend used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and, made with the deploy button, ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
         <li>Delete the Worker ${mono(u.worker_name)}, the D1 database ${mono(u.d1)}, the KV namespace ${mono(u.kv)}, the R2 bucket ${mono(u.r2)} and the queues ${queues}.</li>
         <li>Made with the deploy button: on GitHub, delete your copy of <span class="mono">courier-template</span> that it created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
       </ol>
       <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span></details>`;
-    const after = u.installer ? "" : html`<p class="help">Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Courier's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} in Cloudflare profile › API Tokens. Made with the deploy button, also ${mono(`${u.worker_name} build token`)} and your GitHub copy of <span class="mono">courier-template</span>.</p>`;
+    const after = u.installer ? "" : html`<p class="help">Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Ownsend's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} in Cloudflare profile › API Tokens. Made with the deploy button, also ${mono(`${u.worker_name} build token`)} and your GitHub copy of <span class="mono">courier-template</span>.</p>`;
     const uninstall = panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
-      <p class="text-2">Uninstall archives the apps and removes the domains here, so Courier deletes exactly what it created at Cloudflare, then opens Courier’s uninstall page to delete the Worker and its storage after one sign-in with Cloudflare. It asks before doing anything. Courier’s own token cannot delete its Worker or database, by design.</p>
+      <p class="text-2">Uninstall archives the apps and removes the domains here, so Ownsend deletes exactly what it created at Cloudflare, then opens Ownsend’s uninstall page to delete the Worker and its storage after one sign-in with Cloudflare. It asks before doing anything. Ownsend’s own token cannot delete its Worker or database, by design.</p>
       ${after}
       <div class="row">${go}</div>
       ${byHand}
@@ -304,7 +350,7 @@ export async function render(ctx) {
     return uninstall;
   };
   const agentsPanel = () => {
-    // Owner connections: what lets an agent operate Courier through POST /mcp/owner.
+    // Owner connections: what lets an agent operate Ownsend through POST /mcp/owner.
     const newTok = html`<button type="button" class="btn">New token</button>`;
     const otT = table({ dense: true, columns: [{ label: "Name" }, { label: "Kind", narrowHide: true }, { label: "Scope" }, { label: "Created", narrowHide: true }, { label: "Last used" }, { label: "" }],
       empty: { text: "No owner connection yet. An agent connects through OAuth (it asks, you approve here) or with a token you create." },
@@ -329,19 +375,19 @@ export async function render(ctx) {
         result = (await post("/api/settings/owner-tokens", { name, scope })).data;
       } });
       if (await done && result) {
-        await keyReveal({ title: `Owner token “${result.token.name}”`, label: "Owner token", secret: result.secret, warning: "This token is shown once. Courier stores only its hash; it cannot be shown again.", mcp: { origin: location.origin } });
+        await keyReveal({ title: `Owner token “${result.token.name}”`, label: "Owner token", secret: result.secret, warning: "This token is shown once. Ownsend stores only its hash; it cannot be shown again.", mcp: { origin: location.origin } });
         loadTokens();
       }
     });
     // Connect a client: OAuth first (no secret to handle), the token form under it. One block per client, switchable.
     const origin = location.origin;
     const CLIENTS = [
-      ["claude", "Claude Code", `claude mcp add --transport http courier-owner ${origin}/mcp/owner`, "Then /mcp in Claude Code, pick courier-owner, Authenticate: the consent page opens here.",
-        `claude mcp add --transport http courier-owner ${origin}/mcp/owner \\\n  --header "Authorization: Bearer <owner token>"`],
-      ["codex", "Codex", `codex mcp add courier-owner --url ${origin}/mcp/owner\ncodex mcp login courier-owner`, "The login opens the consent page here.",
-        `# ~/.codex/config.toml\n[mcp_servers.courier-owner]\nurl = "${origin}/mcp/owner"\nbearer_token_env_var = "COURIER_OWNER_TOKEN"\n\n# then: export COURIER_OWNER_TOKEN=<owner token>`],
-      ["gemini", "Gemini CLI", `// ~/.gemini/settings.json\n{ "mcpServers": { "courier-owner": { "httpUrl": "${origin}/mcp/owner", "oauth": { "enabled": true } } } }`, "Then /mcp auth courier-owner in Gemini CLI.",
-        `// ~/.gemini/settings.json\n{ "mcpServers": { "courier-owner": { "httpUrl": "${origin}/mcp/owner",\n  "headers": { "Authorization": "Bearer ${"${COURIER_OWNER_TOKEN}"}" } } } }`],
+      ["claude", "Claude Code", `claude mcp add --transport http ownsend-owner ${origin}/mcp/owner`, "Then /mcp in Claude Code, pick ownsend-owner, Authenticate: the consent page opens here.",
+        `claude mcp add --transport http ownsend-owner ${origin}/mcp/owner \\\n  --header "Authorization: Bearer <owner token>"`],
+      ["codex", "Codex", `codex mcp add ownsend-owner --url ${origin}/mcp/owner\ncodex mcp login ownsend-owner`, "The login opens the consent page here.",
+        `# ~/.codex/config.toml\n[mcp_servers.ownsend-owner]\nurl = "${origin}/mcp/owner"\nbearer_token_env_var = "OWNSEND_OWNER_TOKEN"\n\n# then: export OWNSEND_OWNER_TOKEN=<owner token>`],
+      ["gemini", "Gemini CLI", `// ~/.gemini/settings.json\n{ "mcpServers": { "ownsend-owner": { "httpUrl": "${origin}/mcp/owner", "oauth": { "enabled": true } } } }`, "Then /mcp auth ownsend-owner in Gemini CLI.",
+        `// ~/.gemini/settings.json\n{ "mcpServers": { "ownsend-owner": { "httpUrl": "${origin}/mcp/owner",\n  "headers": { "Authorization": "Bearer ${"${OWNSEND_OWNER_TOKEN}"}" } } } }`],
       ["other", "Any MCP client", `${origin}/mcp/owner`, "Streamable HTTP, stateless. A client that supports OAuth discovers everything from the 401; register as a public client with PKCE S256.",
         `POST ${origin}/mcp/owner\nAuthorization: Bearer <owner token>\nContent-Type: application/json`],
     ];
@@ -358,7 +404,7 @@ export async function render(ctx) {
     };
     for (const [key, label] of CLIENTS) { const b = html`<button type="button" role="tab" data-key="${key}">${label}</button>`; b.addEventListener("click", () => { client = key; show(); }); picker.append(b); }
     show();
-    const agents = panel({ title: "Agents (MCP)", id: "agents", right: [newTok], body: html`<div class="stack"><p class="text-2">An agent operates Courier through <span class="mono">POST ${origin}/mcp/owner</span>: the dashboard as tools (overview, log, messages, apps, domains, suppressions, alerts) and, with the operate scope, what its forms do (pause/resume, suppressions, replays, alerts, domains and their onboarding, rules, apps, keys, webhooks, archive). It never gets the Cloudflare token, an app key or the dashboard itself; every operate action is audited to you.</p><p class="help">This server does not send mail. An agent that should send uses an app's key on the app server, <span class="mono">POST ${origin}/mcp</span>, scoped to that app: see the Keys tab of the app.</p>${otT.el}<div class="stack-sm"><span class="l" style="font-weight: 600">Connect a client</span>${picker}${snippets}</div></div>` });
+    const agents = panel({ title: "Agents (MCP)", id: "agents", right: [newTok], body: html`<div class="stack"><p class="text-2">An agent operates Ownsend through <span class="mono">POST ${origin}/mcp/owner</span>: the dashboard as tools (overview, log, messages, apps, domains, suppressions, alerts) and, with the operate scope, what its forms do (pause/resume, suppressions, replays, alerts, domains and their onboarding, rules, apps, keys, webhooks, archive). It never gets the Cloudflare token, an app key or the dashboard itself; every operate action is audited to you.</p><p class="help">This server does not send mail. An agent that should send uses an app's key on the app server, <span class="mono">POST ${origin}/mcp</span>, scoped to that app: see the Keys tab of the app.</p>${otT.el}<div class="stack-sm"><span class="l" style="font-weight: 600">Connect a client</span>${picker}${snippets}</div></div>` });
     return agents;
   };
   const activityPanel = () => {
@@ -394,7 +440,7 @@ export async function render(ctx) {
       } catch (e) { if (my === gen) { foot(); errorDialog(e); } }
     }
     load();
-    return panel({ title: "Activity", id: "activity", body: html`<div class="stack"><p class="help">What happened on this Courier, newest first: sign-ins, agents and what they did, and every change to apps, keys, domains and settings. Kept for a year.</p><div class="audit-groups">${seg}</div>${t.el}</div>` });
+    return panel({ title: "Activity", id: "activity", body: html`<div class="stack"><p class="help">What happened on this Ownsend, newest first: sign-ins, agents and what they did, and every change to apps, keys, domains and settings. Kept for a year.</p><div class="audit-groups">${seg}</div>${t.el}</div>` });
   };
   const TABS = [["account", "Account"], ["data", "Data"], ["agents", "Agents"], ["activity", "Activity"], ["system", "System"]];
   // A link to a panel (/app/settings#about, as banners write it) opens the tab that holds it.

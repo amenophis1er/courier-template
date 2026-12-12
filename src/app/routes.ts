@@ -18,14 +18,15 @@ import * as passkeys from "../passkeys";
 import { searchAudit } from "../auditlog";
 import * as apptest from "../apptest";
 import { overview, accountView, refreshAccount } from "../overview";
-import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics, checkUpdatesNow } from "../settings";
+import { settingsView, patchSettings, testToken, jobsView, deadLetters, diagnostics, checkUpdatesNow, testAlerts } from "../settings";
 import { listOwnerTokens, mintOwnerToken, revokeOwnerToken } from "../ownertokens";
 import { checkRequest, answer } from "../oauth";
+import * as templates from "../templates";
 
 export type AppEnv = { Bindings: Env; Variables: { requestId: string; identity: { sub: string; email: string }; ip: string } };
 
 export const RECOVERY = {
-  message: "Courier stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
+  message: "Ownsend stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
   steps: [
     "wrangler kv key delete owner:v1 --binding KV",
     "wrangler d1 execute courier --remote --command \"UPDATE settings SET owner_sub = NULL\"",
@@ -125,6 +126,26 @@ routes.get("/api/settings", async (c) => c.json(await settingsView(c.env)));
 routes.patch("/api/settings", async (c) => c.json(await patchSettings(c.env, await readJson(c.req.raw), actor(c))));
 routes.post("/api/settings/token/test", async (c) => c.json(await testToken(c.env, actor(c))));
 routes.post("/api/settings/updates/check", async (c) => c.json(await checkUpdatesNow(c.env)));
+routes.post("/api/settings/alerts/test", async (c) => c.json(await testAlerts(c.env, c.env.PUBLIC_HOST || new URL(c.req.url).host, actor(c))));
+
+// Templates. Paths take the id or the alias, as on Resend.
+routes.get("/api/templates", async (c) => c.json(await templates.listTemplates(c.env, { limit: Number(c.req.query("limit") ?? 100) || 100, after: c.req.query("after") ?? null })));
+routes.post("/api/templates", async (c) => c.json(await templates.createTemplate(c.env, await readJson(c.req.raw), actor(c)), 201));
+routes.post("/api/templates/preview", async (c) => c.json(templates.preview(await readJson(c.req.raw))));
+routes.get("/api/templates/:id", async (c) => c.json(await templates.getTemplate(c.env, c.req.param("id"))));
+routes.patch("/api/templates/:id", async (c) => c.json(await templates.updateTemplate(c.env, c.req.param("id"), await readJson(c.req.raw), actor(c))));
+routes.delete("/api/templates/:id", async (c) => c.json(await templates.deleteTemplate(c.env, c.req.param("id"), actor(c))));
+routes.get("/api/templates/:id/versions", async (c) => c.json(await templates.listVersions(c.env, c.req.param("id"))));
+routes.post("/api/templates/:id/publish", async (c) => {
+  const b = await readJson(c.req.raw).catch(() => ({}));
+  const version = intOrNull(b, "version", { min: 1, max: 1_000_000 });
+  return c.json(await templates.publishTemplate(c.env, c.req.param("id"), actor(c), version ? { version } : {}));
+});
+routes.post("/api/templates/:id/duplicate", async (c) => c.json(await templates.duplicateTemplate(c.env, c.req.param("id"), actor(c)), 201));
+routes.post("/api/templates/:id/test", async (c) => {
+  const b = await readJson(c.req.raw).catch(() => ({} as Record<string, unknown>));
+  return c.json(await templates.testSend(c.env, c.req.param("id"), b.values, c.env.PUBLIC_HOST || new URL(c.req.url).host, actor(c)));
+});
 // Owner connections for the owner MCP server: manual tokens shown once, OAuth connections approved on /app/connect.
 routes.get("/api/settings/owner-tokens", async (c) => c.json({ tokens: await listOwnerTokens(c.env) }));
 routes.post("/api/settings/owner-tokens", async (c) => c.json(await mintOwnerToken(c.env, await readJson(c.req.raw), actor(c)), 201));

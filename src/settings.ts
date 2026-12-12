@@ -7,7 +7,11 @@ import { auditStatement } from "./access";
 import { invalid, str, parseAddress, type Body } from "./validate";
 import { tokenStatus, getCredentials } from "./token";
 import { connectToken, testPermissions, storedPermissions, type PermissionCheck } from "./setup";
-import { openAlert, resolveAlert, listAlerts } from "./alerts";
+import { openAlert, resolveAlert, listAlerts, NOTICE_KINDS } from "./alerts";
+import { checkOutboundUrl } from "./urlpolicy";
+import { postAlertHook, hookPayload, systemAuthed, systemSender } from "./notices";
+import { sendEmail } from "./send/send";
+import { seal, randomBytes, toBase64Url } from "./crypto";
 import { preflight } from "./preflight";
 import { bootstrapped } from "./bootstrap";
 import { updateView, setCheckEnabled, checkEnabled, checkForUpdate } from "./updates";
@@ -18,11 +22,11 @@ import { updateView, setCheckEnabled, checkEnabled, checkForUpdate } from "./upd
  */
 
 export const RELEASES_URL = "https://github.com/amenophis1er/courier-template/releases";
-export const CONTRACT_URL = "https://courier.amenophis.dev/api";
-/** The OAuth installer's uninstall page: an installer-made Courier is removed there, with a fresh sign-in. */
-export const UNINSTALL_URL = "https://courier.amenophis.dev/uninstall/";
-/** The installer's sign-in: for a Courier it made, it offers the update. */
-export const UPDATE_URL = "https://courier.amenophis.dev/install/login";
+export const CONTRACT_URL = "https://ownsend.dev/api";
+/** The OAuth installer's uninstall page: an installer-made Ownsend is removed there, with a fresh sign-in. */
+export const UNINSTALL_URL = "https://install.ownsend.dev/uninstall/";
+/** The installer's sign-in: for a Ownsend it made, it offers the update. */
+export const UPDATE_URL = "https://install.ownsend.dev/install/login";
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
 export const QUEUES = ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] as const;
 const MB = 1024 * 1024;
@@ -36,6 +40,8 @@ interface SettingsRow {
   kill_switch: number; kill_switch_reason: string | null; kill_switch_at: string | null;
   retention_metadata_days: number; retention_bodies_days: number; retention_inbound_days: number; inbound_size_cap_bytes: number;
   alert_bounce_rate_pct: number; alert_bounce_min_recipients: number; alert_cooldown_hours: number; alert_quota_pct: number; alert_to: string | null;
+  alert_complaint_rate_pct: number; alert_webhook_url: string | null; alert_webhook_secret_ct: string | null; alert_kinds_off: string;
+  alert_quiet_start: number | null; alert_quiet_end: number | null; alert_quiet_tz: string;
   token_fingerprint: string | null; token_checked_at: string | null; token_permissions_json: string | null;
   installed_version: string | null; db_size_bytes_last: number | null; updated_at: string;
 }
@@ -82,6 +88,7 @@ export async function settingsView(env: Env) {
       alerts: {
         bounce_rate_pct: r.alert_bounce_rate_pct, min_recipients_per_hour: r.alert_bounce_min_recipients, cooldown_hours: r.alert_cooldown_hours,
         quota_pct: r.alert_quota_pct, send_to: r.alert_to ?? "",
+        ...alertChannels(r),
       },
       about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: UPDATE_URL, update },
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
@@ -91,11 +98,23 @@ export async function settingsView(env: Env) {
         domains_left: left?.n ?? 0, token_fingerprint: token.fingerprint,
         // Made by the OAuth installer: one sign-in on the installer removes it. Otherwise (deploy button) the checklist.
         installer: await bootstrapped(env), uninstall_url: UNINSTALL_URL, account_id: token.account_id,
-        // The script name for the uninstall link only when Courier learnt it (a workers.dev host); the variable's default
+        // The script name for the uninstall link only when Ownsend learnt it (a workers.dev host); the variable's default
         // may name another Worker, and the page then asks instead.
         worker_known: !!(await env.KV.get("worker:v1")),
       },
     },
+  };
+}
+
+/** the webhook channel, muted kinds and quiet hours, as the settings page and the owner MCP show them. */
+export function alertChannels(r: Pick<SettingsRow, "alert_complaint_rate_pct" | "alert_webhook_url" | "alert_webhook_secret_ct" | "alert_kinds_off" | "alert_quiet_start" | "alert_quiet_end" | "alert_quiet_tz">) {
+  let off: string[] = [];
+  try { const v = JSON.parse(r.alert_kinds_off || "[]"); if (Array.isArray(v)) off = v.filter((x) => typeof x === "string"); } catch { /* default */ }
+  return {
+    complaint_rate_pct: r.alert_complaint_rate_pct,
+    webhook_url: r.alert_webhook_url ?? "", webhook_secret_set: !!r.alert_webhook_secret_ct,
+    kinds: NOTICE_KINDS.map((k) => ({ ...k, on: !off.includes(k.kind) })),
+    quiet_hours: r.alert_quiet_start === null || r.alert_quiet_end === null ? null : { start: r.alert_quiet_start, end: r.alert_quiet_end, tz: r.alert_quiet_tz },
   };
 }
 
@@ -120,6 +139,7 @@ function int(b: Body, field: string, name: keyof typeof LIMITS): number | undefi
  */
 export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip: string }) {
   const sets: string[] = []; const binds: unknown[] = []; const changes: Record<string, unknown> = {};
+  let revealed: string | undefined;
   const set = (col: string, v: unknown) => { binds.push(v); sets.push(`${col} = ?${binds.length}`); };
   const now = nowIso();
 
@@ -151,6 +171,52 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
       const to = a.send_to === null ? "" : str(a, "send_to", { max: 320 }) ?? "";
       if (to) { const p = parseAddress(to); if (!p || p.name) throw invalid("send_to", "must be one email address, such as ops@example.com"); set("alert_to", p.address); c.send_to = p.address; }
       else { set("alert_to", null); c.send_to = null; }
+    }
+    // complaint threshold (0.1 % steps), the webhook channel and its secret, muted kinds, quiet hours.
+    if ("complaint_rate_pct" in a) {
+      const v = a.complaint_rate_pct;
+      if (typeof v !== "number" || !Number.isFinite(v) || Math.round(v * 10) !== v * 10) throw invalid("alerts.complaint_rate_pct", "must be a number with at most one decimal, such as 0.3");
+      if (v < 0.1 || v > 10) throw invalid("alerts.complaint_rate_pct", "is between 0.1 and 10");
+      set("alert_complaint_rate_pct", v); c.complaint_rate_pct = v;
+    }
+    const cur = await env.DB.prepare("SELECT alert_webhook_url, alert_webhook_secret_ct FROM settings WHERE id = 1").first<{ alert_webhook_url: string | null; alert_webhook_secret_ct: string | null }>();
+    let url = cur?.alert_webhook_url ?? null;
+    if ("webhook_url" in a) {
+      const raw = a.webhook_url === null ? "" : str(a, "webhook_url", { max: 2048 }) ?? "";
+      if (raw) {
+        try { checkOutboundUrl(raw, "alerts.webhook_url"); } catch (e) { if (e instanceof HttpError) throw invalid("alerts.webhook_url", e.message); throw e; }
+        url = raw;
+      } else url = null;
+      // The audit keeps the origin only: a Slack or Discord webhook URL carries its token in the path.
+      set("alert_webhook_url", url); c.webhook_url = url ? `${new URL(url).origin}/…` : null;
+      if (!url) { set("alert_webhook_secret_ct", null); set("alert_webhook_secret_iv", null); }
+    }
+    if ("rotate_webhook_secret" in a && a.rotate_webhook_secret !== true && a.rotate_webhook_secret !== false) throw invalid("alerts.rotate_webhook_secret", "must be true or false");
+    // A secret is issued with the first URL and on request; it is returned once, in this answer.
+    if (url && (a.rotate_webhook_secret === true || !cur?.alert_webhook_secret_ct)) {
+      revealed = `whsec_${toBase64Url(randomBytes(32))}`;
+      const sealed = await seal(env, revealed);
+      set("alert_webhook_secret_ct", sealed.ciphertext); set("alert_webhook_secret_iv", sealed.iv); c.webhook_secret = "issued";
+    } else if (a.rotate_webhook_secret === true) throw invalid("alerts.rotate_webhook_secret", "needs a webhook URL first");
+    if ("kinds_off" in a) {
+      const v = a.kinds_off;
+      const known = new Set(NOTICE_KINDS.map((k) => k.kind as string));
+      if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !known.has(x))) throw invalid("alerts.kinds_off", `must be a list of: ${[...known].join(", ")}`);
+      const list = [...new Set(v as string[])];
+      set("alert_kinds_off", JSON.stringify(list)); c.kinds_off = list;
+    }
+    if ("quiet_hours" in a) {
+      const q = a.quiet_hours;
+      if (q === null) { set("alert_quiet_start", null); set("alert_quiet_end", null); c.quiet_hours = null; }
+      else {
+        if (!q || typeof q !== "object" || Array.isArray(q)) throw invalid("alerts.quiet_hours", "must be { start, end, tz } or null");
+        const h = q as Body;
+        for (const f of ["start", "end"]) if (typeof h[f] !== "number" || !Number.isInteger(h[f]) || (h[f] as number) < 0 || (h[f] as number) > 23) throw invalid(`alerts.quiet_hours.${f}`, "is an hour from 0 to 23");
+        if (h.start === h.end) throw invalid("alerts.quiet_hours.end", "must differ from start");
+        const tz = typeof h.tz === "string" && h.tz ? h.tz : "UTC";
+        try { new Intl.DateTimeFormat("en", { timeZone: tz }); } catch { throw invalid("alerts.quiet_hours.tz", "is not a time zone, such as Europe/Paris or America/New_York"); }
+        set("alert_quiet_start", h.start); set("alert_quiet_end", h.end); set("alert_quiet_tz", tz); c.quiet_hours = { start: h.start, end: h.end, tz };
+      }
     }
     if (Object.keys(c).length) changes.alerts = c;
   }
@@ -185,7 +251,39 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
     if (updatesOn !== undefined && changes.updates) await setCheckEnabled(env, !updatesOn).catch(() => {});
     throw e;
   }
-  return settingsView(env);
+  const view = await settingsView(env);
+  return revealed ? { ...view, alert_webhook_secret: revealed } : view;
+}
+
+/** The alert settings for the owner MCP: the webhook URL shown as its origin only, since its path can be its token. */
+export async function alertSettingsView(env: Env) {
+  const a = (await settingsView(env)).settings.alerts;
+  return { ...a, webhook_url: a.webhook_url ? `${new URL(a.webhook_url).origin}/…` : "" };
+}
+
+/**
+ * POST /api/settings/alerts/test: a test notice on each channel now: the webhook (signed like a real one) and an
+ * email to the alert address through the system app. Each answers on its own; nothing is retried or stored.
+ */
+export async function testAlerts(env: Env, host: string | undefined, actor: { sub: string; ip: string }) {
+  const s = await env.DB.prepare("SELECT alert_webhook_url, alert_webhook_secret_ct, alert_webhook_secret_iv, alert_to, owner_email FROM settings WHERE id = 1").first<{ alert_webhook_url: string | null; alert_webhook_secret_ct: string | null; alert_webhook_secret_iv: string | null; alert_to: string | null; owner_email: string | null }>();
+  const now = nowIso();
+  const webhook = s?.alert_webhook_url && s.alert_webhook_secret_ct
+    ? await postAlertHook(env, s, `alert_test_${now}`, hookPayload("alert.test", null, host, now), host)
+    : null;
+  const to = s?.alert_to || s?.owner_email || null;
+  let email: { ok: boolean; to: string | null; error: string | null } = { ok: false, to, error: null };
+  const [authed, from] = await Promise.all([systemAuthed(env), systemSender(env)]);
+  if (!to) email.error = "no address for alerts: set one above";
+  else if (!from || !authed) email.error = "no sendable domain yet for Ownsend's own mail";
+  else {
+    const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: `Ownsend <${from}>`, to: [to], subject: "[Ownsend] Test alert", text: "Ownsend: test alert. If you can read this, alerts reach this address.", tags: [{ name: "courier", value: "alert" }] }) });
+    try { const out = await sendEmail(env, authed, req, "", { ownHost: host }); email = { ok: out.status < 300, to, error: out.status < 300 ? null : String(out.body.name ?? out.status) }; }
+    catch (e) { email = { ok: false, to, error: e instanceof HttpError ? e.message : e instanceof Error ? e.message : String(e) }; }
+  }
+  await auditStatement(env, actor.sub, "alerts.test", null, { webhook: webhook ? { ok: webhook.ok, status: webhook.status } : null, email: { ok: email.ok } }, actor.ip).run();
+  return { webhook, email };
 }
 
 /** POST /api/settings/updates/check: the daily check, now. Off → 409; no answer → the last one, with ok false. */
@@ -265,10 +363,11 @@ export async function diagnostics(env: Env, host: string) {
     env.DB.prepare("SELECT id, name, state, paused_reason, webhook_state, is_system, archived_at, daily_budget_recipients, burst_per_minute, created_at FROM apps ORDER BY created_at").all(),
   ]);
   const { owner, alerts: alertSettings, ...rest } = s.settings;
-  const { send_to: _to, ...thresholds } = alertSettings;
+  // The alert webhook's URL can carry its token (Slack, Discord): only whether one is set goes in the download.
+  const { send_to: _to, webhook_url, ...thresholds } = alertSettings;
   const doc = {
     generated_at: nowIso(), host, version: env.COURIER_VERSION,
-    settings: { ...rest, alerts: thresholds, owner: { team: owner.team, set_at: owner.set_at } },
+    settings: { ...rest, alerts: { ...thresholds, webhook_set: !!webhook_url }, owner: { team: owner.team, set_at: owner.set_at } },
     preflight: pf, jobs: jobs.jobs, queue: jobs.queue,
     alerts: alerts.slice(0, 100).map((a) => ({ id: a.id, kind: a.kind, scope: a.scope, state: a.state, opened_at: a.opened_at, resolved_at: a.resolved_at, acknowledged_at: a.acknowledged_at })),
     domains: domains.results, apps: apps.results,

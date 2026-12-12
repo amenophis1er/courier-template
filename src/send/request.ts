@@ -38,13 +38,16 @@ export interface SendRequest {
   headers: Record<string, string>; attachments: Attachment[]; tags: { name: string; value: string }[]; fingerprint: string; approx_bytes: number;
   /** As written by the caller until prepareSend reads it; from then on when the email is due (ISO, UTC). Null: sent at once. */
   scheduled_at: string | null;
+  /** The template and version this email was rendered from, or null. */
+  template?: { template_id: string; version_id: string } | null;
 }
 
 const bad = (field: string, why: string) => new HttpError(422, "validation_error", `${field} ${why}.`);
 const te = new TextEncoder();
 const bytes = (s: string) => te.encode(s).length;
 
-export async function parseSendRequest(body: Record<string, unknown>): Promise<SendRequest> {
+/** `fingerprintOf`: the body as the caller sent it, when `body` is a template rendered from it (a republish must not change it). */
+export async function parseSendRequest(body: Record<string, unknown>, fingerprintOf: Record<string, unknown> = body): Promise<SendRequest> {
   for (const k of Object.keys(body)) if (!KNOWN_FIELDS.has(k)) throw bad(k, "is not a field of this API (see the compatibility contract)");
   // Kept as written here, and read (into an ISO time, checked against the window) only after the idempotency lookup, in
   // prepareSend: what "tomorrow" or an absolute time means changes with the clock, and a retry must replay its first answer.
@@ -62,7 +65,7 @@ export async function parseSendRequest(body: Record<string, unknown>): Promise<S
   let reply_to: Addr | null = null;
   if (body.reply_to !== undefined && body.reply_to !== null) {
     const list = Array.isArray(body.reply_to) ? body.reply_to : [body.reply_to];
-    if (list.length > 1) throw bad("reply_to", "accepts one address only on Courier (see the compatibility contract)");
+    if (list.length > 1) throw bad("reply_to", "accepts one address only on Ownsend (see the compatibility contract)");
     if (list.length === 1) reply_to = addr(list[0], "reply_to");
   }
 
@@ -83,7 +86,7 @@ export async function parseSendRequest(body: Record<string, unknown>): Promise<S
     + attachments.reduce((n, a) => n + Math.ceil(a.size * 4 / 3) + 256, 0) + 2048;
   if (approx_bytes > MAX_MESSAGE_BYTES) throw bad("message", `exceeds ${MAX_MESSAGE_BYTES} bytes including attachments`);
 
-  const fingerprint = await sha256Hex(canonical(body));
+  const fingerprint = await sha256Hex(canonical(fingerprintOf));
   return { from, to, cc, bcc, reply_to, subject, html, text, headers, attachments, tags, fingerprint, approx_bytes, scheduled_at };
 }
 
@@ -119,7 +122,7 @@ function parseHeaders(v: unknown): Record<string, string> {
     if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) throw bad(`headers.${name}`, "must not contain line breaks or control characters");
     if (!value.trim()) throw bad(`headers.${name}`, "must not be empty");
     if (bytes(value) > MAX_HEADER_VALUE_BYTES) throw bad(`headers.${name}`, `must be at most ${MAX_HEADER_VALUE_BYTES} bytes`);
-    if (lower.startsWith("x-courier-")) throw bad(`headers.${name}`, "is reserved: Courier sets X-Courier-* headers");
+    if (lower.startsWith("x-courier-")) throw bad(`headers.${name}`, "is reserved: Ownsend sets X-Courier-* headers");
     if (API_FIELD_HEADERS.has(lower)) throw bad(`headers.${name}`, "must be set with its own field, not a header");
     if (!lower.startsWith("x-")) {
       if (!HEADER_ALLOWLIST.has(lower)) throw bad(`headers.${name}`, "is not on Cloudflare's header allowlist");

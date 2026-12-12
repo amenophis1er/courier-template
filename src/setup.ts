@@ -20,7 +20,7 @@ import { workerName } from "./attlinks";
 
 /**
  * Of several accounts a token reaches, the one this Worker runs in: its `courier-jobs` queue is consumed by this Worker's
- * script (needs Queues Read, which Courier's token has), or a script by this name exists there (Workers Scripts, which the
+ * script (needs Queues Read, which Ownsend's token has), or a script by this name exists there (Workers Scripts, which the
  * install token has). Exactly one match wins; none or several, and the owner is asked. Remembered once known.
  */
 async function ownAccount(env: Env, token: string, accounts: Account[], host?: string): Promise<Account | undefined> {
@@ -121,7 +121,7 @@ export function teamHost(v: string | undefined): string | null { if (!v) return 
 
 /** The test's From: the first app's name as a local part on the chosen domain, or the system app's courier@. */
 export function testSender(app: AppRow | null, domain: string): { address: string; name: string } {
-  if (!app) return { address: `courier@${domain}`, name: "Courier" };
+  if (!app) return { address: `courier@${domain}`, name: "Ownsend" };
   const local = app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "test";
   return { address: `${local}@${domain}`, name: app.name };
 }
@@ -134,7 +134,7 @@ async function testOutcome(env: Env, rec: TestRec | undefined): Promise<Outcome 
 const currentTest = (s: SetupState): TestRec | undefined => (s.current ? s.tests[s.current] : undefined);
 
 export interface D1Info { uuid: string; name: string; file_size: number }
-/** Courier's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "courier") is looked up on the account. */
+/** Ownsend's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "courier") is looked up on the account. */
 export async function findDatabase(env: Env, creds?: Credentials): Promise<D1Info> {
   const name = env.D1_DATABASE_NAME || "courier";
   const opts = creds ? { creds, timeoutMs: PROBE_TIMEOUT_MS } : {};
@@ -262,7 +262,7 @@ export async function resolveToken(env: Env, token: string, wanted: string | nul
     // The choices travel as data too, so the wizard offers them in a list instead of asking for an id.
     const choices = { accounts: accounts.map((a) => ({ id: a.id, name: a.name })) };
     if (wanted) throw new HttpError(422, "account_required", `This token does not reach account ${wanted}${truncated ? ` among the first ${accounts.length} accounts listed` : ""}. It reaches: ${accounts.map((a) => `${a.id} (${a.name})`).join(", ")}`.slice(0, 1024), {}, choices);
-    throw new HttpError(422, "account_required", `This token reaches ${accounts.length} accounts. Choose the one Courier runs on.`, {}, choices);
+    throw new HttpError(422, "account_required", `This token reaches ${accounts.length} accounts. Choose the one Ownsend runs on.`, {}, choices);
   }
   probe.accountId = account.id;
   if ((await env.KV.get("account:v1")) !== account.id) await env.KV.put("account:v1", account.id); // pre-selects the account next time
@@ -341,7 +341,7 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
     run("Queues: Read", true, async () => {
       const q = (await call<QueueRow[]>("GET", "/accounts/{account_id}/queues?per_page=100")).result ?? [];
       const ev = pickEventsQueue(q, await ownNames(env));
-      return ev ? `${ev.queue_name} found` : "readable; Courier's events queue not found yet (deploying the Worker creates it)";
+      return ev ? `${ev.queue_name} found` : "readable; Ownsend's events queue not found yet (deploying the Worker creates it)";
     }),
     run("D1: Read", false, async () => {
       const db = await findDatabase(env, creds);
@@ -484,8 +484,8 @@ export async function sendTest(env: Env, body: Body, actor: { sub: string; ip: s
   const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({
-      from: `${sender.name} <${sender.address}>`, to: [to.address], subject: "Courier test message",
-      text: `This is the test message from your Courier${wiz?.key ? `, sent by the app ${authed.app.name} with its key` : ""}.\n\nIf you can read this, the domain ${d.name}, the API token and the event subscription work end to end. Tick "I received it" in the wizard to finish.`,
+      from: `${sender.name} <${sender.address}>`, to: [to.address], subject: "Ownsend test message",
+      text: `This is the test message from your Ownsend${wiz?.key ? `, sent by the app ${authed.app.name} with its key` : ""}.\n\nIf you can read this, the domain ${d.name}, the API token and the event subscription work end to end. Tick "I received it" in the wizard to finish.`,
       tags: [{ name: "courier", value: "setup-test" }],
     }),
   });

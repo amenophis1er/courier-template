@@ -8,7 +8,7 @@ declare global {
       TEAM_DOMAIN?: string;
       POLICY_AUD?: string;
       WORKER_NAME: string;
-      PUBLIC_HOST?: string; // set only for a custom domain; otherwise Courier remembers the host it is opened on
+      PUBLIC_HOST?: string; // set only for a custom domain; otherwise Ownsend remembers the host it is opened on
       /** Proof of control for passkey registration without Access: set in the dashboard to the code the page shows. */
       CLAIM_CODE?: string;
       /** Set by the OAuth installer for one call to /app/install/bootstrap, then deleted. */

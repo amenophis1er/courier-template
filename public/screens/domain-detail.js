@@ -75,12 +75,12 @@ async function receivingTab(data, ctx) {
   }
   const sub = d.name === d.zone ? null : d.zone;
   const how = on
-    ? html`<span class="help">Mail to <span class="mono">*@${d.name}</span> reaches Courier: rules first, then the catch-all above. Disabling removes only what Courier added${sub ? " for this subdomain" : ""}; other routing in the zone stays.</span>`
-    : html`<span class="stack-sm"><span class="help">Enabling adds Email Routing MX records for <span class="mono">${d.name}</span>${sub ? html`<span> only (the zone <span class="mono">${sub}</span> keeps its own mail)</span>` : ""} and points the zone's catch-all at Courier, so mail to <span class="mono">*@${d.name}</span> follows the rules and the catch-all above.</span>${plan?.refusal ? html`<span class="help err-x">Cannot enable yet: ${plan.refusal}</span>` : ""}</span>`;
+    ? html`<span class="help">Mail to <span class="mono">*@${d.name}</span> reaches Ownsend: rules first, then the catch-all above. Disabling removes only what Ownsend added${sub ? " for this subdomain" : ""}; other routing in the zone stays.</span>`
+    : html`<span class="stack-sm"><span class="help">Enabling adds Email Routing MX records for <span class="mono">${d.name}</span>${sub ? html`<span> only (the zone <span class="mono">${sub}</span> keeps its own mail)</span>` : ""} and points the zone's catch-all at Ownsend, so mail to <span class="mono">*@${d.name}</span> follows the rules and the catch-all above.</span>${plan?.refusal ? html`<span class="help err-x">Cannot enable yet: ${plan.refusal}</span>` : ""}</span>`;
   btn.addEventListener("click", async () => {
     const consequences = on
-      ? ["Courier's MX records for this domain are deleted; the zone's catch-all goes back to what it was.", "Mail sent to this domain bounces at the sender until routing is set up again.", "Rules are kept, disabled."]
-      : [`Email Routing MX records are added for ${d.name}.`, "The zone's catch-all rule is set to the Courier Worker (the previous one is saved and restored on disable).", `Unmatched mail follows the domain default: ${readable(r.catchall)}.`];
+      ? ["Ownsend's MX records for this domain are deleted; the zone's catch-all goes back to what it was.", "Mail sent to this domain bounces at the sender until routing is set up again.", "Rules are kept, disabled."]
+      : [`Email Routing MX records are added for ${d.name}.`, "The zone's catch-all rule is set to the Ownsend Worker (the previous one is saved and restored on disable).", `Unmatched mail follows the domain default: ${readable(r.catchall)}.`];
     const ok = await confirm({ title: on ? `Disable receiving on ${d.name}?` : `Enable receiving on ${d.name}?`, consequences, verb: on ? "Disable" : "Enable", danger: on });
     if (!ok) return;
     btn.disabled = true; btn.setAttribute("aria-busy", "true");
@@ -89,7 +89,7 @@ async function receivingTab(data, ctx) {
   });
   return panel({ title: "Receiving", body: html`<div class="stack">${dl([
     { label: "Status", value: html`<span class="row">${chip("receiving", d.receiving)}${r.reason ? html`<span class="meta">${r.reason}</span>` : ""}</span>` },
-    { label: "Catch-all", value: html`<span><span class="tag">${readable(r.catchall)}</span> <span class="meta">owned by Courier; change it in Rules</span></span>` },
+    { label: "Catch-all", value: html`<span><span class="tag">${readable(r.catchall)}</span> <span class="meta">owned by Ownsend; change it in Rules</span></span>` },
     { label: "Event subscription", value: r.subscription === "active" ? "active" : r.subscription === "missing" ? html`<span class="row">${toneGlyph("warning")}<span>missing: resume onboarding to re-subscribe</span></span>` : html`<span class="meta">none</span>` },
     { label: "24 h", value: html`<span class="tab">${num(r.inbound_24h)} inbound messages</span>` },
   ])}${how}${errSlot}<div class="row">${btn}</div></div>` });
@@ -166,7 +166,7 @@ async function rulesTab(data, ctx) {
       const save = html`<button type="button" class="btn btn-primary">Save ${ch.length} ${ch.length === 1 ? "change" : "changes"}</button>`;
       const errSlot = html`<div class="hidden"></div>`;
       discard.addEventListener("click", async () => {
-        const ok = await confirm({ title: `Discard ${ch.length} staged ${ch.length === 1 ? "change" : "changes"} to rules on ${d.name}?`, verb: "Discard changes", cancelLabel: "Keep editing", consequences: ["Nothing was saved; the rules return to what Cloudflare and Courier have now."], onConfirm: async () => {} });
+        const ok = await confirm({ title: `Discard ${ch.length} staged ${ch.length === 1 ? "change" : "changes"} to rules on ${d.name}?`, verb: "Discard changes", cancelLabel: "Keep editing", consequences: ["Nothing was saved; the rules return to what Cloudflare and Ownsend have now."], onConfirm: async () => {} });
         if (ok) { rules = JSON.parse(JSON.stringify(original)); catchall = rd.catchall; render(); }
       });
       save.addEventListener("click", async () => {

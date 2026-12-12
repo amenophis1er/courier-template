@@ -40,7 +40,7 @@ export async function render(ctx) {
     nameOf = () => { const s = subOf(); return zoneSel.value && s ? (s === "@" ? zoneSel.value : `${s}.${zoneSel.value}`) : ""; };
     const show = () => { shown.textContent = nameOf() || (zoneSel.value ? `…${zoneSel.value}` : "…"); };
     sub.addEventListener("input", show);
-    nameF = field({ label: "Domain", block: true, control: html`<div class="row" style="gap: 6px; flex-wrap: wrap; align-items: center">${sub}<span class="mono meta">.</span>${zoneSel}</div>`, help: html`<span>Courier sends from ${shown}. A subdomain keeps the zone’s own mail untouched; type <span class="mono">@</span> to send from the zone itself.</span>` });
+    nameF = field({ label: "Domain", block: true, control: html`<div class="row" style="gap: 6px; flex-wrap: wrap; align-items: center">${sub}<span class="mono meta">.</span>${zoneSel}</div>`, help: html`<span>Ownsend sends from ${shown}. A subdomain keeps the zone’s own mail untouched; type <span class="mono">@</span> to send from the zone itself.</span>` });
     nameF.validate = () => {
       const s = subOf();
       if (!zoneSel.value) return "Choose a zone.";
@@ -56,7 +56,7 @@ export async function render(ctx) {
   }
   const preview = html`<button type="submit" class="btn btn-primary">Check records</button>`;
   const errSlot = html`<div class="hidden"></div>`;
-  const form = html`<form class="stack" novalidate><div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta">Courier adds the records Cloudflare requires, verifies them, and sets the catch-all. Leaving keeps the stage reached.</span></div></div>${panel({ title: "Domain", body: html`<div class="stack">${nameF.el}${errSlot}<div class="row">${preview}</div></div>` })}</form>`;
+  const form = html`<form class="stack" novalidate><div class="page-head"><div class="col"><h1 class="page">Add domain</h1><span class="meta">Ownsend adds the records Cloudflare requires, verifies them, and sets the catch-all. Leaving keeps the stage reached.</span></div></div>${panel({ title: "Domain", body: html`<div class="stack">${nameF.el}${errSlot}<div class="row">${preview}</div></div>` })}</form>`;
   const result = html`<div></div>`;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -99,7 +99,7 @@ async function resume(ctx, page, id) {
   const body = html`<div class="flow"></div>`;
   page.append(head, body);
   let current = d.stage, failed = data.failed, pending = data.pending ?? null;
-  // After "Confirm drop" the probe runs from the queue (Cloudflare takes up to a minute to honour the drop flag; Courier
+  // After "Confirm drop" the probe runs from the queue (Cloudflare takes up to a minute to honour the drop flag; Ownsend
   // retries every 30 s) and a confirmed probe finishes the remaining stages on its own: follow it here instead of asking
   // for a reload. The poll stops when the route changes (ctx.signal) or the stage leaves drop_set.
   let poll = null, tick = null;
@@ -164,8 +164,8 @@ async function resume(ctx, page, id) {
         // The live region says what changed once per try; the ticking seconds stay out of it.
         content.append(html`<div class="note plain">${icon("progress")}<span><span role="status">Try ${pending.tries} of ${pending.max_tries}: Cloudflare hasn’t applied the drop setting yet; it usually takes one or two minutes.</span> <span aria-hidden="true">${left}</span> This page moves on by itself.</span></div>`);
       }
-      if (current === "drop_set" && !waiting) content.append(html`<span class="help">Courier sends a probe to you and to a suppressed address and waits for Cloudflare to drop the second one. Cloudflare honours the setting up to a minute after it is turned on, so Courier keeps probing every 30 s (up to 10 tries); this page follows along, and once confirmed the remaining stages run on their own.</span>`);
-      if (current === "dns_ready") content.append(html`<span class="help">Set catch-all makes Courier own the domain’s catch-all rule in Email Routing (action: drop) so inbound rules can be added later. Existing routing rules are kept.</span>`);
+      if (current === "drop_set" && !waiting) content.append(html`<span class="help">Ownsend sends a probe to you and to a suppressed address and waits for Cloudflare to drop the second one. Cloudflare honours the setting up to a minute after it is turned on, so Ownsend keeps probing every 30 s (up to 10 tries); this page follows along, and once confirmed the remaining stages run on their own.</span>`);
+      if (current === "dns_ready") content.append(html`<span class="help">Set catch-all makes Ownsend own the domain’s catch-all rule in Email Routing (action: drop) so inbound rules can be added later. Existing routing rules are kept.</span>`);
       content.append(errSlot, html`<div class="row" style="justify-content: flex-end">${next}</div>`);
     }
     mount(body, [stageRail(STAGES, { current: failed ? failed.key : current, failed, onResume: run, horizontal: ctx.isNarrow() }), content]);

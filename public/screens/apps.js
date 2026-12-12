@@ -93,7 +93,7 @@ export async function render(ctx) {
     const app = result.app;
     const dom = grants.values.length ? sendable.find((d) => d.id === grants.values[0])?.name : "mail.example.com";
     await keyReveal({ title: `API key for ${app.name}`, label: `API key for ${app.name}`, secret: result.key, appName: app.name,
-      warning: "This key is shown once. Courier stores only its hash; it cannot be shown again.",
+      warning: "This key is shown once. Ownsend stores only its hash; it cannot be shown again.",
       curl: { origin: location.origin, from: app.default_from || `${app.name} <noreply@${dom}>`, to: ctx.whoami?.email || "you@example.com" } });
     ctx.navigate(`/apps/${app.id}`);
   }

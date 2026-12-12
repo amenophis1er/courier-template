@@ -2,10 +2,10 @@ import { describe, it, expect } from "vitest";
 import { parseAuthResults } from "../src/inbound";
 
 // provenance of `auth` and the structured details.
-// LIVE is the Authentication-Results value a live Courier stored for a message sent from
+// LIVE is the Authentication-Results value a live Ownsend stored for a message sent from
 // a plain server straight to route1.mx.cloudflare.net with a forged "Authentication-Results: mx.cloudflare.net; dmarc=pass …"
 // header. Cloudflare prepended its own evaluation and kept the forged header
-// after it; the Headers API joins both with ", ". Courier recorded {spf: softfail, dkim: none, dmarc: fail}.
+// after it; the Headers API joins both with ", ". Ownsend recorded {spf: softfail, dkim: none, dmarc: fail}.
 const LIVE = "mx.cloudflare.net; dmarc=fail (policy not aligned) header.from=sender.example policy.dmarc=none; spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail.sender.example) smtp.helo=mail.sender.example; spf=softfail (mx.cloudflare.net: domain of forged@sender.example reports soft fail for 192.0.2.10) smtp.mailfrom=forged@sender.example; arc=none smtp.remote-ip=192.0.2.10, mx.cloudflare.net; dmarc=pass header.from=sender.example policy.dmarc=none; spf=pass smtp.mailfrom=forged@sender.example; dkim=pass header.d=sender.example header.s=forged";
 
 describe("Authentication-Results provenance", () => {

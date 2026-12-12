@@ -2,7 +2,7 @@
 // Definitions were accepted as drafts in ; correct them here only.
 export const GLOSSARY = {
   // recipient status
-  accepted: "Courier accepted the request and has not yet submitted this recipient to Cloudflare.",
+  accepted: "Ownsend accepted the request and has not yet submitted this recipient to Cloudflare.",
   sent: "Cloudflare queued the message for this recipient; no delivery evidence yet.",
   delivered: "The recipient’s server accepted the message. It says nothing about the inbox, and a complaint can still follow.",
   deferred: "The recipient’s server asked Cloudflare to try again later.",
@@ -11,36 +11,36 @@ export const GLOSSARY = {
   complained: "The recipient marked the message as spam; Cloudflare suppresses the address.",
   suppressed: "The address was on a suppression list, so Cloudflare did not send to it.",
   failed: "Cloudflare refused the send, or the attempt failed before any recipient was submitted.",
-  rejected: "Courier refused the request before sending; nothing was charged.",
-  unknown: "Courier could not tell whether Cloudflare accepted the send.",
+  rejected: "Ownsend refused the request before sending; nothing was charged.",
+  unknown: "Ownsend could not tell whether Cloudflare accepted the send.",
   partly_delivered: "Some recipients’ servers accepted the message and the others bounced or were refused; the recipient list says which.",
   // attempt
-  scheduled: "Courier accepted the email and sends it at the time asked for; until then it can be rescheduled or canceled.",
+  scheduled: "Ownsend accepted the email and sends it at the time asked for; until then it can be rescheduled or canceled.",
   canceled: "The scheduled email was canceled before it left; nothing was sent and its recipients were refunded to the budget.",
   partial: "Some recipients were submitted to Cloudflare and some were not.",
   // finality
   final: "No later evidence will change this outcome, except a complaint.",
-  awaiting_evidence: "Courier has no final result for this recipient yet and keeps checking.",
-  awaiting: "A send has no final result from Cloudflare yet; Courier keeps checking.",
-  stale: "No evidence for 24 h. Courier still checks daily; this is not a failure.",
+  awaiting_evidence: "Ownsend has no final result for this recipient yet and keeps checking.",
+  awaiting: "A send has no final result from Cloudflare yet; Ownsend keeps checking.",
+  stale: "No evidence for 24 h. Ownsend still checks daily; this is not a failure.",
   // cached data
-  as_of: "When Courier last read this from Cloudflare.",
+  as_of: "When Ownsend last read this from Cloudflare.",
   charged: "Recipients counted against the app’s daily budget, after suppressed addresses are removed.",
   // inbound
   forwarded: "Cloudflare forwarded the message to the rule’s destination.",
-  stored: "Courier kept the raw message and its parsed content in storage.",
+  stored: "Ownsend kept the raw message and its parsed content in storage.",
   webhook_queued: "The message is stored and its webhook delivery is queued.",
   webhook_delivered: "The receiving app acknowledged the webhook.",
   webhook_dead: "Every webhook delivery attempt failed within 24 h.",
   dropped: "A rule or the domain default discarded the message.",
-  loop_dropped: "The message came from a bounce address Courier manages, so it was discarded to avoid a loop.",
+  loop_dropped: "The message came from a bounce address Ownsend manages, so it was discarded to avoid a loop.",
   forward_failed: "Cloudflare could not forward the message; the raw message was kept in storage.",
-  processing: "The message was received and Courier is still acting on it.",
+  processing: "The message was received and Ownsend is still acting on it.",
   // domain
   verified: "Cloudflare verified every required record; the domain can send.",
   pending: "Cloudflare has not verified every required record yet.",
-  enabled: "Email Routing is on for this domain and Courier owns the catch-all.",
-  degraded: "Email Routing is on but something Courier expects is missing or changed.",
+  enabled: "Email Routing is on for this domain and Ownsend owns the catch-all.",
+  degraded: "Email Routing is on but something Ownsend expects is missing or changed.",
   off: "Not enabled.",
   // delivery
   queued: "Waiting to be posted.",
@@ -62,7 +62,7 @@ export const GLOSSARY = {
   resolved: "The condition cleared; a recovery notice was sent.",
   ready: "Cloudflare found the record with the expected value.",
   read_only: "Cloudflare marks this entry read-only; it expires on its own.",
-  probe: "Courier’s own probe address, kept suppressed to verify the drop-suppressed setting.",
+  probe: "Ownsend’s own probe address, kept suppressed to verify the drop-suppressed setting.",
   events_silent: "A domain sent mail in the last 24 h but no event arrived since; the subscription may be broken.",
   reconciliation_failing: "The reconciliation job could not reach Cloudflare’s activity log; this is not the same as no events.",
 };

@@ -8,7 +8,7 @@ import { webauthn, isTemporary } from "../src/passkeys";
 import { BOOTSTRAP_KEY } from "../src/bootstrap";
 import { sha256Hex } from "../src/crypto";
 
-/** the OAuth installer's bootstrap into a fresh Courier, and the owner's enrollment that follows. */
+/** the OAuth installer's bootstrap into a fresh Ownsend, and the owner's enrollment that follows. */
 const vReg = vi.fn();
 webauthn.verifyRegistrationResponse = vReg as any;
 const regOk = (id = "cred-1") => vReg.mockResolvedValueOnce({ verified: true, registrationInfo: { credential: { id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ["internal"] }, credentialDeviceType: "multiDevice", credentialBackedUp: true } } as any);
@@ -22,7 +22,7 @@ const fresh = (over: Partial<Env> = {}) => ({ ...env, TEAM_DOMAIN: "", POLICY_AU
 const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result });
 const err = (status: number, code: number, message: string) => Response.json({ success: false, errors: [{ code, message }], messages: [], result: null }, { status });
 let failPath: RegExp | null = null;
-/** The reads Courier's own token check makes, all passing for TOKEN. */
+/** The reads Ownsend's own token check makes, all passing for TOKEN. */
 function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined {
   const url = new URL(String(input)); const path = url.pathname.replace("/client/v4", ""); const method = init?.method ?? "GET";
   if ((init?.headers as Record<string, string>)?.Authorization !== `Bearer ${TOKEN}`) return err(400, 6003, "Invalid request headers");
@@ -61,7 +61,7 @@ function browser(e: Env) {
   return { req, jar };
 }
 const installer = (e: Env, body: unknown = { email: "Owner@Example.com", token: TOKEN, account_id: "acct1" }, secret = SECRET) =>
-  browser(e).req("POST", "/app/install/bootstrap", body, { Authorization: `Bearer ${secret}`, Origin: "https://courier.amenophis.dev" });
+  browser(e).req("POST", "/app/install/bootstrap", body, { Authorization: `Bearer ${secret}`, Origin: "https://install.ownsend.dev" });
 
 beforeEach(async () => {
   await resetDb(); resetFake(); onCf((i, init) => Promise.resolve(cf(i, init)) as Promise<Response>); failPath = null; vReg.mockReset();
@@ -79,7 +79,7 @@ describe("bootstrap (the installer's one call)", () => {
     expect(await env.KV.get("token:v1")).toBeNull();
   });
 
-  it("stores the token after Courier's own checks, sets the alert address, marks setup claimed, and returns an enrollment", async () => {
+  it("stores the token after Ownsend's own checks, sets the alert address, marks setup claimed, and returns an enrollment", async () => {
     const r = await installer(fresh());
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ ok: true, expires_in_s: 600 });
@@ -92,7 +92,7 @@ describe("bootstrap (the installer's one call)", () => {
     expect(await env.DB.prepare("SELECT count(*) AS n FROM audit WHERE action = 'install.bootstrap'").first<number>("n")).toBe(1);
   });
 
-  it("a token that fails Courier's checks is refused (422) and leaves the install open", async () => {
+  it("a token that fails Ownsend's checks is refused (422) and leaves the install open", async () => {
     failPath = /\/email\/sending\/suppressions$/;
     const r = await installer(fresh());
     expect(r.status).toBe(422);
@@ -111,7 +111,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     const e = fresh();
     const enroll = (await installer(e)).json.enroll as string;
     const b = browser(e);
-    const land = await b.req("POST", "/app/install/enroll", undefined, { Origin: "https://courier.amenophis.dev" }, { t: enroll });
+    const land = await b.req("POST", "/app/install/enroll", undefined, { Origin: "https://install.ownsend.dev" }, { t: enroll });
     expect(land.status).toBe(303);
     expect(land.headers.get("Location")).toBe("/app/enroll");
     expect(b.jar.has("courier_ticket")).toBe(true);
@@ -146,7 +146,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     await owner.req("POST", "/app/install/enroll", undefined, {}, { t: enroll });
     expect((await owner.req("GET", "/app/")).text).toContain("Create your passkey");
     const other = browser(e);
-    expect((await other.req("GET", "/app/")).text).toContain("How should the dashboard be protected?");
+    expect((await other.req("GET", "/app/")).text).toContain("How do you want to sign in?");
     // A browser without the ticket cannot register; the claim code (Worker control) still works.
     expect((await other.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
     expect((await other.req("POST", "/app/auth/claim", { code: "ABCD-EFGH-JKLM" })).status).toBe(200);
@@ -170,10 +170,10 @@ describe("enrollment (the owner's browser, right after)", () => {
   });
 });
 
-describe("Finish with Cloudflare (a fresh passkey link for an ownerless installer Courier)", () => {
-  const re = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/reenroll", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://courier.amenophis.dev" });
+describe("Finish with Cloudflare (a fresh passkey link for an ownerless installer Ownsend)", () => {
+  const re = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/reenroll", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://install.ownsend.dev" });
 
-  it("needs the installer's secret, a Courier it bootstrapped, and no owner", async () => {
+  it("needs the installer's secret, a Ownsend it bootstrapped, and no owner", async () => {
     expect((await re(fresh(), "x".repeat(48))).status).toBe(401);
     // Not set up by the installer: the install page is the way, not a ticket.
     expect((await re(fresh())).json.name).toBe("not_bootstrapped");
@@ -200,19 +200,19 @@ describe("Finish with Cloudflare (a fresh passkey link for an ownerless installe
     expect(r.status).toBe(303); expect(r.headers.get("Location")).toBe("/app/");
   });
 
-  it("the install page offers Finish with Cloudflare only for a Courier the installer set up", async () => {
+  it("the install page offers Finish with Cloudflare only for a Ownsend the installer set up", async () => {
     const e = fresh();
     expect((await browser(e).req("GET", "/app/install.json")).json).toMatchObject({ installer: false });
     await installer(e);
-    expect((await browser(e).req("GET", "/app/install.json")).json).toMatchObject({ installer: true, finish_url: "https://courier.amenophis.dev/install/login" });
+    expect((await browser(e).req("GET", "/app/install.json")).json).toMatchObject({ installer: true, finish_url: "https://install.ownsend.dev/install/login" });
   });
 });
 
 describe("Recover with Cloudflare (a new passkey for the existing owner, through the installer)", () => {
-  const rec = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/recover", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://courier.amenophis.dev" });
+  const rec = (e: Env, secret = SECRET) => browser(e).req("POST", "/app/install/recover", undefined, { Authorization: `Bearer ${secret}`, Origin: "https://install.ownsend.dev" });
   const own = (mode = "passkey") => env.DB.prepare("UPDATE settings SET owner_sub = 'pk_owner', owner_email = 'owner@example.com', auth_mode = ?1 WHERE id = 1").bind(mode).run();
 
-  it("needs the installer's secret, an owner, and passkeys (an Access-protected Courier recovers through Access)", async () => {
+  it("needs the installer's secret, an owner, and passkeys (an Access-protected Ownsend recovers through Access)", async () => {
     await own();
     expect((await rec(fresh(), "x".repeat(48))).status).toBe(401);
     expect((await rec(fresh({ INSTALL_SECRET: undefined }))).status).toBe(401);
@@ -370,7 +370,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
 
   it("the sign-in page learns whether to offer Recover with Cloudflare", async () => {
     const e = fresh();
-    expect((await browser(e).req("GET", "/app/auth/state")).json).toMatchObject({ installer: false, recover_url: "https://courier.amenophis.dev/install/", signin_url: "https://courier.amenophis.dev/signin/" });
+    expect((await browser(e).req("GET", "/app/auth/state")).json).toMatchObject({ installer: false, recover_url: "https://install.ownsend.dev/install/", signin_url: "https://install.ownsend.dev/signin/" });
     await installer(e);
     expect((await browser(e).req("GET", "/app/auth/state")).json.installer).toBe(true);
   });

@@ -46,7 +46,7 @@ beforeEach(async () => {
   resetFake();
   await connect();
   await seedDomain("dom_a", "a.example.com");
-  const a = await appWithKey();
+  const a = await appWithKey({ patch: { body_retention: false } }); // these tests read an app that keeps no bodies
   key = a.key; appId = a.app.id;
 });
 

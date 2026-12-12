@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { dash, resetDb, seedDomain } from "./dash";
 import { E, connect, resetFake, appWithKey, call, calls, msg, onCf } from "./send";
 import { reconcile } from "../src/jobs/reconcile";
+import { silentSince } from "../src/domains";
 import { dispatchQueued } from "../src/send/queued";
 import { retention } from "../src/jobs/retention";
 
@@ -19,7 +20,7 @@ beforeEach(async () => {
   await resetDb(); resetFake(); await connect();
   await seedDomain("dom_a", "a.example.com");
   await seedDomain("dom_b", "b.example.com");
-  ({ app: { id: appId }, key: live } = await appWithKey({ patch: { daily_budget_recipients: 2 } }));
+  ({ app: { id: appId }, key: live } = await appWithKey({ patch: { daily_budget_recipients: 2, body_retention: false } }));
   const r = await dash("POST", `/api/apps/${appId}/keys`, { name: "CI", mode: "test" });
   expect(r.status).toBe(201);
   test = r.body.key;
@@ -139,6 +140,27 @@ describe("interrupted sandbox sends", () => {
   });
 });
 
+describe("and the events_silent alert", () => {
+  it("a sandbox send never makes a domain look silent: Cloudflare sends no events for it", async () => {
+    const r = await call(test, msg());
+    const two = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    await E.DB.prepare("UPDATE attempts SET created_at = ?2 WHERE id = ?1").bind(r.body.id, two).run();
+    const dom = await E.DB.prepare("SELECT d.* FROM domains d JOIN attempts a ON a.domain_id = d.id WHERE a.id = ?1").bind(r.body.id).first<any>();
+    expect(await silentSince(E, { ...dom, events_last_seen_at: null })).toBeNull();
+    await E.DB.prepare("UPDATE attempts SET sandbox = 0 WHERE id = ?1").bind(r.body.id).run(); // the same send, live, would be
+    expect(await silentSince(E, { ...dom, events_last_seen_at: null })).toBe(two);
+  });
+  it("Overview's totals and the domain's sending numbers count only real sends", async () => {
+    const before = (await dash("GET", "/api/overview")).body.totals["24h"];
+    const r = await call(test, msg());
+    const after = (await dash("GET", "/api/overview")).body.totals["24h"];
+    expect(after).toMatchObject({ attempts: before.attempts, delivered: before.delivered });
+    const domainId = await E.DB.prepare("SELECT domain_id FROM attempts WHERE id = ?1").bind(r.body.id).first<string>("domain_id");
+    const d = (await dash("GET", `/api/domains/${domainId}`)).body;
+    expect(d.sending).toMatchObject({ sent_24h: 0, delivered_24h: 0, last_send_at: null });
+  });
+});
+
 describe("in the log and retention", () => {
   it("log rows carry sandbox, and the sandbox filter shows only them or hides them", async () => {
     const s = await call(test, msg({ subject: "sandboxed" }));
@@ -152,6 +174,10 @@ describe("in the log and retention", () => {
     expect((await dash("GET", "/api/log?sandbox=only")).body.rows.map((r: any) => r.id)).toEqual([s.body.id]); // no inbound, no rejections
     expect((await dash("GET", "/api/log?sandbox=maybe")).status).toBe(400);
     expect((await dash("GET", `/api/emails/${s.body.id}`)).body.attempt.sandbox).toBe(true);
+    // The Log drawer tells "the app keeps no bodies" from "this message has none" by the app's current setting.
+    expect((await dash("GET", `/api/emails/${l.body.id}`)).body.email.app).toMatchObject({ id: appId, body_retention: false });
+    await dash("PATCH", `/api/apps/${appId}`, { body_retention: true });
+    expect((await dash("GET", `/api/emails/${l.body.id}`)).body).toMatchObject({ email: { app: { body_retention: true } }, body: { state: "not_retained" } });
   });
   it("retention removes sandbox emails after a week, live ones of the same age stay", async () => {
     const s = await call(test, msg({ subject: "s" }));

@@ -38,7 +38,7 @@ describe("compareVersions", () => {
 });
 
 describe("checkForUpdate", () => {
-  it("fetches version.json, caches the release, and the changelog link is always courier.amenophis.dev's", async () => {
+  it("fetches version.json, caches the release, and the changelog link is always ownsend.dev's", async () => {
     const r = await checkForUpdate(E, recording(reply({ version: "999.0.0", released_at: "2026-12-09T22:00:00-05:00", changelog_url: "https://evil.example/x" })));
     expect(calls).toEqual([VERSION_URL]);
     expect(r.ok).toBe(true);

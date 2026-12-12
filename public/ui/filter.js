@@ -102,7 +102,7 @@ export function dateRange({ range, onChange }) {
 export const SEARCH_TYPES = [
   ["recipient", "Recipient address", "Exact address", "Recipient = "],
   ["sender", "Sender", "Exact address", "Sender = "],
-  ["courier_id", "Courier id", "em_, in_ or rj_ id", "Courier id = "],
+  ["courier_id", "Ownsend id", "em_, in_ or rj_ id", "Ownsend id = "],
   ["message_id", "Message id", "Cloudflare or RFC Message-ID", "Message id = "],
   ["subject", "Subject", "Starts with", "Subject starts with "],
 ];

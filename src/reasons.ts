@@ -45,5 +45,5 @@ export function explainDnsReason(text: string | null): string | null {
 /** The same, to follow a colon mid-sentence: the sentences written here lose their capital (names such as Cloudflare or DNS keep theirs), no final period. */
 export function explainDnsInline(text: string): string {
   const s = explainDnsReason(text).replace(/\.$/, "");
-  return /^([A-Z]{2}|Cloudflare\b|Courier\b|\S*\.)/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+  return /^([A-Z]{2}|Cloudflare\b|Ownsend\b|\S*\.)/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
 }

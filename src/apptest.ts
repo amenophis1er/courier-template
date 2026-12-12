@@ -87,8 +87,8 @@ export async function sendAppTest(env: Env, appId: string, body: Body, actor: { 
   const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idem },
     body: JSON.stringify({
-      from: `${from.name} <${from.address}>`, to: [to.address], subject: `Courier test message from ${app.name}`,
-      text: `This is a test message from your Courier, sent by the app ${app.name} with its key.\n\nIf you can read this, the app's key, its sender grant and the event subscription work end to end.`,
+      from: `${from.name} <${from.address}>`, to: [to.address], subject: `Ownsend test message from ${app.name}`,
+      text: `This is a test message from your Ownsend, sent by the app ${app.name} with its key.\n\nIf you can read this, the app's key, its sender grant and the event subscription work end to end.`,
       tags: [{ name: "courier", value: "app-test" }],
     }),
   });

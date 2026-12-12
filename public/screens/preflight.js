@@ -21,7 +21,7 @@ export async function render(ctx) {
     }
     const again = html`<button type="button" class="btn btn-primary" style="align-self: flex-start">${icon("refresh")}Check again</button>`;
     again.addEventListener("click", async () => { again.disabled = true; again.setAttribute("aria-busy", "true"); again.textContent = "Checking…"; await load(); });
-    mount(wrap, interstitial({ title: "Courier is not fully set up", lead: "The Worker is running but some of what it needs is missing. Fix each item below from your terminal, then check again.", body: [ul, again, html`<span class="meta" role="status">Last checked ${timeUtc(data.checked_at)}${data.checked_at ? ` (${new Date(data.checked_at).toISOString().slice(11, 19)} UTC)` : ""}</span>`] }));
+    mount(wrap, interstitial({ title: "Ownsend is not fully set up", lead: "The Worker is running but some of what it needs is missing. Fix each item below from your terminal, then check again.", body: [ul, again, html`<span class="meta" role="status">Last checked ${timeUtc(data.checked_at)}${data.checked_at ? ` (${new Date(data.checked_at).toISOString().slice(11, 19)} UTC)` : ""}</span>`] }));
   };
   await load();
   return wrap;

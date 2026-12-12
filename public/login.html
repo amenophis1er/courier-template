@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Sign in to Courier</title>
+<title>Sign in to Ownsend</title>
 <link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app/front.css">
 </head>
 <body>
 <main>
-  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Courier</div>
+  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Ownsend</div>
 
   <section class="card" id="login">
     <h1>Sign in</h1>
@@ -21,7 +21,7 @@
     <div class="hidden" id="viacf2">
       <div class="rule"></div>
       <a class="secondary" id="cfgo2">Sign in with Cloudflare</a>
-      <p class="note">No passkey at hand? Sign in to the Cloudflare account that runs this Courier, then come back signed in.</p>
+      <p class="note">No passkey at hand? Sign in to the Cloudflare account that runs this Ownsend, then come back signed in.</p>
     </div>
     <div class="rule"></div>
     <button type="button" class="link" id="lost">Lost your passkeys, or moved to a new address?</button>
@@ -29,7 +29,7 @@
 
   <section class="card hidden" id="fresh">
     <h1>Cloudflare confirmed it's you</h1>
-    <p class="lead">You control this Courier. How do you want to sign in to <span class="host">…</span>?</p>
+    <p class="lead">You control this Ownsend. How do you want to sign in to <span class="host">…</span>?</p>
     <div class="option rec">
       <h2>Register this device <span class="badge">Your own computer</span></h2>
       <p class="note">Create a passkey here, for next time. Your other passkeys stay.</p>
@@ -46,10 +46,10 @@
 
   <section class="card hidden" id="recover">
     <h1>Register a new passkey</h1>
-    <p class="lead">Prove you control this Courier, then register this device for <span class="host">…</span>. Your other passkeys stay.</p>
+    <p class="lead">Prove you control this Ownsend, then register this device for <span class="host">…</span>. Your other passkeys stay.</p>
     <div class="option rec hidden" id="viacf">
       <h2>With Cloudflare <span class="badge">Recommended</span></h2>
-      <p class="note">Sign in to the Cloudflare account that runs this Courier. The installer checks it, then brings you back here.</p>
+      <p class="note">Sign in to the Cloudflare account that runs this Ownsend. The installer checks it, then brings you back here.</p>
       <a class="primary" id="cfgo">Recover with Cloudflare</a>
       <button type="button" class="link" id="usecode">Or use a claim code on the Worker</button>
     </div>
@@ -79,9 +79,9 @@
   try { st = await state(); } catch { /* the page still works */ }
   if (st) {
     for (const h of document.querySelectorAll(".host")) h.textContent = st.host;
-    el("note").textContent = `Courier ${st.version ?? ""}`;
+    el("note").textContent = `Ownsend ${st.version ?? ""}`;
     if (st.logged_in) location.replace("/app/");
-    if (st.mode === "both") el("lead").textContent = `Cloudflare Access let you in; this Courier also asks for your passkey on ${st.host}.`;
+    if (st.mode === "both") el("lead").textContent = `Cloudflare Access let you in; this Ownsend also asks for your passkey on ${st.host}.`;
     // The installer's recovery link was accepted: this browser may add a passkey now.
     if (st.recovery) { el("login").classList.add("hidden"); el("fresh").classList.remove("hidden"); }
     // "Sign in with Cloudflare": the installer's recovery, which then offers a passkey or a one-time session.
@@ -97,7 +97,7 @@
     try { await loginPasskey(); location.replace("/app/"); }
     catch (e) { show("err", e.message); el("go").disabled = false; }
   });
-  // A claim code is issued only when it is used: for an installer Courier, Cloudflare sign-in comes first.
+  // A claim code is issued only when it is used: for an installer Ownsend, Cloudflare sign-in comes first.
   async function useCode() {
     el("viacf").classList.add("hidden"); el("claimbox").classList.remove("hidden"); show("rerr", "");
     try { const c = await claimCode(); el("code").textContent = c.code; } catch (e) { el("code").textContent = "—"; show("rerr", e.message); }
@@ -114,7 +114,7 @@
     show("ferr", ""); el("fgo").disabled = true;
     try {
       await registerPasskey({ name: el("fname").value.trim() || "New passkey" });
-      el("ferr").className = "good"; el("ferr").textContent = "Registered. Opening Courier…"; el("ferr").classList.remove("hidden");
+      el("ferr").className = "good"; el("ferr").textContent = "Registered. Opening Ownsend…"; el("ferr").classList.remove("hidden");
       location.replace("/app/");
     } catch (e) { show("ferr", e.message); el("fgo").disabled = false; }
   });
@@ -122,7 +122,7 @@
     show("ferr", ""); el("once").disabled = el("fgo").disabled = true;
     try {
       await signInOnce();
-      el("ferr").className = "good"; el("ferr").textContent = "Signed in. Opening Courier…"; el("ferr").classList.remove("hidden");
+      el("ferr").className = "good"; el("ferr").textContent = "Signed in. Opening Ownsend…"; el("ferr").classList.remove("hidden");
       location.replace("/app/");
     } catch (e) { show("ferr", e.message); el("once").disabled = el("fgo").disabled = false; }
   });
@@ -132,7 +132,7 @@
     try {
       await claim(); // a fresh ticket every time: the one from an earlier visit may have expired
       await registerPasskey({ name: el("pkname").value.trim() || "New passkey" });
-      el("rerr").className = "good"; el("rerr").textContent = "Registered. Opening Courier…"; el("rerr").classList.remove("hidden");
+      el("rerr").className = "good"; el("rerr").textContent = "Registered. Opening Ownsend…"; el("rerr").classList.remove("hidden");
       location.replace("/app/");
     } catch (e) { show("rerr", e.message); el("rego").disabled = false; }
   });

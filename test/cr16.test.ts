@@ -172,7 +172,7 @@ describe("POST /app/api/setup/token", () => {
   it("several accounts need account_id (the message names them); an unknown id is refused with its own message; a single account accepts its own id", async () => {
     cfg.accounts = [{ id: "acct1", name: "Main" }, { id: "acct2", name: "Other" }];
     let r = await post({ token: TOKEN });
-    expect(r.status).toBe(422); expect(r.body.name).toBe("account_required"); expect(r.body.details.accounts).toEqual([{ id: "acct1", name: "Main" }, { id: "acct2", name: "Other" }]); expect(r.body.message).toContain("Choose the one Courier runs on");
+    expect(r.status).toBe(422); expect(r.body.name).toBe("account_required"); expect(r.body.details.accounts).toEqual([{ id: "acct1", name: "Main" }, { id: "acct2", name: "Other" }]); expect(r.body.message).toContain("Choose the one Ownsend runs on");
     r = await post({ token: TOKEN, account_id: "acct9" });
     expect(r.body.name).toBe("account_required"); expect(r.body.message).toContain("does not reach account acct9");
     r = await post({ token: TOKEN, account_id: "acct2" });
@@ -357,8 +357,8 @@ describe("steps 3 to 5", () => {
     r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect(r.status).toBe(200);
     expect(calls).toHaveLength(1);
-    expect(calls[0].body.from).toEqual({ address: "courier@a.example.com", name: "Courier" });
-    expect(calls[0].body.subject).toBe("Courier test message");
+    expect(calls[0].body.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
+    expect(calls[0].body.subject).toBe("Ownsend test message");
     expect(calls[0].body.text).not.toContain("courier.example.com"); // no host in the body: a replay from another host must match
     const t = r.body.setup.test;
     expect(t.to).toBe("owner@example.org"); expect(t.idempotency_key).toMatch(/^setup-test-[0-9a-f]{24}-0$/); expect(t.received_confirmed).toBe(false);
@@ -619,7 +619,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
     const r = await skipApp();
     expect(r.body.setup.step).toBe(5); expect(r.body.setup.app).toBeNull(); expect(r.body.setup.app_skipped).toBe(true);
-    expect(r.body.setup.test.from).toEqual({ address: "courier@a.example.com", name: "Courier" });
+    expect(r.body.setup.test.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
     await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect((await attemptRows())[0]).toMatchObject({ app_id: "app_system", key_id: null });
   });
@@ -657,7 +657,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     const second = (await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.setup.test;
     expect(second.idempotency_key).not.toBe(first.idempotency_key);
     expect(calls).toHaveLength(2);
-    expect(calls[1].body.from).toEqual({ address: "courier@a.example.com", name: "Courier" });
+    expect(calls[1].body.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
   });
 
   it("choosing another domain grants it to the first app, so the test still sends as the app", async () => {

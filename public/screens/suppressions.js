@@ -1,4 +1,4 @@
-// Suppressions (04 §9): Cloudflare's list read through Courier. Fixture: GET/POST/DELETE /api/suppressions, refresh.
+// Suppressions (04 §9): Cloudflare's list read through Ownsend. Fixture: GET/POST/DELETE /api/suppressions, refresh.
 import { html, q, mount } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { get, post, del } from "../api.js";
@@ -52,7 +52,7 @@ export async function render(ctx) {
     t.setLoading(5);
     try {
       const { data } = await get(`/api/suppressions${qs(f)}`);
-      stamp.textContent = `Cloudflare’s list, read through Courier. ${data.total} ${data.total === 1 ? "entry" : "entries"}.`;
+      stamp.textContent = `Cloudflare’s list, read through Ownsend. ${data.total} ${data.total === 1 ? "entry" : "entries"}.`;
       mount(stampSlot, asOf({ at: data.as_of, refreshLabel: "Refresh now", onRefresh: async () => { await post("/api/suppressions/refresh"); load(); } }));
       t.setCount(`${data.suppressions.length}`);
       t.setRows(data.suppressions, { filtered: items.length > 0 });
@@ -77,7 +77,7 @@ export async function render(ctx) {
   }
   async function remove(s) {
     const ok = await confirm({ title: `Remove ${s.address} from suppressions?`, verb: "Remove suppression",
-      consequences: [html`<span>Courier sends to <span class="mono">${s.address}</span> again from the next request.</span>`, "If the address bounces or complains again, Cloudflare suppresses it again on its own.", "Only remove an address whose owner asked for mail again."],
+      consequences: [html`<span>Ownsend sends to <span class="mono">${s.address}</span> again from the next request.</span>`, "If the address bounces or complains again, Cloudflare suppresses it again on its own.", "Only remove an address whose owner asked for mail again."],
       phrase: "the recipient has re-consented", onConfirm: async () => { await del(`/api/suppressions/${s.id}`); } });
     if (ok) load();
   }
@@ -96,4 +96,4 @@ export async function render(ctx) {
   return page;
 }
 const list = (s) => (s ? String(s).split(",").filter(Boolean) : []);
-function reasonLabel(r) { return { bounce_hard: "Hard bounce", bounce_soft: "Soft bounce", complaint: "Complaint", manual: "Added by hand", courier_probe: "Courier’s test address" }[r] ?? readable(r); }
+function reasonLabel(r) { return { bounce_hard: "Hard bounce", bounce_soft: "Soft bounce", complaint: "Complaint", manual: "Added by hand", courier_probe: "Ownsend’s test address" }[r] ?? readable(r); }

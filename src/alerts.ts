@@ -6,7 +6,16 @@ import { explainDnsInline, stageName } from "./reasons";
  * Alerts (spec §3.9, §6.4): one open row per (kind, scope). Opening and resolving are guarded inserts/updates, so two
  * runs cannot open twice. Notices (mail to the owner) are sent by the alerts runner; this module keeps the rows.
  */
-export type AlertKind = "bounce_rate" | "domain_failed" | "quota_daily" | "allowance_monthly" | "reputation" | "token_failed" | "events_silent" | "forward_failed" | "db_size";
+export type AlertKind = "bounce_rate" | "domain_failed" | "quota_daily" | "allowance_monthly" | "reputation" | "token_failed" | "events_silent" | "forward_failed" | "db_size"
+  | "complaint_rate" | "webhook_failing" | "budget_near" | "key_grace";
+/** The kinds an owner can be told about (and mute), with a plain name for the settings page. */
+export const NOTICE_KINDS: { kind: AlertKind; label: string }[] = [
+  { kind: "bounce_rate", label: "Bounce rate" }, { kind: "complaint_rate", label: "Complaint rate" },
+  { kind: "domain_failed", label: "A domain cannot send" }, { kind: "events_silent", label: "No delivery events from Cloudflare" },
+  { kind: "token_failed", label: "Cloudflare refused the API token" }, { kind: "forward_failed", label: "Forwarding failed" },
+  { kind: "webhook_failing", label: "An app's webhook is failing" }, { kind: "budget_near", label: "An app near its daily budget" },
+  { kind: "key_grace", label: "An old key still in use as its grace ends" }, { kind: "db_size", label: "Database size" },
+];
 
 /** Detail JSON stays valid: long strings are cut, not the document. */
 const detailJson = (detail: unknown) => JSON.stringify(detail ?? null, (_k, v) => (typeof v === "string" && v.length > 512 ? v.slice(0, 512) + "…" : v)).slice(0, 4096);
@@ -54,8 +63,29 @@ export function alertView(a: AlertRow): AlertView {
       text = `${name}: bounce rate ${pct} over the last hour (${detail.bounced ?? "?"} of ${detail.recipients ?? "?"} recipients)`;
       link = a.scope.startsWith("app:") ? `/app/apps/${a.scope.slice(4)}` : a.scope.startsWith("domain:") ? `/app/domains/${a.scope.slice(7)}` : null; link_label = name; break;
     }
+    case "complaint_rate": {
+      const name = d("name") ?? a.scope;
+      const pct = typeof detail.rate_pct === "number" ? `${detail.rate_pct} %` : "over the threshold";
+      text = `${name}: complaint rate ${pct} over the last 24 hours (${detail.complained ?? "?"} of ${detail.recipients ?? "?"} recipients)`;
+      link = a.scope.startsWith("app:") ? `/app/apps/${a.scope.slice(4)}` : a.scope.startsWith("domain:") ? `/app/domains/${a.scope.slice(7)}` : null; link_label = name; break;
+    }
+    case "webhook_failing": {
+      const name = d("name") ?? a.scope;
+      text = `${name}: its webhook is failing${typeof detail.dead === "number" && detail.dead ? ` (${detail.dead} event${detail.dead === 1 ? "" : "s"} given up in 24 hours)` : ""}${d("last_error") ? `: ${d("last_error")}` : ""}`;
+      link = `/app/apps/${a.scope.replace(/^app:/, "")}/webhook`; link_label = name; break;
+    }
+    case "budget_near": {
+      const name = d("name") ?? a.scope;
+      text = `${name}: ${detail.used ?? "?"} of its ${detail.limit ?? "?"} recipients for today used (${detail.pct ?? "?"} %)`;
+      link = `/app/apps/${a.scope.replace(/^app:/, "")}/sending`; link_label = name; break;
+    }
+    case "key_grace": {
+      const name = d("app") ?? "an app";
+      text = `${name}: the old key ${d("prefix") ?? ""} is still in use and stops working at ${d("grace_until") ?? "?"}`;
+      link = d("app_id") ? `/app/apps/${d("app_id")}/keys` : null; link_label = name; break;
+    }
     case "db_size":
-      text = `Courier's database is ${d("size") ?? "large"}`; link = "/app/settings/data#retention"; link_label = "Settings"; break;
+      text = `Ownsend's database is ${d("size") ?? "large"}`; link = "/app/settings/data#retention"; link_label = "Settings"; break;
     default:
       text = `${a.kind.replace(/_/g, " ")} on ${a.scope}`; break;
   }

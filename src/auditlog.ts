@@ -164,7 +164,7 @@ function view(r: Row, ownerSub: string | null) {
   detail = maskUrls(detail);
   const kind = actorKind(r.actor, ownerSub);
   const actorName = kind === "agent" ? (r.token_name ? `${r.token_name} (agent, ${r.token_scope})` : "An agent (connection since removed)")
-    : kind === "installer" ? "Courier's installer" : kind === "key" ? "An app key" : kind === "system" ? "Courier (automatic)"
+    : kind === "installer" ? "Ownsend's installer" : kind === "key" ? "An app key" : kind === "system" ? "Ownsend (automatic)"
     : kind === "other" ? "Another identity" : "You";
   return { id: r.id, at: r.created_at, actor: r.actor, actor_kind: kind, actor_name: actorName, action: r.action, label: AUDIT_LABELS[r.action] ?? r.action, target: r.target, target_name: r.target_name, detail, ip: r.ip };
 }

@@ -20,7 +20,7 @@ import { audit } from "./access";
  * application it finds instead of creating a second one.
  */
 
-export const ACCESS_APP_NAME = "Courier";
+export const ACCESS_APP_NAME = "Ownsend";
 export const ACCESS_POLICY_NAME = "Owner";
 export const ACCESS_SESSION = "24h";
 const PER_IP = { max: 6, windowS: 15 * 60 };
@@ -75,7 +75,7 @@ export async function installRateLimit(env: Env, ip: string): Promise<void> {
     await Promise.all(limits.map(([key], i) => { const c = counters[i]; c.n += 1; return env.KV.put(key, JSON.stringify(c), { expirationTtl: Math.max(60, c.until - now) }); }));
   } catch (e) {
     if (e instanceof HttpError) throw e;
-    throw new HttpError(503, "rate_limit_unavailable", `Courier could not record the attempt (KV).${MANUAL}`);
+    throw new HttpError(503, "rate_limit_unavailable", `Ownsend could not record the attempt (KV).${MANUAL}`);
   }
 }
 
@@ -124,7 +124,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
   //    here. The secrets list is the JSON endpoint for that (GET /workers/scripts/{name} returns the raw bundle).
   try { await call<{ name: string }[]>("GET", `/accounts/{account_id}/workers/scripts/${encodeURIComponent(workerName)}/secrets`); }
   catch (e) {
-    if (e instanceof CfError && e.status === 404) throw new InstallError(422, "worker_not_found", `Account ${account.id} (${account.name}) has no Worker named ${workerName}. Use a token for the account this Courier is deployed in.`, { step: "worker" });
+    if (e instanceof CfError && e.status === 404) throw new InstallError(422, "worker_not_found", `Account ${account.id} (${account.name}) has no Worker named ${workerName}. Use a token for the account this Ownsend is deployed in.`, { step: "worker" });
     fail("worker", e);
   }
 
@@ -152,7 +152,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
       found = list.find((a) => a.domain === domain || a.self_hosted_domains?.includes(domain) || a.destinations?.some((d) => d.uri === domain));
       if (list.length < 100) { complete = true; break; }
     }
-    if (found && !coversOnlyCourier(found, domain)) throw new InstallError(422, "application_shared", `An Access application (${found.id}) already covers ${domain} together with other destinations. Courier will not change it; give Courier its own application by hand.`, { step: "application", team_domain: teamDomain, app_id: found.id });
+    if (found && !coversOnlyCourier(found, domain)) throw new InstallError(422, "application_shared", `An Access application (${found.id}) already covers ${domain} together with other destinations. Ownsend will not change it; give Ownsend its own application by hand.`, { step: "application", team_domain: teamDomain, app_id: found.id });
     if (!found && !complete) throw new InstallError(422, "application_search_incomplete", `This account has too many Access applications to search for one on ${domain}.${MANUAL}`, { step: "application", team_domain: teamDomain });
     if (found) { app = found; reused = true; }
     else {

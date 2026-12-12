@@ -34,7 +34,7 @@ async function accessOwner(c: { env: Env; req: { raw: Request } }, ip: string): 
 /** The passkey endpoints, reachable in every mode; what each allows depends on the mode and on who asks. */
 async function authEndpoint(c: { env: Env; req: { raw: Request; method: string } }, path: string, ip: string, viaAccess: Identity | null): Promise<Response | null> {
   const env = c.env, req = c.req.raw, m = c.req.method;
-  // installer/recover_url: the sign-in page offers "Recover with Cloudflare" for a Courier the installer made.
+  // installer/recover_url: the sign-in page offers "Recover with Cloudflare" for a Ownsend the installer made.
   if (path === "/auth/state" && m === "GET") return Response.json({ ...(await pk.publicState(env, req, viaAccess)), installer: await bootstrapped(env), recover_url: new URL("/install/", UPDATE_URL).href, signin_url: new URL("/signin/", UPDATE_URL).href }, { headers: { "Cache-Control": "no-store" } });
   if (m !== "POST") return null;
   switch (path) {
@@ -91,7 +91,7 @@ app.use("*", async (c, next) => {
       for (const p of ["/install", "/install.html"]) { const r = await asset(c, p); if (r.status === 200) return r; }
       throw new HttpError(500, "install_page_missing", "The install page is missing from the deployed assets.");
     }
-    throw new HttpError(503, "access_not_configured", "Courier is not protected yet. Open /app/ to finish the install.");
+    throw new HttpError(503, "access_not_configured", "Ownsend is not protected yet. Open /app/ to finish the install.");
   }
 
   let identity: Identity;

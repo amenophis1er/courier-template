@@ -197,7 +197,7 @@ export async function reconcileQueued(env: Env): Promise<{ requeued: number; aba
   if (stale.length) await env.R2.delete(stale).catch(() => {});
   const old = await env.DB.prepare(`SELECT id FROM attempts WHERE queued_at IS NOT NULL AND queued_at NOT LIKE 'held%' AND dispatched_at IS NULL AND state = 'accepted' AND queued_at < ?1 LIMIT 100`).bind(plusMs(now, -GIVE_UP_AFTER_MS)).all<{ id: string }>();
   let abandoned = 0;
-  for (const r of old.results) if (await failQueued(env, r.id, "queue_timeout", "Courier's send queue did not take this email within an hour. Nothing was sent.", { dueBy: plusMs(now, -GIVE_UP_AFTER_MS) })) abandoned++;
+  for (const r of old.results) if (await failQueued(env, r.id, "queue_timeout", "Ownsend's send queue did not take this email within an hour. Nothing was sent.", { dueBy: plusMs(now, -GIVE_UP_AFTER_MS) })) abandoned++;
   const late = await env.DB.prepare(`SELECT id FROM attempts WHERE queued_at IS NOT NULL AND queued_at NOT LIKE 'held%' AND dispatched_at IS NULL AND state = 'accepted' AND queued_at < ?1 LIMIT 100`).bind(plusMs(now, -REQUEUE_AFTER_MS)).all<{ id: string }>();
   if (late.results.length) await enqueueSends(env, late.results.map((r) => r.id));
   // Scheduled sends coming due before the next run: on the queue now, each delayed to its time. ('held' sorts after any time.)

@@ -8,7 +8,7 @@ import { dispatchQueued } from "../src/send/queued";
 /**
  * Resend compatibility, checked with Resend's own Node SDK (pinned in package.json; a weekly CI job tries the newest
  * release). Only the base URL and the key change: `new Resend(key, { baseUrl: "https://<courier>/api" })`.
- * The SDK's requests reach Courier's real router in-process, so this is the same code a deployed Courier runs.
+ * The SDK's requests reach Ownsend's real router in-process, so this is the same code a deployed Ownsend runs.
  * The "Tested with Resend's SDK" table on /vs/resend/ mirrors the describe blocks below: keep them in step.
  */
 const FROM = "Shop <orders@a.example.com>";
@@ -27,7 +27,7 @@ beforeEach(async () => {
   ({ key } = await appWithKey());
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (!url.startsWith(`${BASE}/`)) throw new Error(`the SDK called ${url}, not Courier`);
+    if (!url.startsWith(`${BASE}/`)) throw new Error(`the SDK called ${url}, not Ownsend`);
     return server.request(url, init, E);
   }) as typeof fetch;
 });
@@ -36,7 +36,7 @@ afterEach(() => { globalThis.fetch = realFetch; (E.JOBS as any).sendBatch = real
 const sdk = (k = key) => new Resend(k, { baseUrl: `${BASE}/api` });
 
 describe("supported: emails.send", () => {
-  it("sends with every field Resend's send takes that Courier supports, and returns the id", async () => {
+  it("sends with every field Resend's send takes that Ownsend supports, and returns the id", async () => {
     const { data, error } = await sdk().emails.send({
       from: FROM, to: ["ann@example.org"], cc: "cc@example.org", bcc: ["bcc@example.org"], replyTo: "help@a.example.com",
       subject: "Your receipt", html: "<p>Thanks</p>", text: "Thanks", headers: { "X-Entity-Ref-ID": "inv-1" },
@@ -50,7 +50,7 @@ describe("supported: emails.send", () => {
       reply_to: "help@a.example.com", subject: "Your receipt", html: "<p>Thanks</p>", text: "Thanks", headers: { "X-Entity-Ref-ID": "inv-1" },
       attachments: [{ filename: "receipt.txt", content: btoa("paid") }],
     });
-    // Cloudflare's send has no tags; Courier keeps them on the attempt (the log filters and webhooks carry them).
+    // Cloudflare's send has no tags; Ownsend keeps them on the attempt (the log filters and webhooks carry them).
     const tags = await E.DB.prepare("SELECT tags_json FROM attempts WHERE id = ?1").bind(data!.id).first<string>("tags_json");
     expect(JSON.parse(tags!)).toEqual([{ name: "category", value: "receipt" }]);
   });
@@ -69,20 +69,20 @@ describe("supported: emails.send", () => {
 });
 
 describe("supported: emails.get", () => {
-  it("returns the email in Resend's shape, plus Courier's own fields", async () => {
+  it("returns the email in Resend's shape, plus Ownsend's own fields", async () => {
     const sent = await sdk().emails.send({ from: FROM, to: "ann@example.org", cc: "cc@example.org", subject: "Hi", text: "hi" });
     const { data, error } = await sdk().emails.get(sent.data!.id);
     expect(error).toBeNull();
     expect(data).toMatchObject({ object: "email", id: sent.data!.id, from: FROM, to: ["ann@example.org"], cc: ["cc@example.org"], subject: "Hi", last_event: "sent", scheduled_at: null });
     expect(typeof data!.created_at).toBe("string");
-    // Courier's addition: each recipient's own status.
+    // Ownsend's addition: each recipient's own status.
     expect((data as unknown as { courier: { recipients: { address: string; status: string }[] } }).courier.recipients)
       .toEqual(expect.arrayContaining([expect.objectContaining({ address: "ann@example.org", status: "sent" }), expect.objectContaining({ address: "cc@example.org", status: "sent" })]));
   });
 });
 
 describe("supported: errors in Resend's shape", () => {
-  it("the SDK reads statusCode, name and message from Courier's errors", async () => {
+  it("the SDK reads statusCode, name and message from Ownsend's errors", async () => {
     const bad = await sdk("re_not_a_courier_key_123").emails.send({ from: FROM, to: "a@example.org", subject: "x", text: "x" });
     expect(bad).toMatchObject({ data: null, error: { statusCode: 401, name: "invalid_api_key" } });
     const missing = await sdk().emails.send({ from: FROM, to: "a@example.org", subject: "x" } as never);

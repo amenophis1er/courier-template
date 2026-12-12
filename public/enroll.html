@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Create your passkey · Courier</title>
+<title>Create your passkey · Ownsend</title>
 <link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app/front.css">
 </head>
 <body>
 <main>
-  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Courier</div>
+  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Ownsend</div>
 
   <section class="card" id="enroll">
     <h1>Create your passkey</h1>
-    <p class="lead" id="lead">Courier is set up at <span class="host">…</span>. Last step: a passkey (Touch ID, Windows Hello, a security key or your password manager) is how you sign in here.</p>
+    <p class="lead" id="lead">Ownsend is set up at <span class="host">…</span>. Last step: a passkey (Touch ID, Windows Hello, a security key or your password manager) is how you sign in here.</p>
     <p class="lead hidden" id="who"></p>
     <label>Name for this passkey<input id="pkname" placeholder="This laptop" maxlength="60" autocomplete="off"></label>
     <button type="button" class="primary" id="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M17 5l3 3M14.5 7.5l2.5 2.5"/></svg>Create my passkey</button>
@@ -23,7 +23,7 @@
 
   <section class="card hidden" id="expired">
     <h1>This link has expired</h1>
-    <p class="lead">The installer's passkey link lasts ten minutes and works once. Courier's setup page gets you a fresh one with <b>Finish with Cloudflare</b>.</p>
+    <p class="lead">The installer's passkey link lasts ten minutes and works once. Ownsend's setup page gets you a fresh one with <b>Finish with Cloudflare</b>.</p>
     <a class="primary" href="/app/">Open the setup page</a>
   </section>
 
@@ -37,7 +37,7 @@
   try { st = await state(); } catch { /* the button still tries */ }
   if (st) {
     for (const h of document.querySelectorAll(".host")) h.textContent = st.host;
-    el("note").textContent = `Courier ${st.version ?? ""}`;
+    el("note").textContent = `Ownsend ${st.version ?? ""}`;
     if (st.logged_in) location.replace("/app/");
     else if (st.has_owner) location.replace("/app/login.html");
     else if (!st.ticket) { el("enroll").classList.add("hidden"); el("expired").classList.remove("hidden"); }
@@ -48,7 +48,7 @@
     show(""); el("go").disabled = true;
     try {
       await registerPasskey({ name: el("pkname").value.trim() || "First passkey" });
-      el("err").className = "good"; el("err").textContent = "Done. Opening Courier…";
+      el("err").className = "good"; el("err").textContent = "Done. Opening Ownsend…";
       location.replace("/app/");
     } catch (e) { show(e.message); el("go").disabled = false; }
   });

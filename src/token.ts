@@ -16,7 +16,7 @@ const KEY = "token:v1";
 
 export async function getCredentials(env: Env): Promise<Credentials> {
   const rec = await env.KV.get<TokenRecord>(KEY, "json");
-  if (!rec) throw new HttpError(503, "not_connected", "Courier has no Cloudflare API token yet. Finish the Connect step in the dashboard.");
+  if (!rec) throw new HttpError(503, "not_connected", "Ownsend has no Cloudflare API token yet. Finish the Connect step in the dashboard.");
   return { token: await open(env, rec), accountId: rec.account_id };
 }
 

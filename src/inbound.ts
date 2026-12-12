@@ -153,7 +153,7 @@ export async function handleInbound(env: Env, message: ForwardableEmailMessage):
     const own = await env.DB.prepare("SELECT id FROM domains WHERE name = ?1").bind(fromDomain.slice("cf-bounce.".length)).first<{ id: string }>();
     if (own) {
       const id = inboundId();
-      await insertRow(env, id, { ...base, domain_id: own.id, stage: "done", outcome: "loop_dropped", reason: `envelope sender ${from} is one of Courier's bounce addresses`, now });
+      await insertRow(env, id, { ...base, domain_id: own.id, stage: "done", outcome: "loop_dropped", reason: `envelope sender ${from} is one of Ownsend's bounce addresses`, now });
       return { id, outcome: "loop_dropped" };
     }
   }
@@ -165,7 +165,7 @@ export async function handleInbound(env: Env, message: ForwardableEmailMessage):
     message.setReject("message too large");
     return { id, outcome: "rejected" };
   }
-  // The domain: Email Routing hands Courier everything the zone's catch-all catches, so mail to a name Courier does not hold is refused.
+  // The domain: Email Routing hands Ownsend everything the zone's catch-all catches, so mail to a name Ownsend does not hold is refused.
   const domain = await env.DB.prepare("SELECT id, name, receiving_default, receiving_state FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(domainName).first<DomainLite>();
   if (!domain) {
     const id = inboundId();
@@ -368,7 +368,7 @@ async function storeRaw(env: Env, message: ForwardableEmailMessage, id: string, 
 interface Stored { rawKey: string; parsedKey: string | null; parsed: Parsed | null; attachments: AttachmentMeta[]; attachmentsDropped: number; auth: Auth | null; parseError: string | null }
 
 const MIME_TOKEN = /^[A-Za-z0-9!#$&^_.+-]{1,64}\/[A-Za-z0-9!#$&^_.+-]{1,128}$/;
-/** A media type Courier will put in a response header: the token/token form or octet-stream (the parameters are dropped). */
+/** A media type Ownsend will put in a response header: the token/token form or octet-stream (the parameters are dropped). */
 export function safeContentType(t: string | null | undefined): string {
   const base = (t ?? "").split(";")[0].trim().toLowerCase();
   return MIME_TOKEN.test(base) ? base : "application/octet-stream";
@@ -478,7 +478,7 @@ const OUTCOME_TEXT: Record<string, (r: InboundRow, extra: { target?: string | nu
   dropped: (r) => r.reason ? `Dropped (${r.reason}).` : "Dropped by the rule.",
   rejected: (r) => `Refused at the door: ${r.reason ?? "rejected"}. The sender's server was told.`,
   forward_failed: (r) => r.reason ?? "The forward failed; the raw message was kept in Store.",
-  loop_dropped: (r) => `Dropped as a loop: ${r.reason ?? "the sender is one of Courier's bounce addresses"}.`,
+  loop_dropped: (r) => `Dropped as a loop: ${r.reason ?? "the sender is one of Ownsend's bounce addresses"}.`,
   unknown: (r) => `Processing did not finish (${r.reason ?? "no reason recorded"}); whether the message was forwarded is not known.`,
 };
 
@@ -506,7 +506,7 @@ export async function inboundDetail(env: Env, id: string) {
     } catch { body = { state: "unavailable", reason: "R2 did not answer." }; }
   } else if (r.raw_r2_key && !expired) body = { state: "raw_only", stored_until: r.expires_at, reason: r.reason ?? "Stored raw only; the message could not be parsed." };
   else if (expired && (r.raw_r2_key || r.parsed_r2_key)) body = { state: "expired", reason: `Stored content expired on ${r.expires_at}.` };
-  else body = { state: "not_stored", reason: r.outcome === "forwarded" ? "This message was forwarded, so Courier kept only its metadata." : r.outcome === "dropped" || r.outcome === "loop_dropped" ? "Dropped messages are not stored." : r.outcome === "rejected" ? "Refused messages are not stored." : "Not stored." };
+  else body = { state: "not_stored", reason: r.outcome === "forwarded" ? "This message was forwarded, so Ownsend kept only its metadata." : r.outcome === "dropped" || r.outcome === "loop_dropped" ? "Dropped messages are not stored." : r.outcome === "rejected" ? "Refused messages are not stored." : "Not stored." };
   let kind = r.action ?? (r.outcome === "rejected" || r.outcome === "loop_dropped" ? "none" : rule?.action ?? "drop");
   if (kind === "webhook" && !app) kind = "store"; // the app is gone and nothing was delivered: what remains is the stored message
   const target = r.action === "forward" ? (rule?.action_target ?? (r.reason?.match(/\(([^)]+@[^)]+)\)/)?.[1] ?? null)) : null;

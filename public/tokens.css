@@ -1,4 +1,4 @@
-/* Courier tokens.
+/* Ownsend tokens.
    Light by default; dark via prefers-color-scheme or [data-theme="dark"] on <html>.
    Tones: --tone-<name>-fg (text, glyph), -bg (chip tint), -border (chip border).
    good · progress · waiting · warning · bad · uncertain · muted. */

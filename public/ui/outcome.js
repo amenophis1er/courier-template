@@ -14,7 +14,7 @@ export function outcomePhrase(r) {
   switch (r.status) {
     case "delivered": return "Delivered";
     case "sent": return "Sent";
-    case "accepted": return "Accepted by Courier";
+    case "accepted": return "Accepted by Ownsend";
     case "deferred": return "Deferred: the server asked to try later";
     case "bounced_soft": return "Bounced (soft): temporary failure";
     case "bounced_hard":
@@ -101,7 +101,7 @@ export function outcomeStack(r, { withEvidence = false, milestones } = {}) {
 export function evidenceList(r, milestones = {}, { bare = false } = {}) {
   const ol = html`<ol class="evidence"></ol>`;
   const items = [];
-  if (milestones.accepted_at) items.push({ milestone: true, at: milestones.accepted_at, label: "Accepted by Courier" });
+  if (milestones.accepted_at) items.push({ milestone: true, at: milestones.accepted_at, label: "Accepted by Ownsend" });
   if (milestones.submitted_at && r.submitted !== false) items.push({ milestone: true, at: milestones.submitted_at, label: "Submitted to Cloudflare" });
   for (const e of r.evidence ?? []) items.push(e);
   items.sort((a, b) => new Date(a.at ?? a.event_at) - new Date(b.at ?? b.event_at) || new Date(a.received_at ?? 0) - new Date(b.received_at ?? 0));

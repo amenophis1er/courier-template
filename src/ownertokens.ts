@@ -6,7 +6,7 @@ import { auditStatement } from "./access";
 import { str, type Body } from "./validate";
 
 /**
- * Owner connections: what lets an agent operate Courier through the owner MCP server. A row is
+ * Owner connections: what lets an agent operate Ownsend through the owner MCP server. A row is
  * either a manual token issued from Settings (shown once, stored as a SHA-256 hash with a prefix for display) or an
  * OAuth connection approved on the consent page (src/oauth.ts), whose access tokens live in oauth_tokens. Two scopes:
  * `read` sees what the dashboard sees; `operate` may also pause/resume apps, add/remove suppressions, replay deliveries

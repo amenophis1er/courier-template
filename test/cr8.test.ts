@@ -104,7 +104,7 @@ describe("handler: gates", () => {
     const [row] = await inboundRows();
     expect(row.reason).toMatch(/too large/); expect(row.raw_r2_key).toBeNull(); expect(m.rawRead).toBe(0);
   });
-  it("mail for a domain Courier does not hold → rejected 'no mailbox here', row kept with domain_id null", async () => {
+  it("mail for a domain Ownsend does not hold → rejected 'no mailbox here', row kept with domain_id null", async () => {
     const m = mail(mime(), { to: "x@nowhere.example" });
     expect((await handleInbound(E, m)).outcome).toBe("rejected");
     expect(m.rejected).toBe("no mailbox here");

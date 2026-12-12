@@ -83,7 +83,7 @@ describe("GET /api/audit (Settings › Activity)", () => {
     expect(all).toContain("owner_token_create");
   });
 
-  it("names who did it: you, another identity refused at the door, Courier itself, the installer", async () => {
+  it("names who did it: you, another identity refused at the door, Ownsend itself, the installer", async () => {
     await row("au_o", "app.pause", "2026-11-01T10:00:00.000Z", OWNER.sub);
     await row("au_x", "not_owner", "2026-11-02T10:00:00.000Z", "sub-stranger", { email: "stranger@example.com" });
     await row("au_s", "domain.stage", "2026-11-03T10:00:00.000Z", "system", { stage: "dns_ready", ok: true });
@@ -95,7 +95,7 @@ describe("GET /api/audit (Settings › Activity)", () => {
     expect(await by("system")).toEqual(["au_s"]);
     expect(await by("agent")).toEqual([]);
     const { entries } = await audit("?from=2026-11-01T00:00:00Z&to=2026-11-06T00:00:00Z");
-    expect(Object.fromEntries(entries.map((e) => [e.id, e.actor_name]))).toMatchObject({ au_o: "You", au_x: "Another identity", au_s: "Courier (automatic)", au_i: "Courier's installer", au_l: "Another identity" });
+    expect(Object.fromEntries(entries.map((e) => [e.id, e.actor_name]))).toMatchObject({ au_o: "You", au_x: "Another identity", au_s: "Ownsend (automatic)", au_i: "Ownsend's installer", au_l: "Another identity" });
   });
 
   it("filters by target and names it; refuses an inherited property as a group", async () => {

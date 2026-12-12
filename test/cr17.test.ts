@@ -78,7 +78,7 @@ describe("Overview", () => {
     await E.DB.prepare("INSERT INTO recipients (id, attempt_id, address, address_norm, field, status, terminal, created_at, updated_at) VALUES ('rc_SOFT', 'em_REF', 's@example.org', 's@example.org', 'to', 'bounced_soft', 0, ?1, ?1)").bind(now).run();
     await E.DB.prepare("INSERT INTO inbound (id, domain_id, stage, envelope_from, envelope_to, subject, size_bytes, created_at, updated_at) VALUES ('in_live', 'dom_a', 'received', 'y@example.org', 'help@a.example.com', 'Processing', 100, ?1, ?1)").bind(now).run();
     // A drop-suppressed probe refused while Cloudflare applies the setting: an attempt, but neither a failure nor listed.
-    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, request_ip, created_at, updated_at) VALUES ('em_PROBE', 'app_system', 'dom_a', 'courier@a.example.com', 'Courier: suppression check', 2, 0, 'failed', 'probe', ?1, ?1)").bind(now).run();
+    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, request_ip, created_at, updated_at) VALUES ('em_PROBE', 'app_system', 'dom_a', 'courier@a.example.com', 'Ownsend: suppression check', 2, 0, 'failed', 'probe', ?1, ?1)").bind(now).run();
     const r = await dash("GET", "/api/overview");
     expect(r.body.totals["24h"]).toEqual({ attempts: 4, recipients_charged: 3, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 1, inbound: 2 });
     expect(r.body.totals["30d"]).toEqual({ attempts: 5, recipients_charged: 4, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 2, inbound: 2 });
@@ -156,7 +156,7 @@ describe("Account panel", () => {
     expect((await dash("POST", "/api/account/refresh")).body).toMatchObject({ statusCode: 503, name: "not_connected" });
   });
 
-  it("rates count Courier's own recipients (system app, suppressed and rejected excluded) and judge against the guidance", async () => {
+  it("rates count Ownsend's own recipients (system app, suppressed and rejected excluded) and judge against the guidance", async () => {
     await connect(); cfPlan({});
     const { key } = await appWithKey();
     const r1 = await call(key, msg({ to: ["a1@example.org", "a2@example.org", "a3@example.org", "a4@example.org"] }));
@@ -233,12 +233,13 @@ describe("Settings", () => {
     expect(s.token).toMatchObject({ connected: false, fingerprint: null, permissions: null, last_tested_at: null });
     expect(s.kill_switch).toEqual({ on: false, reason: null, set_at: null });
     expect(s.retention).toEqual({ metadata_days: 90, bodies_days: 7, inbound_days: 30, inbound_size_cap_mb: 25, db_size_bytes: null });
-    expect(s.alerts).toEqual({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, send_to: "" });
-    expect(s.about).toMatchObject({ releases_url: expect.stringContaining("courier-template/releases"), contract_url: "https://courier.amenophis.dev/api" });
+    expect(s.alerts).toMatchObject({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, send_to: "", complaint_rate_pct: 0.3, webhook_url: "", webhook_secret_set: false, quiet_hours: null });
+    expect(s.alerts.kinds.every((k: { on: boolean }) => k.on)).toBe(true);
+    expect(s.about).toMatchObject({ releases_url: expect.stringContaining("courier-template/releases"), contract_url: "https://ownsend.dev/api" });
     expect(s.uninstall).toMatchObject({ d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"], domains_left: 1, token_fingerprint: null });
     expect(typeof s.uninstall.worker_name).toBe("string");
     // A deploy-button install: the checklist. One the OAuth installer made (bootstrap marker in KV): the installer's page.
-    expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://courier.amenophis.dev/uninstall/" });
+    expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://install.ownsend.dev/uninstall/" });
     await E.KV.put(BOOTSTRAP_KEY, "{}");
     try { expect((await dash("GET", "/api/settings")).body.settings.uninstall.installer).toBe(true); }
     finally { await E.KV.delete(BOOTSTRAP_KEY); }
@@ -299,7 +300,7 @@ describe("Settings", () => {
     let r = await dash("PATCH", "/api/settings", { retention: { metadata_days: 30, bodies_days: 0, inbound_days: 7, inbound_size_cap_mb: 10 }, alerts: { bounce_rate_pct: 10, min_recipients_per_hour: 50, cooldown_hours: 12, quota_pct: 90, send_to: "Ops@Example.org" } });
     expect(r.status).toBe(200);
     expect(r.body.settings.retention).toMatchObject({ metadata_days: 30, bodies_days: 0, inbound_days: 7, inbound_size_cap_mb: 10 });
-    expect(r.body.settings.alerts).toEqual({ bounce_rate_pct: 10, min_recipients_per_hour: 50, cooldown_hours: 12, quota_pct: 90, send_to: "Ops@example.org" });
+    expect(r.body.settings.alerts).toMatchObject({ bounce_rate_pct: 10, min_recipients_per_hour: 50, cooldown_hours: 12, quota_pct: 90, send_to: "Ops@example.org" });
     const row = await settingsRow();
     expect(row).toMatchObject({ inbound_size_cap_bytes: 10 * 1024 * 1024, alert_to: "Ops@example.org", retention_bodies_days: 0 });
     r = await dash("PATCH", "/api/settings", { alerts: { send_to: "" } });
@@ -415,7 +416,8 @@ describe("Diagnostics", () => {
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="courier-diagnostics-/);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const body = res.body;
-    expect(body.settings.alerts).toEqual({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80 });
+    expect(body.settings.alerts).toMatchObject({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, webhook_set: false });
+    expect(body.settings.alerts).not.toHaveProperty("webhook_url");
     expect(body.alerts).toEqual([{ id: "al_f", kind: "forward_failed", scope: "dom_a", state: "open", opened_at: "2026-12-01T00:00:00.000Z", resolved_at: null, acknowledged_at: null }]);
     expect(body.jobs.find((j: any) => j.name === "sync").last_error).toBe("notices: recipient <address> suppressed");
     expect(body).toMatchObject({ host: "courier.example.com", version: expect.any(String), queue: { dead_letters: 0 } });

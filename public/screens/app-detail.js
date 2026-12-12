@@ -139,7 +139,7 @@ async function sendingTab(d, ctx, reload) {
   const allowF = field({ label: "Recipient allow list", control: textarea({ value: (a.recipient_allow ?? []).join("\n"), mono: true, rows: 3, placeholder: "One address or @domain per line" }), help: "Empty means any recipient. Requests to other addresses get 403 recipient_not_allowed." });
   if (locked) allowF.control.disabled = true;
   const budgetF = field({ label: "Daily budget", control: numberWithUnit({ value: a.daily_budget_recipients ?? "", unit: "recipients per day (UTC)", min: 1, placeholder: "unlimited" }), block: true, help: "Charged recipients, after suppressed addresses are removed. Empty means unlimited." });
-  const burstF = field({ label: "Burst", control: numberWithUnit({ value: a.burst_per_minute ?? "", unit: "requests per minute", min: 1, placeholder: "default" }), block: true, help: "Requests above this get 429 and a Retry-After. Empty keeps Courier’s default." });
+  const burstF = field({ label: "Burst", control: numberWithUnit({ value: a.burst_per_minute ?? "", unit: "requests per minute", min: 1, placeholder: "default" }), block: true, help: "Requests above this get 429 and a Retry-After. Empty keeps Ownsend’s default." });
   if (locked) { budgetF.control.control.disabled = true; burstF.control.control.disabled = true; }
   const retention = toggle({ label: "Keep bodies", checked: !!a.body_retention, disabled: locked, help: "Bodies are kept for at most 7 days, and only while the database is under 8 GB." });
   const save = html`<button type="button" class="btn btn-primary" disabled=${locked}>Save</button>`;
@@ -230,7 +230,7 @@ async function keysTab(d, ctx, reload) {
       if (!created) { create.disabled = false; return; }
       const data = created;
       d.keys.unshift(data.row); render();
-      await keyReveal({ title: `API key for ${a.name}`, label: `API key for ${a.name}`, secret: data.key, appName: a.name, warning: "This key is shown once. Courier stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: a.default_from || `${a.name} <noreply@${d.grants[0]?.name ?? "mail.example.com"}>`, to: ctx.whoami?.email || "you@example.com" } });
+      await keyReveal({ title: `API key for ${a.name}`, label: `API key for ${a.name}`, secret: data.key, appName: a.name, warning: "This key is shown once. Ownsend stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: a.default_from || `${a.name} <noreply@${d.grants[0]?.name ?? "mail.example.com"}>`, to: ctx.whoami?.email || "you@example.com" } });
     } catch (e) { alertErr(e); }
     create.disabled = false;
   }
@@ -275,8 +275,8 @@ async function keysTab(d, ctx, reload) {
     });
   }
   render();
-  const mcp = html`<div class="stack-sm" style="margin-top: 8px"><span class="l" style="font-weight: 600">Use this app from an agent (MCP)</span><span class="help">Any key of this app also opens an MCP server at <span class="mono">POST ${location.origin}/mcp</span> with <span class="mono">send_email</span>, <span class="mono">get_email</span>, <span class="mono">list_emails</span> and <span class="mono">get_inbound</span>, scoped to this app. The owner server under Settings › Agents operates Courier but never sends.</span>${codeBlock(`claude mcp add --transport http courier-${d.app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")} ${location.origin}/mcp \\\n  --header "Authorization: Bearer <this app's key>"`)}</div>`;
-  return [t.el, html`<span class="help">Keys are hashed; the prefix is the only part Courier keeps readable. Keys in grace still work until their grace ends.</span>`, mcp];
+  const mcp = html`<div class="stack-sm" style="margin-top: 8px"><span class="l" style="font-weight: 600">Use this app from an agent (MCP)</span><span class="help">Any key of this app also opens an MCP server at <span class="mono">POST ${location.origin}/mcp</span> with <span class="mono">send_email</span>, <span class="mono">get_email</span>, <span class="mono">list_emails</span> and <span class="mono">get_inbound</span>, scoped to this app. The owner server under Settings › Agents operates Ownsend but never sends.</span>${codeBlock(`claude mcp add --transport http ownsend-${d.app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")} ${location.origin}/mcp \\\n  --header "Authorization: Bearer <this app's key>"`)}</div>`;
+  return [t.el, html`<span class="help">Keys are hashed; the prefix is the only part Ownsend keeps readable. Keys in grace still work until their grace ends.</span>`, mcp];
 }
 
 /* ---------- Webhook ---------- */
@@ -298,7 +298,7 @@ async function webhookTab(d, ctx, reload) {
   const cfg = panel({ title: "Endpoint", body: html`<div class="stack">
     <div class="row-between"><div class="col"><span class="meta">URL</span>${wh.url ? html`<span class="mono wrap" style="font-size: 12px">${wh.url}</span>` : html`<span class="meta">Not set. Events are not posted anywhere.</span>`}</div><span class="row">${chip("webhook", wh.state)}${editBtn}${removeBtn}</span></div>
     <div class="row-between" style="border-top: 1px solid var(--c-border); padding-top: 12px"><div class="col"><span>Signing secret</span><span class="meta">${activeSecret ? `active since ${absUtc(activeSecret.created_at, { seconds: false })} · shown only when created` : "created with the first URL"}</span>${retiring ? html`<span class="row">${chip("key", "grace", { label: "Retiring", noGlossary: true })}<span class="meta">previous secret retires ${absUtc(retiring.retire_at, { seconds: false })}</span></span>` : ""}</div>${rotateBtn}</div>
-    <span class="help">Courier signs each delivery with <span class="mono">X-Courier-Signature</span> (HMAC-SHA256 over timestamp.body). Verify against both secrets while one is retiring.</span>
+    <span class="help">Ownsend signs each delivery with <span class="mono">X-Courier-Signature</span> (HMAC-SHA256 over timestamp.body). Verify against both secrets while one is retiring.</span>
   </div>` });
   editBtn.addEventListener("click", async () => {
     const urlF = field({ label: "Webhook URL", control: input({ value: wh.url ?? "", placeholder: "https://billing.example.com/hooks/courier", mono: true }), help: "https only, no credentials in the URL, no private addresses. Empty turns the webhook off." });
@@ -310,7 +310,7 @@ async function webhookTab(d, ctx, reload) {
     } });
     const res = await done;
     if (res && res.webhook_secret) {
-      await keyReveal({ title: `Signing secret for ${a.name}`, label: "Signing secret", secret: res.webhook_secret, warning: "This secret is shown once. Courier stores only its hash; it cannot be shown again." });
+      await keyReveal({ title: `Signing secret for ${a.name}`, label: "Signing secret", secret: res.webhook_secret, warning: "This secret is shown once. Ownsend stores only its hash; it cannot be shown again." });
     }
     if (res) reload();
   });

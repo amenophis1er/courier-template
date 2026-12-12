@@ -28,10 +28,12 @@ export async function dash<T = any>(method: string, path: string, body?: unknown
 }
 
 export async function resetDb() {
-  for (const tbl of ["audit", "rejections", "keys", "grants", "budgets", "bursts", "webhook_secrets", "rules", "deliveries", "dead_letters", "inbound", "inbound_seen", "recipients", "events", "idem", "suppressions", "attempts", "alerts", "send_jobs"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
+  for (const tbl of ["audit", "rejections", "keys", "grants", "budgets", "bursts", "webhook_secrets", "rules", "deliveries", "dead_letters", "inbound", "inbound_seen", "recipients", "events", "idem", "suppressions", "attempts", "alerts", "send_jobs", "templates", "template_versions"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
   await env.DB.prepare("DELETE FROM apps WHERE id != 'app_system'").run();
   await env.DB.prepare("DELETE FROM domains").run();
   await env.DB.prepare("UPDATE counters SET value = 0").run();
+  // alert channels: no webhook, nothing muted, no quiet hours (so a run never falls in a test's quiet window).
+  await env.DB.prepare("UPDATE settings SET alert_webhook_url = NULL, alert_webhook_secret_ct = NULL, alert_webhook_secret_iv = NULL, alert_kinds_off = '[]', alert_quiet_start = NULL, alert_quiet_end = NULL, alert_quiet_tz = 'UTC', alert_complaint_rate_pct = 0.3 WHERE id = 1").run();
   for (const tbl of ["oauth_tokens", "oauth_codes", "oauth_clients", "owner_tokens"]) await env.DB.prepare(`DELETE FROM ${tbl}`).run();
 }
 

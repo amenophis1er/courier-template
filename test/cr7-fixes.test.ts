@@ -234,7 +234,7 @@ describe("ownership by evidence (failure-modes #3, security #6, Codex #5/#6)", (
     expect((await owned(id)).records).toHaveLength(6);
   });
 
-  it("an adopted subscription is never owned, even when named courier-*; an owned one is only the one Courier created", async () => {
+  it("an adopted subscription is never owned, even when named courier-*; an owned one is only the one Ownsend created", async () => {
     const id = await created();
     confirmSend();
     for (let i = 0; i < 3; i++) await stage(id);
@@ -277,7 +277,7 @@ describe("receiving ownership (Codex #1/#2/#3, security #1/#2/#5, failure-modes 
     expect(cf.routing.get("zone1")!.enabled).toBe(false);
   });
 
-  it("the owner's disabled catch-all is saved before Courier replaces it and restored on disable", async () => {
+  it("the owner's disabled catch-all is saved before Ownsend replaces it and restored on disable", async () => {
     const id = await onboarded("example.com");
     const prev = { enabled: false, actions: [{ type: "forward", value: ["someone@example.org"] }], matchers: [{ type: "all" }], name: "Old catch-all" };
     cf.catchAll.set("zone1", prev);
@@ -289,7 +289,7 @@ describe("receiving ownership (Codex #1/#2/#3, security #1/#2/#5, failure-modes 
     expect((await owned(id))).toMatchObject({ catch_all_by_us: false, catch_all_prev: null });
   });
 
-  it("a catch-all Courier set but the owner repointed since is refused, not overwritten; a read failure on the catch-all is an error, not 'none'", async () => {
+  it("a catch-all Ownsend set but the owner repointed since is refused, not overwritten; a read failure on the catch-all is an error, not 'none'", async () => {
     const id = await onboarded("example.com");
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
     cf.catchAll.set("zone1", { enabled: true, actions: [{ type: "forward", value: ["ops@example.org"] }], matchers: [{ type: "all" }] });
@@ -348,7 +348,7 @@ describe("removal and re-add (failure-modes #2, Codex #17)", () => {
     const r = await dash("DELETE", `/api/domains/${id}`);
     expect(r.body.removed).toBe(false);
     expect(await owned(id)).toMatchObject({ subdomain: true, records: [] });
-    // The owner gives up on removing and adds the name back: the row is reused, the subdomain is still Courier's.
+    // The owner gives up on removing and adds the name back: the row is reused, the subdomain is still Ownsend's.
     await E.DB.prepare("UPDATE domains SET removed_at = ?2 WHERE id = ?1").bind(id, new Date().toISOString()).run(); // (as if the second DELETE had succeeded locally only)
     const again = await dash("POST", "/api/domains", { name: "mail.example.com" });
     expect(again.status).toBe(201);
@@ -533,7 +533,7 @@ describe("verification round (removal fence, lock lease, catch-all re-read, sibl
     expect((await row(id))).toMatchObject({ stage_lock_until: null, stage_lock_token: null });
   });
 
-  it("a catch-all Courier set but the owner pointed elsewhere and disabled is refused, and teardown leaves it alone", async () => {
+  it("a catch-all Ownsend set but the owner pointed elsewhere and disabled is refused, and teardown leaves it alone", async () => {
     const id = await onboarded("example.com");
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
     const theirs = { enabled: false, actions: [{ type: "forward", value: ["ops@example.org"] }], matchers: [{ type: "all" }], name: "Theirs" };

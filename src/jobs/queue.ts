@@ -16,7 +16,7 @@ import { dispatchQueued } from "../send/queued";
  */
 /** Must match `max_retries` in wrangler.jsonc: the last delivery is the first one plus that many retries. */
 export const MAX_RETRIES = 3;
-/** Which of Courier's queues a batch is from. The deploy form prefixes the names with the project's (`courier-acme-events`),
+/** Which of Ownsend's queues a batch is from. The deploy form prefixes the names with the project's (`courier-acme-events`),
  *  so the kind is read from the end of the name. */
 export function queueKind(name: string): "events" | "jobs" | "dlq" | null {
   if (/(^|-)(events|jobs)-dlq$/.test(name)) return "dlq";

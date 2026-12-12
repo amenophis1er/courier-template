@@ -1,5 +1,5 @@
-/* Courier's public pages (sign-in, recovery, passkey creation): the installer's look, so the trip from Courier to
-   courier.amenophis.dev and back reads as one product. The dashboard keeps its own tokens. Light and dark. */
+/* Ownsend's public pages (sign-in, recovery, passkey creation): the installer's look, so the trip from Ownsend to
+   ownsend.dev and back reads as one product. The dashboard keeps its own tokens. Light and dark. */
 :root {
   color-scheme: light dark;
   --bg: #f6f1e7; --surface: #fffdf8; --surface-2: #efe7d6; --ink: #1c1a17; --shadow: #1c1a17;

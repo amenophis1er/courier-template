@@ -28,7 +28,7 @@ export interface LogRow {
   delivered?: number; failed_final?: number;
 }
 
-const ATTEMPT_STATES = new Set(["accepted", "sent", "partial", "failed", "unknown", "rejected"]);
+const ATTEMPT_STATES = new Set(["accepted", "sent", "partial", "failed", "unknown", "rejected", "canceled"]);
 const RECIPIENT_STATES = new Set([...Object.keys(RANK), "awaiting", "stale"]);
 export const MAX_LIST = 20;
 export const APP_NONE = "none";
@@ -83,7 +83,14 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     const t = timeWhere("a.created_at"); if (t) w.push(t);
     if (appIds.length) w.push(inList("a.app_id", appIds));
     if (f.domain?.length) w.push(inList("a.domain_id", f.domain));
-    if (f.attempt?.length) w.push(inList("a.state", f.attempt));
+    if (f.attempt?.length) {
+      // A canceled scheduled send is stored as failed with canceled_at; it is its own state here, never a failure.
+      const states = f.attempt.filter((s) => s !== "canceled");
+      const any: string[] = [];
+      if (states.length) any.push(`(${inList("a.state", states)} AND a.canceled_at IS NULL)`);
+      if (f.attempt.includes("canceled")) any.push("a.canceled_at IS NOT NULL");
+      w.push(any.length === 1 ? any[0] : `(${any.join(" OR ")})`);
+    }
     if (f.no_probes) w.push("coalesce(a.request_ip, '') <> 'probe'");
     if (f.sandbox) w.push(f.sandbox === "only" ? "a.sandbox = 1" : "a.sandbox = 0");
     if (f.recipient_outcome?.length) {
@@ -175,7 +182,7 @@ function toRow(r: RawRow): LogRow {
 
 /* ---------- detail ---------- */
 
-export interface AttemptRow { sandbox?: number; id: string; app_id: string; key_id: string | null; domain_id: string | null; idem_key: string | null; from_addr: string; from_name: string | null; reply_to: string | null; subject: string; recipient_count: number; charged: number; size_bytes: number | null; tags_json: string | null; headers_json: string | null; attachments_json: string | null; body_r2_key: string | null; body_expires_at: string | null; state: string; reason: string | null; cf_message_id: string | null; rfc_message_id: string | null; cf_error_code: string | null; cf_error_text: string | null; response_status: number | null; response_json: string | null; request_ip: string | null; finished_at: string | null; created_at: string; scheduled_at?: string | null; canceled_at?: string | null; dispatched_at?: string | null }
+export interface AttemptRow { sandbox?: number; template_id?: string | null; template_version_id?: string | null; id: string; app_id: string; key_id: string | null; domain_id: string | null; idem_key: string | null; from_addr: string; from_name: string | null; reply_to: string | null; subject: string; recipient_count: number; charged: number; size_bytes: number | null; tags_json: string | null; headers_json: string | null; attachments_json: string | null; body_r2_key: string | null; body_expires_at: string | null; state: string; reason: string | null; cf_message_id: string | null; rfc_message_id: string | null; cf_error_code: string | null; cf_error_text: string | null; response_status: number | null; response_json: string | null; request_ip: string | null; finished_at: string | null; created_at: string; scheduled_at?: string | null; canceled_at?: string | null; dispatched_at?: string | null }
 export interface RecipientRow { id: string; address: string; address_norm: string; field: "to" | "cc" | "bcc"; status: RecipientStatus; terminal: number; stale: number; rank: number; last_event_at: string | null; reason: string | null; provider: string | null; delivery_ms: number | null; next_check_at: string | null }
 interface EventRow { id: string; type: string; terminal: number | null; payload_json: string | null; payload_truncated: number; event_at: string; received_at: string; recipient_id: string | null; recipient_norm: string | null }
 
@@ -238,10 +245,12 @@ const parse = <T,>(s: string | null, fallback: T): T => { try { return s ? (JSON
 
 export async function dashboardEmail(env: Env, id: string) {
   const { attempt: a, recipients, events } = await loadAttempt(env, id);
-  const [app, key, deliveryRows] = await Promise.all([
+  const [app, key, deliveryRows, tpl] = await Promise.all([
     env.DB.prepare("SELECT id, name, body_retention FROM apps WHERE id = ?1").bind(a.app_id).first<{ id: string; name: string; body_retention: number }>(),
     a.key_id ? env.DB.prepare("SELECT prefix FROM keys WHERE id = ?1").bind(a.key_id).first<{ prefix: string }>() : Promise.resolve(null),
     env.DB.prepare("SELECT * FROM deliveries WHERE subject_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 200").bind(a.id).all<DeliveryRow>(),
+    // the template and version it was rendered from (a deleted template is still named).
+    a.template_id ? env.DB.prepare("SELECT t.id, t.name, t.deleted_at, v.number FROM templates t LEFT JOIN template_versions v ON v.id = ?2 WHERE t.id = ?1").bind(a.template_id, a.template_version_id).first<{ id: string; name: string; deleted_at: string | null; number: number | null }>() : Promise.resolve(null),
   ]);
   const deliveries = deliveryRows.results.map(deliveryView);
   // The response, as stored: which recipients Cloudflare named, and how (§3.5 RESPONSE_STATUS).
@@ -264,9 +273,10 @@ export async function dashboardEmail(env: Env, id: string) {
   const body = await loadBody(env, a);
   if (body.state === "not_retained" && app && !app.body_retention) body.state = "not_retained";
   return {
-    email: { id: a.id, app: app ? { id: app.id, name: app.name } : { id: a.app_id, name: null }, subject: a.subject, created_at: a.created_at, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, reply_to: a.reply_to,
+    email: { id: a.id, app: app ? { id: app.id, name: app.name, body_retention: !!app.body_retention } : { id: a.app_id, name: null, body_retention: false }, subject: a.subject, created_at: a.created_at, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, reply_to: a.reply_to,
       tags: Object.fromEntries(tags.map((t) => [t.name, t.value])), attachments: parse<{ filename: string; size?: number }[]>(a.attachments_json, []).map((x) => ({ name: x.filename, size: x.size ?? null })),
-      size_bytes: a.size_bytes, request_ip: a.request_ip, key_prefix: key?.prefix ?? null, idempotency_key: a.idem_key, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, headers: parse<Record<string, string>>(a.headers_json, {}) },
+      size_bytes: a.size_bytes, request_ip: a.request_ip, key_prefix: key?.prefix ?? null, idempotency_key: a.idem_key, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, headers: parse<Record<string, string>>(a.headers_json, {}),
+      template: tpl ? { id: tpl.id, name: tpl.name, version: tpl.number, deleted: !!tpl.deleted_at } : null },
     attempt: { state: a.state, sandbox: !!a.sandbox, scheduled: scheduledEvent(a), scheduled_at: a.scheduled_at ?? null, canceled_at: a.canceled_at ?? null, created_at: a.created_at, finished_at: a.finished_at, cf_status: a.response_status, cf_error_code: a.cf_error_code, cf_error_text: a.cf_error_text, reason: a.reason, charged: a.charged },
     recipients: recipients.map((r) => ({
       id: r.id, address: r.address, field: r.field, status: r.status, reason: r.reason, last_event_at: r.last_event_at, terminal: !!r.terminal, stale: !!r.stale, next_check_at: r.terminal ? null : r.next_check_at, provider: r.provider, delivery_ms: r.delivery_ms,

@@ -59,7 +59,7 @@ export async function authState(env: Env): Promise<AuthState> {
 
 /** The mode the gate enforces: a mode that needs Access without its secrets fails closed. */
 export function effectiveMode(s: AuthState): AuthMode | null {
-  if ((s.mode === "access" || s.mode === "both") && !s.access_configured) throw new HttpError(503, "access_not_configured", "This Courier requires Cloudflare Access, but TEAM_DOMAIN and POLICY_AUD are not set. Restore the two secrets.");
+  if ((s.mode === "access" || s.mode === "both") && !s.access_configured) throw new HttpError(503, "access_not_configured", "This Ownsend requires Cloudflare Access, but TEAM_DOMAIN and POLICY_AUD are not set. Restore the two secrets.");
   return s.mode;
 }
 
@@ -282,7 +282,7 @@ export async function signInOnce(env: Env, req: Request, ip: string): Promise<Re
   sameOrigin(req, env);
   const raw = cookie(req, COOKIE.ticket);
   const st = await authState(env);
-  if (st.mode === "access") throw new HttpError(409, "mode_is_access", "This Courier is protected by Cloudflare Access: sign in through Access.");
+  if (st.mode === "access") throw new HttpError(409, "mode_is_access", "This Ownsend is protected by Cloudflare Access: sign in through Access.");
   const rec = raw ? await consumeToken<{ code: string; recover?: string }>(env, "ticket", raw) : null;
   const { secure } = rp(req, env);
   if (!rec?.recover || rec.recover !== st.owner_sub) {
@@ -357,7 +357,7 @@ export async function registerOptions(env: Env, req: Request, grant: RegisterGra
   const existing = ownerSub ? (await env.DB.prepare("SELECT * FROM passkeys WHERE owner_sub = ?1").bind(ownerSub).all<PasskeyRow>()).results : [];
   const userName = st.owner_email || (grant.kind === "access" ? grant.email : "") || "owner";
   const options = await generateRegistrationOptions({
-    rpName: "Courier", rpID, userName, userDisplayName: `Courier owner (${rpID})`,
+    rpName: "Ownsend", rpID, userName, userDisplayName: `Ownsend owner (${rpID})`,
     userID: new TextEncoder().encode(ownerSub ?? "pending") as Uint8Array<ArrayBuffer>,
     attestationType: "none", excludeCredentials: existing.map((p) => ({ id: p.id, transports: transportsOf(p) })),
     authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
@@ -398,11 +398,11 @@ export async function registerVerify(env: Env, req: Request, grant: RegisterGran
   let ownerSub: string;
   if (!current) {
     if (grant.kind !== "ticket") throw new HttpError(409, "owner_required", "No owner yet; registration needs the claim code.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(422, "validation_error", "email is required on the first registration: it is where Courier sends alerts.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(422, "validation_error", "email is required on the first registration: it is where Ownsend sends alerts.");
     ownerSub = newId("pk");
   } else ownerSub = current;
   if (current && grant.kind === "ticket" && st.mode === "access") {
-    throw new HttpError(409, "mode_is_access", "This Courier is protected by Cloudflare Access; passkeys are added from Settings › Account while signed in.");
+    throw new HttpError(409, "mode_is_access", "This Ownsend is protected by Cloudflare Access; passkeys are added from Settings › Account while signed in.");
   }
   // One transaction: the code is spent (a primary-key insert: a second registration on the same code fails the whole
   // batch), the ticket goes, the owner is created when there is none (conditional), the passkey is inserted. On a
@@ -452,7 +452,7 @@ export async function loginOptions(env: Env, req: Request): Promise<Response> {
   sameOrigin(req, env);
   const { rpID, secure } = rp(req, env);
   const st = await authState(env);
-  if (!st.owner_sub) throw new HttpError(409, "no_owner", "No owner yet: this Courier has not been claimed.");
+  if (!st.owner_sub) throw new HttpError(409, "no_owner", "No owner yet: this Ownsend has not been claimed.");
   const here = (await env.DB.prepare("SELECT * FROM passkeys WHERE owner_sub = ?1 AND rp_id = ?2").bind(st.owner_sub, rpID).all<PasskeyRow>()).results;
   const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred", allowCredentials: here.map((p) => ({ id: p.id })) });
   const t = token();
@@ -527,14 +527,14 @@ export async function renamePasskey(env: Env, ownerSub: string, id: string, name
  * Switch the mode (Settings › Account). Any mode with a passkey in it needs one registered first. The owner identity
  * never changes: an Access owner who goes passkey-only keeps the Access subject (the passkeys are theirs), and can come
  * back while the Access secrets exist; an owner created by a passkey (`pk_…`) has no Access identity to return to.
- * Going passkey-only on an install with Access at the edge: Courier stops requiring Access, but Zero Trust keeps
+ * Going passkey-only on an install with Access at the edge: Ownsend stops requiring Access, but Zero Trust keeps
  * asking until the Access application is deleted there; the secrets can then go.
  */
 export async function setMode(env: Env, ownerSub: string, mode: string, actorIp: string): Promise<AuthMode> {
   const st = await authState(env);
   if (mode !== "access" && mode !== "both" && mode !== "passkey") throw new HttpError(422, "validation_error", "mode must be access, both or passkey.");
   if (mode !== "passkey" && !st.access_configured) throw new HttpError(409, "access_not_configured", "Cloudflare Access is not configured on this Worker; the mode cannot depend on it.");
-  if (mode !== "passkey" && ownerSub.startsWith("pk_")) throw new HttpError(409, "mode_is_passkey", "This Courier's owner is a passkey identity; it cannot switch to Access.");
+  if (mode !== "passkey" && ownerSub.startsWith("pk_")) throw new HttpError(409, "mode_is_passkey", "This Ownsend's owner is a passkey identity; it cannot switch to Access.");
   if (mode !== "access") {
     const n = (await env.DB.prepare("SELECT count(*) AS n FROM passkeys WHERE owner_sub = ?1").bind(ownerSub).first<{ n: number }>())?.n ?? 0;
     if (!n) throw new HttpError(409, "passkey_required", "Register a passkey first; otherwise nobody could get in.");

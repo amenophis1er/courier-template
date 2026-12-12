@@ -123,7 +123,7 @@ describe("owner MCP server", () => {
     const lo = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, o.secret);
     expect(lo.body.result.tools.map((t: any) => t.name)).toEqual([...READ_TOOLS, ...OPERATE_TOOLS].map((t) => t.name));
     const init = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, r.secret);
-    expect(init.body.result.serverInfo.name).toBe("courier-owner");
+    expect(init.body.result.serverInfo.name).toBe("ownsend-owner");
     expect(init.body.result.instructions).toContain("read-only");
     // Read token on an operate tool: not a protocol error, a tool error the agent can relay.
     const denied = await call(r.secret, "pause_app", { id: appId, reason: "x" });
@@ -190,7 +190,7 @@ describe("OAuth for MCP clients", () => {
     expect((await post({ redirect_uris: ["https://ok.example/cb#frag"] })).body.error).toBe("invalid_redirect_uri");
     expect((await post({ redirect_uris: [] })).body.error).toBe("invalid_client_metadata");
     expect((await post({ redirect_uris: ["https://ok.example/cb"], token_endpoint_auth_method: "client_secret_basic" })).body.error).toBe("invalid_client_metadata");
-    expect((await post({ client_name: "Courier", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
+    expect((await post({ client_name: "Ownsend", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
     expect((await post({ client_name: "Coürier official", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
     const ok = await post({ client_name: "Claude Code (courier)​", redirect_uris: ["https://ok.example/cb", "http://localhost/cb"] });
     expect(ok.status).toBe(201); expect(ok.body.client_name).toBe("Claude Code (courier)"); expect(ok.body.token_endpoint_auth_method).toBe("none");

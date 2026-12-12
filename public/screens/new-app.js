@@ -44,7 +44,7 @@ async function stepDomainAndApp(ctx, flow) {
   const errSlot = html`<div class="hidden"></div>`;
   const renderList = () => {
     list.replaceChildren();
-    if (!domains.length) list.append(html`<div class="tbl-empty" style="padding: 16px 0"><span>No domain yet. Add one: Courier adds the DNS records, verifies them and confirms suppression handling, then brings you back here.</span><a class="btn btn-primary" href="${addHref}">Add a domain</a></div>`);
+    if (!domains.length) list.append(html`<div class="tbl-empty" style="padding: 16px 0"><span>No domain yet. Add one: Ownsend adds the DNS records, verifies them and confirms suppression handling, then brings you back here.</span><a class="btn btn-primary" href="${addHref}">Add a domain</a></div>`);
     for (const d of domains) {
       const row = html`<label class="radio" style="padding: 10px 0; border-top: 1px solid var(--c-border); justify-content: space-between"><span class="row"><input type="radio" name="domain" checked=${d.id === chosen} disabled=${!d.sendable}><span class="mono">${d.name}</span></span><span class="row">${chip("sending", d.sendable ? "verified" : "pending")}${d.sendable ? "" : html`<a class="btn btn-sm" href="/app/domains/${d.id}/add">Resume</a>`}</span></label>`;
       q(row, "input").addEventListener("change", () => { chosen = d.id; create.disabled = false; });
@@ -66,7 +66,7 @@ async function stepDomainAndApp(ctx, flow) {
     try {
       const { data } = await post("/api/apps", { name: n, grants: [d.id] });
       const local = n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "test";
-      await keyReveal({ title: `API key for ${data.app.name}`, label: `API key for ${data.app.name}`, secret: data.key, appName: data.app.name, warning: "This key is shown once. Courier stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: `${data.app.name} <${local}@${d.name}>`, to: ctx.whoami?.email || "you@example.com" } });
+      await keyReveal({ title: `API key for ${data.app.name}`, label: `API key for ${data.app.name}`, secret: data.key, appName: data.app.name, warning: "This key is shown once. Ownsend stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: `${data.app.name} <${local}@${d.name}>`, to: ctx.whoami?.email || "you@example.com" } });
       ctx.navigate(`/apps/new/${data.app.id}`);
     } catch (err) { mount(errSlot, errorBox(err)); errSlot.classList.remove("hidden"); create.disabled = false; create.removeAttribute("aria-busy"); create.textContent = "Create app and show its key"; }
   });

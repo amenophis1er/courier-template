@@ -40,6 +40,7 @@ const PATHS = {
   apps: '<path d="M8 1.75l5.75 3.1v6.3L8 14.25l-5.75-3.1v-6.3z"></path><path d="M2.25 4.85L8 8l5.75-3.15M8 8v6.25"></path>',
   domains: '<circle cx="8" cy="8" r="6.25"></circle><path d="M1.75 8h12.5M8 1.75c1.8 1.9 2.6 4 2.6 6.25S9.8 12.35 8 14.25C6.2 12.35 5.4 10.25 5.4 8S6.2 3.65 8 1.75z"></path>',
   suppressions: '<circle cx="8" cy="8" r="6.25"></circle><path d="M3.6 3.6l8.8 8.8"></path>',
+  templates: '<path d="M4 2.5h5.5L12 5v8.5H4z"></path><path d="M9.5 2.5V5H12M6 8h4M6 10.5h4"></path>',
   mail: '<rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"></rect><path d="M1.75 5l6.25 4.25L14.25 5"></path>',
   plus: '<path d="M8 3v10M3 8h10"></path>',
   user: '<circle cx="8" cy="5.5" r="2.75"></circle><path d="M2.75 14c.6-2.9 2.75-4.5 5.25-4.5s4.65 1.6 5.25 4.5"></path>',

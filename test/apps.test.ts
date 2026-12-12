@@ -22,7 +22,7 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     expect(key).toMatch(/^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
     const d = await dash("GET", `/api/apps/${app.id}`);
     expect(d.status).toBe(200);
-    expect(d.body.app).toMatchObject({ name: "shop", state: "active", default_from: "Shop <no-reply@a.example.com>", grants: 1, active_keys: 1 });
+    expect(d.body.app).toMatchObject({ name: "shop", state: "active", default_from: "Shop <no-reply@a.example.com>", grants: 1, active_keys: 1, body_retention: 1 });
     expect(d.body.grants.map((g: any) => g.name)).toEqual(["a.example.com"]);
     expect(d.body.keys).toHaveLength(1);
     expect(d.body.keys[0]).not.toHaveProperty("hash");

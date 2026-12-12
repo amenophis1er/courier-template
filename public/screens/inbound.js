@@ -24,7 +24,7 @@ export async function render(ctx) {
   const dl_ = i.download_href ? html`<a class="btn" href="${safeHref(i.download_href)}" download>${icon("download")}Download raw .eml</a>` : html`<button type="button" class="btn" disabled title="Not stored: this message was forwarded or dropped, so there is no raw copy.">${icon("download")}Download raw .eml</button>`;
   const head = html`<div class="page-head"><div class="col"><h1 class="page">${i.subject}</h1><span class="row" style="flex-wrap: wrap">${chip("inbound", i.state)}<a href="/app/domains/${i.domain.id}">${i.domain.name}</a><span class="meta tab">${relTime(i.received_at)} · ${absUtc(i.received_at)}</span></span></div><div class="page-actions">${dl_}${replay}</div></div>`;
   const ids = idStrip([
-    { label: "Courier id", id: i.id }, { label: "RFC Message-ID", id: i.rfc_message_id, keep: 8 },
+    { label: "Ownsend id", id: i.id }, { label: "RFC Message-ID", id: i.rfc_message_id, keep: 8 },
     { label: "Action", value: i.action.kind === "webhook" ? html`<span>Webhook to <a href="/app/apps/${i.action.app.id}">${i.action.app.name}</a></span>` : readable(i.action.kind) },
     { label: "Rule", value: i.rule ? html`<a href="/app/domains/${i.rule.domain_id}/rules">${i.rule.name}</a>` : html`<span class="meta">domain default</span>` },
   ]);
@@ -34,7 +34,7 @@ export async function render(ctx) {
     ${panel({ title: "Authentication", body: html`<div class="col" style="gap: 8px">${authRow("spf")}${authRow("dkim")}${authRow("dmarc")}<span class="help">${i.auth.source}</span></div>` })}
     ${panel({ title: "Outcome", body: html`<div class="col" style="gap: 8px">${chip("inbound", i.state)}<span>${i.outcome_detail}</span></div>` })}
   </div>`;
-  const body = i.body?.state === "retained" ? { ...i.body, headers: i.headers } : { ...(i.body ?? { state: "not_stored" }), headers: i.headers, download_href: i.download_href, reason: i.body?.reason ?? (i.state === "forwarded" ? "This message was forwarded, so Courier kept only its metadata." : undefined) };
+  const body = i.body?.state === "retained" ? { ...i.body, headers: i.headers } : { ...(i.body ?? { state: "not_stored" }), headers: i.headers, download_href: i.download_href, reason: i.body?.reason ?? (i.state === "forwarded" ? "This message was forwarded, so Ownsend kept only its metadata." : undefined) };
   const lower = html`<div class="two-col"><div class="col" style="gap: 6px"><span class="lbl">Headers</span>${foldedHeaders(i.headers)}</div><div class="col" style="gap: 6px"><span class="row-between"><span class="lbl">Body</span>${i.body?.stored_until ? html`<span class="meta">Stored with parsed content until ${absUtc(i.body.stored_until, { seconds: false }).slice(0, 10)}.</span>` : ""}</span>${viewer(body, { kind: "inbound", initial: i.body?.html ? "html" : "text" })}</div></div>`;
   const t = table({ dense: true, columns: [{ label: "Time" }, { label: "Event type" }, { label: "Event id", narrowHide: true }, { label: "State" }, { label: "Attempts", num: true }, { label: "Last status", narrowHide: true }, { label: "Next retry", narrowHide: true }, { label: "Endpoint snapshot", narrowHide: true }],
     toolbar: { title: "Webhook deliveries" }, empty: { text: i.action.kind === "webhook" ? "No delivery recorded yet." : "This message was not routed to a webhook." },

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { outbound } from "./outbound";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { randomBytes, sha256Hex, toBase64Url } from "./crypto";
@@ -46,9 +47,9 @@ export function redirectMatches(registered: string[], given: string): boolean {
   g.port = "";
   return registered.some((r) => { try { const u = new URL(r); if (u.protocol !== "http:") return false; u.port = ""; return u.href === g.href; } catch { return false; } });
 }
-/** A client's own name, cleaned: no control, format or line characters, spaces collapsed. "Courier" itself is reserved. */
+/** A client's own name, cleaned: no control, format or line characters, spaces collapsed. "Ownsend" (and the old name, Courier) are reserved. */
 export function cleanName(name: string): string { return name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60); }
-export function posesAsCourier(name: string): boolean { return /^courier/.test(name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")); }
+export function posesAsCourier(name: string): boolean { return /^(courier|ownsend|osend)/.test(name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")); }
 
 const resourceOk = (origin: string, resource: string) => resource === origin || resource === `${origin}/` || resource === `${origin}${RESOURCE_PATH}`;
 
@@ -58,21 +59,64 @@ export interface AuthorizeParams { response_type: string; client_id: string; red
 
 function parseAuthorize(raw: Record<string, unknown>): AuthorizeParams {
   const s = (k: string, max: number) => { const v = raw[k]; if (v === undefined || v === null || v === "") return undefined; if (typeof v !== "string" || v.length > max) throw new HttpError(400, "oauth_invalid_request", `${k} is not valid.`); return v; };
-  const p = { response_type: s("response_type", 20), client_id: s("client_id", 64), redirect_uri: s("redirect_uri", 2000), code_challenge: s("code_challenge", 128), code_challenge_method: s("code_challenge_method", 10), state: s("state", 2000), scope: s("scope", 200), resource: s("resource", 2000) };
+  const p = { response_type: s("response_type", 20), client_id: s("client_id", 2000), redirect_uri: s("redirect_uri", 2000), code_challenge: s("code_challenge", 128), code_challenge_method: s("code_challenge_method", 10), state: s("state", 2000), scope: s("scope", 200), resource: s("resource", 2000) };
   if (p.response_type !== "code" || !p.client_id || !p.redirect_uri || !p.code_challenge || !/^[A-Za-z0-9_-]{43,128}$/.test(p.code_challenge) || p.code_challenge_method !== "S256") {
     throw new HttpError(400, "oauth_invalid_request", "This connection request is incomplete or not supported (it must use PKCE with S256).");
   }
   return p as AuthorizeParams;
 }
 
+// ---------- Client ID Metadata Documents: the client_id is an https URL serving the client's metadata ----------
+
+const CIMD_MAX_BYTES = 16 * 1024;
+const CIMD_TIMEOUT_MS = 5000;
+/** A client_id that names its own metadata document: https, a host name (not an address), a path, nothing else. */
+export function isCimdId(id: string): boolean {
+  let u: URL; try { u = new URL(id); } catch { return false; }
+  if (u.protocol !== "https:" || u.username || u.password || u.hash || u.port || u.pathname === "/" || !u.pathname) return false;
+  const h = u.hostname;
+  // No addresses and no local names: the document must come from a public host (SSRF).
+  if (/^[\d.]+$/.test(h) || h.includes(":") || h.startsWith("[") || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || !h.includes(".")) return false;
+  return u.href === id;
+}
+/** Fetches and checks a client's metadata document, then records it as a client so codes and tokens can refer to it. */
+async function cimdClient(env: Env, id: string): Promise<{ client_id: string; name: string; redirect_uris: string }> {
+  const fail = (why: string) => new HttpError(400, "oauth_bad_client_metadata", `This app's metadata at ${new URL(id).host} could not be used: ${why}.`);
+  let res: Response;
+  try { res = await outbound.fetch(id, { headers: { accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(CIMD_TIMEOUT_MS) }); }
+  catch { throw fail("it did not answer"); }
+  if (res.status !== 200) throw fail(`it answered HTTP ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > CIMD_MAX_BYTES) throw fail("the document is too large");
+  const reader = res.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0;
+  if (reader) {
+    try { for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.byteLength; if (size > CIMD_MAX_BYTES) { await reader.cancel().catch(() => {}); throw fail("the document is too large"); } chunks.push(value); } }
+    catch (e) { if (e instanceof HttpError) throw e; throw fail("it stopped answering"); }
+  }
+  let doc: Record<string, unknown>;
+  try { const bytes = new Uint8Array(size); let o = 0; for (const ch of chunks) { bytes.set(ch, o); o += ch.byteLength; } doc = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw fail("it is not JSON"); }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw fail("it is not a JSON object");
+  if (doc.client_id !== id) throw fail("its client_id is not its own address");
+  const uris = doc.redirect_uris;
+  if (!Array.isArray(uris) || uris.length < 1 || uris.length > 10 || !uris.every((u) => typeof u === "string" && u.length <= 512 && redirectAllowed(u))) throw fail("redirect_uris must be 1 to 10 https or loopback URIs");
+  if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") throw fail("Ownsend accepts public clients only (token_endpoint_auth_method none)");
+  const name = cleanName(typeof doc.client_name === "string" ? doc.client_name : "");
+  if (!name) throw fail("client_name is missing");
+  if (posesAsCourier(name)) throw fail("that name is reserved");
+  const row = { client_id: id, name, redirect_uris: JSON.stringify(uris) };
+  await env.DB.prepare("INSERT INTO oauth_clients (client_id, name, redirect_uris, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (client_id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris").bind(id, name, row.redirect_uris, nowIso()).run();
+  return row;
+}
+
 /** Checks who asks and where the answer goes. A bad client or redirect is shown to the owner, never redirected to. */
 export async function checkRequest(env: Env, origin: string, raw: Record<string, unknown>) {
   const params = parseAuthorize(raw);
-  const client = await env.DB.prepare("SELECT client_id, name, redirect_uris FROM oauth_clients WHERE client_id = ?1").bind(params.client_id).first<{ client_id: string; name: string; redirect_uris: string }>();
-  if (!client) throw new HttpError(400, "oauth_unknown_client", "This app is not registered with Courier.");
+  // A metadata-document client is fetched afresh on each request, so a changed document (new redirect, new name) takes effect.
+  const cimd = isCimdId(params.client_id);
+  const client = cimd ? await cimdClient(env, params.client_id) : await env.DB.prepare("SELECT client_id, name, redirect_uris FROM oauth_clients WHERE client_id = ?1").bind(params.client_id).first<{ client_id: string; name: string; redirect_uris: string }>();
+  if (!client) throw new HttpError(400, "oauth_unknown_client", "This app is not registered with Ownsend.");
   if (!redirectMatches(JSON.parse(client.redirect_uris) as string[], params.redirect_uri)) throw new HttpError(400, "oauth_bad_redirect", "This app asked to send you somewhere it did not register.");
   if (params.resource && !resourceOk(origin, params.resource)) throw new HttpError(400, "oauth_bad_resource", "This request is for another service.");
-  return { params, client: { id: client.client_id, name: client.name, redirect_host: new URL(params.redirect_uri).host }, wants_operate: (params.scope ?? "").split(" ").includes(SCOPES.operate) };
+  return { params, client: { id: client.client_id, name: client.name, redirect_host: new URL(params.redirect_uri).host, ...(cimd ? { id_host: new URL(client.client_id).host } : {}) }, wants_operate: (params.scope ?? "").split(" ").includes(SCOPES.operate) };
 }
 
 /** The owner's answer: a one-time code for the client, or access_denied. Returns where to send the browser. */
@@ -113,9 +157,9 @@ for (const app of [oauthWellKnown, oauthEndpoints]) {
 
 oauthWellKnown.get("/oauth-authorization-server", (c) => {
   const o = originOf(c);
-  return c.json({ issuer: o, authorization_endpoint: `${o}/oauth/authorize`, token_endpoint: `${o}/oauth/token`, registration_endpoint: `${o}/oauth/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: [SCOPES.read, SCOPES.operate], authorization_response_iss_parameter_supported: true });
+  return c.json({ issuer: o, authorization_endpoint: `${o}/oauth/authorize`, token_endpoint: `${o}/oauth/token`, registration_endpoint: `${o}/oauth/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: [SCOPES.read, SCOPES.operate], authorization_response_iss_parameter_supported: true, client_id_metadata_document_supported: true });
 });
-const resourceMetadata = (c: { env: Env; req: { url: string }; json: (b: unknown) => Response }) => { const o = originOf(c); return c.json({ resource: `${o}${RESOURCE_PATH}`, authorization_servers: [o], scopes_supported: [SCOPES.read, SCOPES.operate], bearer_methods_supported: ["header"], resource_name: "Courier (owner)" }); };
+const resourceMetadata = (c: { env: Env; req: { url: string }; json: (b: unknown) => Response }) => { const o = originOf(c); return c.json({ resource: `${o}${RESOURCE_PATH}`, authorization_servers: [o], scopes_supported: [SCOPES.read, SCOPES.operate], bearer_methods_supported: ["header"], resource_name: "Ownsend (owner)" }); };
 oauthWellKnown.get("/oauth-protected-resource", resourceMetadata);
 oauthWellKnown.get(`/oauth-protected-resource${RESOURCE_PATH}`, resourceMetadata);
 

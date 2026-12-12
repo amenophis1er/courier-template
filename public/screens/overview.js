@@ -54,7 +54,7 @@ export async function render(ctx) {
 
 function rowsFor(t) {
   const a = t?.["24h"] ?? {}, b = t?.["30d"] ?? {};
-  const lg = (dir, extra = "") => `/app/log?direction=${dir}${extra}`;
+  const lg = (dir, extra = "") => `/app/log?direction=${dir}${extra}${dir === "out" ? "&sandbox=hide" : ""}`; // the totals leave sandbox emails out
   return [
     { label: "Attempts", a: a.attempts, b: b.attempts, hrefA: lg("out", "&range=24h"), hrefB: lg("out", "&range=30d") },
     { label: "Recipients charged", a: a.recipients_charged, b: b.recipients_charged, help: define("charged") },
@@ -66,7 +66,7 @@ function rowsFor(t) {
   ];
 }
 
-// Cloudflare exposes no quota, allowance or reputation for Email Sending: the panel shows what Courier can read (token,
+// Cloudflare exposes no quota, allowance or reputation for Email Sending: the panel shows what Ownsend can read (token,
 // domains, the suppression list) and the rates it counts itself against Cloudflare's published guidance.
 function accountBody(acc, onRefresh) {
   const kv = (label, value) => html`<div class="kv"><span class="meta">${label}</span><span class="v tab">${value}</span></div>`;
@@ -89,7 +89,7 @@ function accountBody(acc, onRefresh) {
       <div class="col" style="padding-top: 8px; gap: 4px">
         <span class="meta">Hard bounces ${pct(r.bounce_rate)} (${num(r.bounced_hard)} of ${num(r.recipients)} recipients in ${r.window_days} d) · guidance under ${pct(r.thresholds.bounce_rate, 0)}</span>
         <span class="meta">Complaints ${pct(r.complaint_rate)} (${num(r.complained)}) · guidance under ${pct(r.thresholds.complaint_rate, 1)}</span>
-        <span class="help">Counted by Courier over the last ${r.window_days} days, against Cloudflare's published guidance for a healthy sender. Cloudflare does not expose its own reputation score or a quota through the API.${judged ? "" : ` Under ${num(r.min_recipients)} recipients the rates are not judged.`}</span>
+        <span class="help">Counted by Ownsend over the last ${r.window_days} days, against Cloudflare's published guidance for a healthy sender. Cloudflare does not expose its own reputation score or a quota through the API.${judged ? "" : ` Under ${num(r.min_recipients)} recipients the rates are not judged.`}</span>
       </div></details>
   </div>`;
 }

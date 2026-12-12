@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Finish installing Courier</title>
+<title>Finish installing Ownsend</title>
 <link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
 <style>
   :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #16191d; --meta: #656d78; --accent: #2457d6; --good: #1f8a4c; --bad: #c43d3d; }
@@ -36,7 +36,7 @@
   button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
   button:hover, .btn-cf:hover { filter: brightness(1.08); }
   .btn-cf { display: inline-block; background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 14px; text-decoration: none; font-weight: 600; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
   .form { display: grid; gap: 10px; margin-top: 12px; max-width: 460px; }
   .form label { font-size: 13px; color: var(--meta); }
   .form input, .form select { font: inherit; width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
@@ -57,37 +57,39 @@
 </head>
 <body>
 <main>
-  <h1>Finish installing Courier</h1>
-  <p class="lead">The Worker is deployed. Protect the dashboard with Cloudflare Access (one token, or three steps) or with a passkey; after that this address opens Courier.</p>
-  <p class="lead" style="font-size: 14px">One Courier per Cloudflare account: it manages the account's suppression list, Email Routing rules and DNS. If this account already runs a Courier, stop here and deploy to a second account instead.</p>
+  <h1>Finish installing Ownsend</h1>
+  <p class="lead">The Worker is deployed. Choose how you sign in to the dashboard. After that, this address opens Ownsend.</p>
 
   <section class="step hidden" id="cf">
     <span class="n">✓</span>
     <h2>Finish with Cloudflare</h2>
     <div>
-      <p>The installer set this Courier up; only your passkey is missing. Sign in with Cloudflare once more and the installer brings you back here to create it, on <code class="hostc">…</code>.</p>
-      <p><a class="btn-cf" id="cfgo" href="#">Finish with Cloudflare</a></p>
-      <p class="meta">Or protect it another way below: a claim code you set on the Worker, or Cloudflare Access.</p>
+      <p>The installer set this Ownsend up. Only your passkey is missing.</p>
+      <p style="margin-top: 6px">Sign in with Cloudflare once more. The installer brings you back to <code class="hostc">…</code> to create it.</p>
+      <p style="margin-top: 14px"><a class="btn-cf" id="cfgo" href="#">Finish with Cloudflare</a></p>
+      <p class="meta" style="margin-top: 10px"><a href="#" id="otherway">Sign in another way instead</a></p>
     </div>
   </section>
 
-  <fieldset class="choice" id="choice">
-    <legend class="meta">How should the dashboard be protected?</legend>
-    <label><input type="radio" name="how" value="pk"><b>A passkey</b><span class="meta">Touch ID, Windows Hello, a security key or a password manager. Nothing to set up in Zero Trust.</span></label>
-    <label><input type="radio" name="how" value="access"><b>Cloudflare Access</b><span class="meta">Single sign-on, device rules and more users. Needs Zero Trust (free plan) and one token.</span></label>
+  <fieldset class="choice hidden" id="choice">
+    <legend class="meta">How do you want to sign in?</legend>
+    <label><input type="radio" name="how" value="pk"><b>A passkey</b><span class="meta">Touch ID, Windows Hello or your password manager. Nothing else to set up. Recommended.</span></label>
+    <label><input type="radio" name="how" value="access"><b>Cloudflare Access</b><span class="meta">Single sign-on for a team. Needs Zero Trust, whose free plan is enough.</span></label>
   </fieldset>
 
   <div id="opt-access" class="hidden">
   <section class="step auto" id="auto">
     <span class="n">★</span>
-    <h2>Let Courier set it up</h2>
+    <h2>Let Ownsend set it up</h2>
     <div>
-      <p>Paste a Cloudflare API token once and Courier creates the Access application for <code class="hostc">…</code> (open this page on the address you will use for Courier), allows your email, and sets the two secrets itself. The token is used for those calls and dropped; it is never stored.</p>
-      <p style="margin-top: 8px"><a id="tokenlink" href="#" target="_blank" rel="noopener">Create the token on Cloudflare</a> <span class="meta">(pre-filled: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit, for the account this Worker is in; pick an expiry of a day)</span></p>
+      <p>Paste a Cloudflare API token once. Ownsend creates the Access application for <code class="hostc">…</code>, allows your email and sets the two secrets itself.</p>
+      <p class="meta" style="margin-top: 6px">Open this page on the address you will use for Ownsend. The token is used for these calls, then dropped. It is never stored.</p>
+      <p style="margin-top: 8px"><a id="tokenlink" href="#" target="_blank" rel="noopener">Create the token on Cloudflare</a></p>
+      <p class="meta">The form comes pre-filled with the three permissions it needs. Choose this Worker's account and an expiry of one day.</p>
       <form id="form" class="form" autocomplete="off">
         <label>Your email<br><input id="email" type="email" required placeholder="you@example.com" autocomplete="email"></label>
         <label>API token<br><input id="token" type="password" required minlength="20" autocomplete="off" spellcheck="false"></label>
-        <label id="acctrow" class="hidden">Account (this token reaches several)<br><select id="account"><option value="">Choose…</option></select></label>
+        <label id="acctrow" class="hidden">Account. This token reaches several.<br><select id="account"><option value="">Choose…</option></select></label>
         <button type="submit" id="go" style="margin-top: 6px">Set up Access</button>
       </form>
       <p class="meta" id="result" style="margin-top: 10px"></p>
@@ -103,12 +105,12 @@
     <div>
       <p>In <a href="https://one.dash.cloudflare.com/" target="_blank" rel="noopener">Zero Trust</a> go to Access → Applications → Add an application → Self-hosted, and enter:</p>
       <div class="kv">
-        <span>Application name</span><span>Courier</span>
+        <span>Application name</span><span>Ownsend</span>
         <span>Domain</span><span><code id="host">…</code> with path <code>app</code></span>
         <span>Second domain</span><span><code id="host2">…</code> with path <code>app/*</code></span>
         <span>Policy</span><span>Allow, with a rule for your own email address</span>
       </div>
-      <p class="meta">Only <code>/app</code> is protected. The API (<code>/api/*</code>) stays open to your apps' keys, and the first person to sign in becomes the owner. If Zero Trust is new to the account, pick any team name on its free plan first. If you later put Courier on a custom domain, add that hostname (with the same two paths) to this application.</p>
+      <p class="meta">Only <code>/app</code> is protected. The API (<code>/api/*</code>) stays open to your apps' keys, and the first person to sign in becomes the owner. If Zero Trust is new to the account, pick any team name on its free plan first. If you later put Ownsend on a custom domain, add that hostname (with the same two paths) to this application.</p>
     </div>
   </section>
 
@@ -143,16 +145,17 @@
     <span class="n">⚿</span>
     <h2>Protect it with a passkey</h2>
     <div>
-      <p>No Access application: you sign in to <code class="hostc">…</code> with a passkey (Touch ID, Windows Hello, a security key, a password manager). To prove you control this Worker, set its variable <code>CLAIM_CODE</code> to the code Courier shows you, then register. <span class="meta">Access brings single sign-on, device rules and extra users without code; a passkey brings nothing to manage. Both can be layered later from Settings.</span></p>
+      <p>You sign in to <code class="hostc">…</code> with a passkey. To prove this Worker is yours, you set one variable on it, then create the passkey.</p>
+      <p class="meta" style="margin-top: 6px">You can add Cloudflare Access later from Settings.</p>
       <form id="pkform" class="form" autocomplete="off">
-        <label>Your email <span class="meta">(where alerts go)</span><br><input id="pkemail" type="email" required placeholder="you@example.com" autocomplete="email"></label>
+        <label>Your email. Alerts go there.<br><input id="pkemail" type="email" required placeholder="you@example.com" autocomplete="email"></label>
         <button type="button" id="getcode" style="margin-top: 6px">Get a claim code</button>
         <div id="codebox" class="hidden">
           <div class="code" id="code" style="font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all">…</div>
           <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 14px">
-            <li>Cloudflare dashboard → Workers &amp; Pages → <b class="wname">courier</b> → Settings → Variables and Secrets</li>
-            <li>Add a variable named <code>CLAIM_CODE</code> with that code as its value, then <b>Deploy</b></li>
-            <li>Return here and press the button. <span class="meta">The code is for this browser and lasts an hour.</span></li>
+            <li>Open <a id="varslink" href="#" target="_blank" rel="noopener"><b class="wname">courier</b> › Settings › Variables and Secrets</a> on Cloudflare.</li>
+            <li>Add a variable named <code>CLAIM_CODE</code> with this code as its value. Press <b>Deploy</b>.</li>
+            <li>Come back and press the button. The code works in this browser for an hour.</li>
           </ol>
           <label style="margin-top: 10px">Name for this passkey<br><input id="pkname" placeholder="This laptop" maxlength="60"></label>
           <button type="submit" id="pkgo" style="margin-top: 8px">I set CLAIM_CODE: create my passkey</button>
@@ -164,17 +167,18 @@
   </section>
   </div>
 
-  <section class="step" id="pf">
+  <section class="step hidden" id="pf">
     <span class="n">✓</span>
     <h2>Everything else the Worker needs</h2>
     <div>
-      <p class="meta">Checked live. Anything missing here comes with the command that repairs it.</p>
+      <p class="meta">Something the Worker needs is missing. Each line marked ✗ comes with the command that repairs it.</p>
       <div class="checks" id="checks"></div>
     </div>
   </section>
 
-  <button type="button" id="again" class="hidden">I set the secrets, open Courier</button>
+  <button type="button" id="again" class="hidden">I set the secrets, open Ownsend</button>
   <p class="meta" id="note" style="margin-top: 10px"></p>
+  <p class="meta" style="margin-top: 28px">One Ownsend per Cloudflare account: it manages the account's suppressions, Email Routing and DNS. If this account already runs one, deploy to another account.</p>
 </main>
 <script>
   const el = (id) => document.getElementById(id);
@@ -187,6 +191,7 @@
     if (how) sessionStorage.setItem("courier-install-how", how);
   }
   for (const r of document.querySelectorAll('input[name="how"]')) r.addEventListener("change", () => choose(r.value));
+  el("otherway").addEventListener("click", (ev) => { ev.preventDefault(); el("choice").classList.remove("hidden"); el("choice").querySelector("input").focus(); });
   choose(sessionStorage.getItem("courier-install-how") || "");
   // Three answers are possible from /app/install.json: JSON with checks (secrets not set yet: stay here), JSON
   // access_required (secrets set, Access not in front yet), or a redirect to the Access login / a network error
@@ -206,24 +211,32 @@
     if (st.kind === "protected") { location.replace("/app/"); return; }
     if (st.kind === "secrets_only") { choose("access"); el("auto").classList.add("hidden"); el("byhand").open = true; el("note").textContent = "The secrets are set, but Cloudflare Access is not in front of /app yet. Finish step 1, then reload."; return; }
     const d = st.d;
+    el("choice").classList.remove("hidden"); // hidden until now: an installer-made Ownsend shows one button first
     el("host").textContent = d.host; el("host2").textContent = d.host; el("wname").textContent = d.worker_name;
     for (const h of document.querySelectorAll(".hostc")) h.textContent = d.host;
     // Made by the OAuth installer: finishing goes through it (a fresh passkey link), not through a Worker variable.
-    if (d.installer && d.finish_url) { el("cf").classList.remove("hidden"); el("cfgo").href = d.finish_url; }
+    // The other ways stay behind a link, so a newcomer sees one button.
+    if (d.installer && d.finish_url) {
+      el("cf").classList.remove("hidden"); el("cfgo").href = d.finish_url;
+      if (!sessionStorage.getItem("courier-install-how")) { el("choice").classList.add("hidden"); el("opt-access").classList.add("hidden"); el("opt-pk").classList.add("hidden"); }
+    }
+    el("varslink").href = `https://dash.cloudflare.com/?to=/:account/workers/services/view/${encodeURIComponent(d.worker_name)}/production/settings`;
     el("tokenlink").href = tokenFormUrl(d.host);
     const box = el("checks"); box.replaceChildren();
+    // The checklist shows only when something fails.
+    el("pf").classList.toggle("hidden", d.checks.every((c) => c.ok));
     for (const c of d.checks) {
       const row = document.createElement("div"); row.className = c.ok ? "ok" : "no";
-      row.innerHTML = `<span class="g">${c.ok ? "✓" : "✗"}</span><span>${c.item}${c.detail ? ` <span class="meta">(${c.detail})</span>` : ""}${c.repair ? `<div class="repair"><code>${c.repair.replace(/</g, "&lt;")}</code></div>` : ""}</span>`;
+      row.innerHTML = `<span class="g">${c.ok ? "✓" : "✗"}</span><span>${c.item}${c.detail ? ` <span class="meta">· ${c.detail}</span>` : ""}${c.repair ? `<div class="repair"><code>${c.repair.replace(/</g, "&lt;")}</code></div>` : ""}</span>`;
       box.append(row);
     }
-    el("note").textContent = `Courier ${d.version}`;
+    el("note").textContent = `Ownsend ${d.version}`;
   }
   // The same permission list as src/install.ts INSTALL_TOKEN_PERMISSIONS (short keys from Cloudflare's token-template reference).
   const INSTALL_TOKEN_PERMISSIONS = [["access", "edit"], ["access_acct", "read"], ["workers_scripts", "edit"]];
   function tokenFormUrl(host) {
     const keys = JSON.stringify(INSTALL_TOKEN_PERMISSIONS.map(([key, type]) => ({ key, type })));
-    return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=*&zoneId=all&name=${encodeURIComponent(`Courier install (${host})`)}`;
+    return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=*&zoneId=all&name=${encodeURIComponent(`Ownsend install (${host})`)}`;
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   function showKnown(f) {
@@ -277,7 +290,7 @@
   const out = (msg, cls = "meta") => { const o = el("pkresult"); o.className = cls; o.textContent = msg; };
   for (const w of document.querySelectorAll(".wname")) w.textContent = el("wname").textContent;
   if (!supported()) out("This browser does not support passkeys; use Access, or open this page in a current Chrome, Safari, Firefox or Edge.", "meta err");
-  const emailOk = () => { const v = el("pkemail").value.trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { out("Enter your email first: it is where Courier sends alerts.", "meta err"); el("pkemail").focus(); return null; } return v; };
+  const emailOk = () => { const v = el("pkemail").value.trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { out("Enter your email first: it is where Ownsend sends alerts.", "meta err"); el("pkemail").focus(); return null; } return v; };
   el("getcode").addEventListener("click", async () => {
     if (!emailOk()) return; out("");
     el("getcode").disabled = true;
@@ -291,7 +304,7 @@
       await claim(typed);
       out("Code accepted. Your browser now asks you to create the passkey…");
       const r = await registerPasskey({ name: el("pkname").value.trim() || "First passkey", email });
-      out(`Done: this Courier is yours, signed in with ${r.name}. Opening the dashboard…`, "meta good");
+      out(`Done: this Ownsend is yours, signed in with ${r.name}. Opening the dashboard…`, "meta good");
       location.href = "/app/";
     } catch (e) { out(e.message, "meta err"); el("pkgo").disabled = false; el("typedgo").disabled = false; }
   }

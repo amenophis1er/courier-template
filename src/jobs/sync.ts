@@ -1,9 +1,9 @@
 import type { Env } from "../env";
 import { cfCall, CfError } from "../cf";
-import { nowIso } from "../ids";
+import { nowIso, plusMs } from "../ids";
 import type { Lease } from "./scheduled";
 import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
-import { openAlert, resolveAlert } from "../alerts";
+import { openAlert, resolveAlert, type AlertKind } from "../alerts";
 import { findDatabase, storedPermissions } from "../setup";
 import { DB_ALERT_BYTES } from "../overview";
 import { syncSuppressions } from "../suppressions";
@@ -126,6 +126,11 @@ export async function sync(env: Env, lease?: Lease): Promise<SyncReport> {
     const b = await bounceRateAlerts(env, now);
     report.alerts_opened += b.opened; report.alerts_resolved += b.resolved;
   } catch (e) { report.errors.push(`bounce rate: ${e instanceof Error ? e.message : String(e)}`); }
+  // complaint rate, failing app webhooks, apps near their daily budget, old keys still used as their grace ends.
+  for (const [name, run] of [["complaint rate", complaintRateAlerts], ["webhooks", webhookFailingAlerts], ["budgets", budgetAlerts], ["key grace", keyGraceAlerts]] as const) {
+    try { const c = await run(env, now); report.alerts_opened += c.opened; report.alerts_resolved += c.resolved; }
+    catch (e) { report.errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`); }
+  }
 
   if (tokenFailed) {
     report.token_ok = false;
@@ -149,11 +154,11 @@ export async function bounceRateAlerts(env: Env, now = nowIso()): Promise<{ open
   const rows = await env.DB.prepare(
     `SELECT 'app:' || a.app_id AS scope, p.name AS name, COUNT(*) AS recipients, SUM(CASE WHEN r.status IN ${BOUNCED} THEN 1 ELSE 0 END) AS bounced
        FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id
-       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' GROUP BY a.app_id
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' AND a.canceled_at IS NULL AND a.sandbox = 0 GROUP BY a.app_id
      UNION ALL
      SELECT 'domain:' || a.domain_id, d.name, COUNT(*), SUM(CASE WHEN r.status IN ${BOUNCED} THEN 1 ELSE 0 END)
        FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id JOIN domains d ON d.id = a.domain_id
-       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' GROUP BY a.domain_id`,
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' AND a.canceled_at IS NULL AND a.sandbox = 0 GROUP BY a.domain_id`,
   ).bind(since).all<BounceRow>();
   const over = new Set<string>();
   let opened = 0; let resolved = 0;
@@ -167,6 +172,71 @@ export async function bounceRateAlerts(env: Env, now = nowIso()): Promise<{ open
   const open = await env.DB.prepare("SELECT scope FROM alerts WHERE kind = 'bounce_rate' AND state = 'open'").all<{ scope: string }>();
   for (const o of open.results) if (!over.has(o.scope) && (await resolveAlert(env, "bounce_rate", o.scope))) resolved++;
   return { opened, resolved };
+}
+
+/** Opens `kind` for every scope in `over` (with its detail), resolves the open ones that are not over any more. */
+async function keepAlerts(env: Env, kind: AlertKind, over: Map<string, unknown>): Promise<{ opened: number; resolved: number }> {
+  let opened = 0; let resolved = 0;
+  for (const [scope, detail] of over) if (await openAlert(env, kind, scope, detail)) opened++;
+  const open = await env.DB.prepare("SELECT scope FROM alerts WHERE kind = ?1 AND state = 'open'").bind(kind).all<{ scope: string }>();
+  for (const o of open.results) if (!over.has(o.scope) && (await resolveAlert(env, kind, o.scope))) resolved++;
+  return { opened, resolved };
+}
+
+/**
+ * Complaint rate per app and per domain over 24 hours (complaints arrive late, so an hour would see none), judged above the
+ * bounce alert's minimum of recipients. Cloudflare and the mailbox providers ask for under 0.3 %, the default threshold.
+ */
+export async function complaintRateAlerts(env: Env, now = nowIso()): Promise<{ opened: number; resolved: number }> {
+  const s = (await env.DB.prepare("SELECT alert_complaint_rate_pct, alert_bounce_min_recipients FROM settings WHERE id = 1").first<{ alert_complaint_rate_pct: number; alert_bounce_min_recipients: number }>()) ?? { alert_complaint_rate_pct: 0.3, alert_bounce_min_recipients: 20 };
+  const since = new Date(Date.parse(now) - 24 * 3_600_000).toISOString();
+  const rows = await env.DB.prepare(
+    `SELECT 'app:' || a.app_id AS scope, p.name AS name, COUNT(*) AS recipients, SUM(CASE WHEN r.status = 'complained' THEN 1 ELSE 0 END) AS complained
+       FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' AND a.canceled_at IS NULL AND a.sandbox = 0 GROUP BY a.app_id
+     UNION ALL
+     SELECT 'domain:' || a.domain_id, d.name, COUNT(*), SUM(CASE WHEN r.status = 'complained' THEN 1 ELSE 0 END)
+       FROM attempts a INDEXED BY attempts_created JOIN recipients r ON r.attempt_id = a.id JOIN apps p ON p.id = a.app_id JOIN domains d ON d.id = a.domain_id
+       WHERE a.created_at >= ?1 AND p.is_system = 0 AND r.status <> 'suppressed' AND a.canceled_at IS NULL AND a.sandbox = 0 GROUP BY a.domain_id`,
+  ).bind(since).all<{ scope: string; name: string; recipients: number; complained: number }>();
+  const over = new Map<string, unknown>();
+  for (const r of rows.results) {
+    if (r.recipients < s.alert_bounce_min_recipients || !r.complained) continue;
+    if (r.complained * 100 < s.alert_complaint_rate_pct * r.recipients) continue;
+    over.set(r.scope, { name: r.name, rate_pct: Math.round((r.complained * 1000) / r.recipients) / 10, complained: r.complained, recipients: r.recipients, threshold_pct: s.alert_complaint_rate_pct, window: "24h" });
+  }
+  return keepAlerts(env, "complaint_rate", over);
+}
+
+/** An app whose webhook is failing (a delivery retrying or given up, spec §3.7): open until the endpoint answers again. */
+export async function webhookFailingAlerts(env: Env, now = nowIso()): Promise<{ opened: number; resolved: number }> {
+  const since = new Date(Date.parse(now) - 24 * 3_600_000).toISOString();
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.name,
+            (SELECT count(*) FROM deliveries d WHERE d.app_id = p.id AND d.state = 'dead' AND d.dead_at >= ?1) AS dead,
+            (SELECT d.last_error FROM deliveries d WHERE d.app_id = p.id AND d.last_error IS NOT NULL ORDER BY d.updated_at DESC LIMIT 1) AS last_error
+       FROM apps p WHERE p.webhook_state = 'failing' AND p.webhook_url IS NOT NULL AND p.archived_at IS NULL AND p.is_system = 0`,
+  ).bind(since).all<{ id: string; name: string; dead: number; last_error: string | null }>();
+  return keepAlerts(env, "webhook_failing", new Map(rows.results.map((r) => [`app:${r.id}`, { name: r.name, dead: r.dead, last_error: r.last_error }])));
+}
+
+/** An app that has used `alert_quota_pct` of today's daily budget; it resolves on its own the next day (UTC). */
+export async function budgetAlerts(env: Env, now = nowIso()): Promise<{ opened: number; resolved: number }> {
+  const pct = (await env.DB.prepare("SELECT alert_quota_pct FROM settings WHERE id = 1").first<number>("alert_quota_pct")) ?? 80;
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.name, b.used, b.limit_recipients FROM budgets b JOIN apps p ON p.id = b.app_id
+      WHERE b.day = ?1 AND p.is_system = 0 AND p.archived_at IS NULL AND b.limit_recipients > 0 AND b.used * 100 >= ?2 * b.limit_recipients`,
+  ).bind(now.slice(0, 10), pct).all<{ id: string; name: string; used: number; limit_recipients: number }>();
+  return keepAlerts(env, "budget_near", new Map(rows.results.map((r) => [`app:${r.id}`, { name: r.name, used: r.used, limit: r.limit_recipients, pct: Math.round((r.used * 100) / r.limit_recipients), threshold_pct: pct, day: now.slice(0, 10) }])));
+}
+
+/** A rotated key used since its rotation and in the last 24 hours, whose grace ends within 24 hours: the app has not switched yet. */
+export async function keyGraceAlerts(env: Env, now = nowIso()): Promise<{ opened: number; resolved: number }> {
+  const rows = await env.DB.prepare(
+    `SELECT k.id, k.prefix, k.grace_until, k.last_used_at, p.id AS app_id, p.name FROM keys k JOIN apps p ON p.id = k.app_id
+      WHERE k.state = 'grace' AND k.grace_until > ?1 AND k.grace_until <= ?2 AND k.last_used_at >= ?3 AND k.last_used_at > coalesce(k.rotated_at, k.updated_at) AND p.archived_at IS NULL`,
+  ).bind(now, plusMs(now, 24 * 3_600_000), plusMs(now, -24 * 3_600_000)).all<{ id: string; prefix: string; grace_until: string; last_used_at: string; app_id: string; name: string }>();
+  return keepAlerts(env, "key_grace", new Map(rows.results.map((r) => [`key:${r.id}`, { app: r.name, app_id: r.app_id, prefix: r.prefix, grace_until: r.grace_until, last_used_at: r.last_used_at }])));
 }
 
 /**

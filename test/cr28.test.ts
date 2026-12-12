@@ -76,7 +76,7 @@ describe("the send", () => {
     expect(r.status).toBe(200);
     expect(calls).toHaveLength(1);
     expect(calls[0].body.from).toEqual({ address: "billing@a.example.com", name: "Billing" });
-    expect(calls[0].body.subject).toBe("Courier test message from Billing");
+    expect(calls[0].body.subject).toBe("Ownsend test message from Billing");
     expect(calls[0].body.text).toContain("sent by the app Billing with its key");
     const t = r.body.test;
     expect(t.to).toBe("me@example.org"); expect(t.idempotency_key).toMatch(/^app-test-[0-9a-f]{24}-0$/); expect(t.lock_until).toBeTruthy();

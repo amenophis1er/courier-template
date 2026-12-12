@@ -7,7 +7,7 @@ export class AuthError extends Error { constructor(status, name, message) { supe
 export async function call(path, body, method = "POST") {
   let r;
   try { r = await fetch(`/app${path}`, { method, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}), credentials: "same-origin" }); }
-  catch { throw new AuthError(0, "network", "Could not reach Courier. Check the connection and try again."); }
+  catch { throw new AuthError(0, "network", "Could not reach Ownsend. Check the connection and try again."); }
   const text = await r.text(); let d = null;
   try { d = text ? JSON.parse(text) : null; } catch { d = null; }
   if (!r.ok) throw new AuthError(r.status, d?.name, d?.message || `Request failed (${r.status}).`);
@@ -36,7 +36,7 @@ function ceremonyError(e) {
   if (e instanceof AuthError) return e;
   const n = e?.name ?? "";
   if (n === "NotAllowedError") return new AuthError(0, "cancelled", "The passkey prompt was cancelled or timed out.");
-  if (n === "InvalidStateError") return new AuthError(0, "already_registered", "This authenticator already holds a passkey for this Courier.");
+  if (n === "InvalidStateError") return new AuthError(0, "already_registered", "This authenticator already holds a passkey for this Ownsend.");
   if (n === "SecurityError") return new AuthError(0, "origin", "This address cannot register passkeys (the page and the Worker's host differ).");
   return new AuthError(0, n || "webauthn", e?.message || "The passkey ceremony failed.");
 }
@@ -55,7 +55,7 @@ export async function registerPasskey({ name, email } = {}) {
 export async function loginPasskey() {
   if (!supported()) throw new AuthError(0, "unsupported", "This browser does not support passkeys.");
   const { options, registered_here } = await call("/auth/login/options");
-  if (!registered_here) throw new AuthError(0, "none_here", "No passkey is registered for this address. If you moved Courier to a new domain or lost your devices, use recovery below.");
+  if (!registered_here) throw new AuthError(0, "none_here", "No passkey is registered for this address. If you moved Ownsend to a new domain or lost your devices, use recovery below.");
   let cred;
   try { cred = await navigator.credentials.get({ publicKey: requestOptions(options) }); } catch (e) { throw ceremonyError(e); }
   if (!cred) throw new AuthError(0, "cancelled", "No passkey was used.");

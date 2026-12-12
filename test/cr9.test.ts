@@ -245,7 +245,7 @@ describe("suppressions: API", () => {
     expect(r.status).toBe(201);
     expect(r.body.suppression).toEqual({ id: expect.stringMatching(/^sup\d+$/), address: "former.customer@example.net", scope: "account", reason: "manual", source: "owner", expires_at: null, last_hit: null, synced_at: expect.stringMatching(ISO), read_only: false });
     const post = cf.calls.find((c) => c.method === "POST" && c.path.endsWith("/email/sending/suppressions"));
-    expect(post?.body).toEqual({ email: "former.customer@example.net", scope: { type: "account" }, note: "added in Courier" });
+    expect(post?.body).toEqual({ email: "former.customer@example.net", scope: { type: "account" }, note: "added in Ownsend" });
     expect(await audit("suppression.add")).toMatchObject([{ actor: OWNER.sub, target: "former.customer@example.net", detail_json: expect.stringContaining('"scope":"account"') }]);
     expect(await sups()).toMatchObject([{ address_norm: "former.customer@example.net", scope: "account", reason: "manual", source: "owner", read_only: 0, cf_id: r.body.suppression.id }]);
     // Duplicate: from the cache, without a Cloudflare call.
@@ -258,7 +258,7 @@ describe("suppressions: API", () => {
       const b = await dash("POST", "/api/suppressions", { address: bad });
       expect([b.status, b.body.name]).toEqual([422, "validation_error"]);
     }
-    // Courier's probe pattern is not the owner's to add.
+    // Ownsend's probe pattern is not the owner's to add.
     expect((await dash("POST", "/api/suppressions", { address: "suppressed-probe@a.example.com" })).status).toBe(422);
     // Cloudflare refuses: 502 provider_error, nothing cached, no audit.
     cf.fail(/\/email\/sending\/suppressions$/, 500, 1, "down", 1, "POST");
@@ -521,7 +521,7 @@ describe("alert notices", () => {
     expect(r).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     const mails = sentMails();
     expect(mails).toHaveLength(1);
-    expect(mails[0]).toMatchObject({ from: { address: "courier@a.example.com", name: "Courier" }, to: [{ address: "alerts@example.net" }], subject: "[Courier] a.example.com: adding it stopped at “Verify DNS”: DNS not ready" });
+    expect(mails[0]).toMatchObject({ from: { address: "courier@a.example.com", name: "Ownsend" }, to: [{ address: "alerts@example.net" }], subject: "[Ownsend] a.example.com: adding it stopped at “Verify DNS”: DNS not ready" });
     expect(mails[0].text).toContain("https://courier.example.com/app/domains/dom_a");
     expect(mails[0].text).toContain("Kind: domain_failed");
     const [al] = await alertRows();
@@ -546,7 +546,7 @@ describe("alert notices", () => {
     await resolveAlert(E, "domain_failed", "dom_a");
     r = await sendAlertNotices(E);
     expect(r).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
-    expect(sentMails()[1]).toMatchObject({ subject: expect.stringMatching(/^\[Courier\] Resolved: a\.example\.com/) });
+    expect(sentMails()[1]).toMatchObject({ subject: expect.stringMatching(/^\[Ownsend\] Resolved: a\.example\.com/) });
     expect(sentMails()[1].text).toContain("Resolved:");
     expect((await alertRows())[0].recovery_notified_at).toMatch(ISO);
     expect(await sendAlertNotices(E)).toEqual({ sent: 0, held: 0, skipped: 0, errors: [] });
@@ -578,7 +578,7 @@ describe("alert notices", () => {
     let r = await sendAlertNotices(E);
     expect(r).toMatchObject({ sent: 2, held: 1 });
     expect(sentMails()).toHaveLength(4);
-    expect(sentMails().map((m) => m.subject).slice(2).sort()).toEqual(["[Courier] a.example.com: forwarding failed: z", "[Courier] b.example.com: no delivery events from Cloudflare since the send at y"]);
+    expect(sentMails().map((m) => m.subject).slice(2).sort()).toEqual(["[Ownsend] a.example.com: forwarding failed: z", "[Ownsend] b.example.com: no delivery events from Cloudflare since the send at y"]);
     await resolveAlert(E, "forward_failed", "dom_a"); await sendAlertNotices(E);
     const rows = await alertRows();
     const held = rows.find((x) => x.scope === "dom_a" && x.state === "open");
@@ -622,7 +622,7 @@ describe("alert notices", () => {
     r = await sendAlertNotices(E, undefined, "2026-12-06T11");
     expect(r).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     expect(sentMails()[0].to).toEqual([{ address: OWNER.email }]);
-    expect(sentMails()[0].subject).toBe("[Courier] Cloudflare refused the API token: 403");
+    expect(sentMails()[0].subject).toBe("[Ownsend] Cloudflare refused the API token: 403");
     // Opened and resolved between two runs: no mail at all.
     await openAlert(E, "db_size", "db", { size: "7.1 GB" }); await resolveAlert(E, "db_size", "db");
     expect(await sendAlertNotices(E)).toEqual({ sent: 0, held: 0, skipped: 1, errors: [] });
@@ -638,7 +638,7 @@ describe("alert notices", () => {
     // A detail with line breaks and control characters still makes a one-line subject.
     await openAlert(E, "forward_failed", "dom_a", { domain: "a.example.com", error: "line one\r\nline two\u0007" });
     expect(await sendAlertNotices(E)).toMatchObject({ sent: 1 });
-    expect(sentMails().at(-1).subject).toBe("[Courier] a.example.com: forwarding failed: line one line two");
+    expect(sentMails().at(-1).subject).toBe("[Ownsend] a.example.com: forwarding failed: line one line two");
     // The lease's cut-off stops the loop before any send.
     await openAlert(E, "db_size", "db-lease", { size: "x" });
     expect(await sendAlertNotices(E, undefined, undefined, Date.now() - 1)).toEqual({ sent: 0, held: 0, skipped: 0, errors: [] });

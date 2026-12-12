@@ -58,7 +58,7 @@ describe("MCP transport", () => {
 
   it("initialize negotiates a known protocol version, names the app, and lists only tools; notifications are 202; bad JSON-RPC is refused", async () => {
     let r = await rpc({ jsonrpc: "2.0", id: "a", method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
-    expect(r.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "courier", title: "Courier (shop)" } });
+    expect(r.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "ownsend", title: "Ownsend (shop)" } });
     expect(r.body.result.instructions).toContain('"shop"');
     r = await rpc({ jsonrpc: "2.0", id: "b", method: "initialize", params: { protocolVersion: "1999-01-01" } });
     expect(r.body.result.protocolVersion).toBe(PROTOCOL_VERSIONS[0]);
@@ -76,7 +76,7 @@ describe("MCP transport", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 2, method: "resources/list" })).body).toMatchObject({ id: 2, error: { code: -32601 } });
     expect((await call("nope")).body).toMatchObject({ id: 7, error: { code: -32602 } });
     const list = await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list" });
-    expect(list.body.result.tools.map((t: any) => t.name)).toEqual(["send_email", "get_email", "list_emails", "reschedule_email", "cancel_email", "get_inbound", "list_inbound"]);
+    expect(list.body.result.tools.map((t: any) => t.name)).toEqual(["send_email", "list_templates", "get_email", "list_emails", "reschedule_email", "cancel_email", "get_inbound", "list_inbound"]);
     expect(list.body.result.tools).toEqual(TOOLS);
     for (const t of list.body.result.tools) { expect(t.inputSchema.type).toBe("object"); expect(t.description.length).toBeGreaterThan(40); }
   });

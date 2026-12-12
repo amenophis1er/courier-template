@@ -19,8 +19,8 @@ const recipients = (id: string) => E.DB.prepare("SELECT * FROM recipients WHERE 
 const rejections = () => E.DB.prepare("SELECT * FROM rejections").all<any>().then((r) => r.results);
 
 describe("POST /api/emails: happy paths (spec §3.4, §3.5, §5.1)", () => {
-  it("sends through the account-scoped REST API with the stored token and Courier headers; 200 {id}", async () => {
-    const { app, key } = await appWithKey();
+  it("sends through the account-scoped REST API with the stored token and Ownsend headers; 200 {id}", async () => {
+    const { app, key } = await appWithKey({ patch: { body_retention: false } });
     const r = await call(key, msg({ cc: "Bob <bob@example.org>", bcc: ["c@example.org"], reply_to: "help@a.example.com", headers: { "X-Case": "7", "In-Reply-To": "<x@y>" }, tags: [{ name: "k", value: "v" }] }));
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ id: expect.stringMatching(/^em_/), message_id: expect.any(String) });

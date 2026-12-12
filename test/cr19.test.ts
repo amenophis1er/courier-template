@@ -68,7 +68,7 @@ describe("set up Access for me", () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, host: HOST, account_id: ACCT, team_domain: "https://acme.cloudflareaccess.com", app_id: "app_1", reused_app: false, email: "owner@example.com" });
     const create = log.find((l) => l.method === "POST" && l.path.endsWith("/access/apps"))!.body;
-    expect(create).toMatchObject({ name: "Courier", type: "self_hosted", domain: `${HOST}/app`, self_hosted_domains: [`${HOST}/app`, `${HOST}/app/*`], session_duration: "24h", app_launcher_visible: false });
+    expect(create).toMatchObject({ name: "Ownsend", type: "self_hosted", domain: `${HOST}/app`, self_hosted_domains: [`${HOST}/app`, `${HOST}/app/*`], session_duration: "24h", app_launcher_visible: false });
     const policy = log.find((l) => l.method === "POST" && /\/policies$/.test(l.path))!;
     expect(policy.path).toBe(`/accounts/${ACCT}/access/apps/app_1/policies`);
     expect(policy.body).toMatchObject({ decision: "allow", include: [{ email: { email: "owner@example.com" } }] });

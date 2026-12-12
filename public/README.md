@@ -1,4 +1,4 @@
-# Courier dashboard (`public/`)
+# Ownsend dashboard (`public/`)
 
 The dashboard is a dependency-free single-page app in vanilla ES modules. No build step, no framework, no CDN, no
 external fonts. The Worker serves this folder under `/app/*` after the Cloudflare Access and owner gates
@@ -30,7 +30,7 @@ The decision and its reasons are in `docs/design/07-templates.md`.
 - Mutations go through `post/patch/put/del`. The browser sends the page `Origin` on every non-GET request (it is a
   forbidden header, scripts cannot set it); the Worker refuses other origins with `403 bad_origin`. Requests use
   `redirect: "manual"`, so an expired Access session (a redirect to the team login, or a non-JSON body on `/app/api/*`)
-  becomes `401 access_expired` and the "session expired" interstitial, not "Could not reach Courier".
+  becomes `401 access_expired` and the "session expired" interstitial, not "Could not reach Ownsend".
 - Auth failures are handled once: `api.js` calls the handler registered by `app.js`, which swaps the shell for the
   matching interstitial (`401 access_*`, `403 not_owner`, `503 owner_inconsistent`). The `owner_inconsistent` page
   carries the recovery procedure inline (a copy of `RECOVERY` in `src/app/routes.ts`; keep them identical) because

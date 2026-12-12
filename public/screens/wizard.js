@@ -12,7 +12,7 @@ import { relTime } from "../ui/format.js";
 import { chip } from "../ui/chip.js";
 
 export const bare = true;
-export const title = () => "Set up Courier";
+export const title = () => "Set up Ownsend";
 const STEPS = [{ key: "1", name: "Claim" }, { key: "2", name: "Cloudflare token" }, { key: "3", name: "Sending domain" }, { key: "4", name: "First app and key" }, { key: "5", name: "Test send" }];
 
 export async function render(ctx) {
@@ -27,13 +27,13 @@ export async function render(ctx) {
   if (serverStep === null) { ctx.navigate("/", { replace: true }); return html`<div></div>`; } // complete: the dashboard owns everything it set up
   const step = requested ?? serverStep;
   const root = html`<div class="fr">
-    <header class="fr-top"><span class="fr-brand"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Courier</span></header>
+    <header class="fr-top"><span class="fr-brand"><span class="brand-mark" aria-hidden="true">${icon("mail", 18)}</span>Ownsend</span></header>
     <main class="fr-main"><div class="fr-card">
       <aside class="fr-rail">${stageRail(STEPS, { current: step, label: "Steps", horizontal: ctx.isNarrow() })}</aside>
       <section class="fr-body" tabindex="-1"></section>
       <div class="fr-foot"></div>
     </div></main>
-    <footer class="fr-bottom"><span>Courier <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://courier.amenophis.dev/api/" target="_blank" rel="noopener noreferrer">API reference</a></footer>
+    <footer class="fr-bottom"><span>Ownsend <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://ownsend.dev/api/" target="_blank" rel="noopener noreferrer">API reference</a></footer>
   </div>`;
   const views = { 1: stepClaim, 2: stepToken, 3: stepDomain, 4: stepApp, 5: stepTest };
   const { body, foot } = await (views[step] ?? stepClaim)(setup, ctx);
@@ -57,7 +57,7 @@ async function stepClaim(setup, ctx) {
   const alertF = field({ label: "Address for alerts and the test send", block: true, control: input({ type: "email", value: setup.owner.alert_to || email, placeholder: "you@example.com" }), help: "Alerts (a failing token, bounce rates, retention) and the test message in step 5 go here. Change it later under Settings › Data." });
   const errSlot = html`<div class="hidden"></div>`;
   const next = html`<button type="submit" class="btn btn-primary">${setup.claimed_at ? "Continue" : "This is me: claim and continue"}</button>`;
-  const body = html`<form class="stack" id="claim" novalidate>${head("Welcome to your Courier", html`<span>This install at <span class="mono">${location.host}</span> is yours: the identity you signed in with is its owner, the only one who can open the dashboard, approve agents and change settings.</span>`)}${identity}<div class="warnbox">${icon("warning")}<span>${ctx.whoami?.auth?.mode === "passkey" ? "Ownership is permanent. Only your passkeys get in. If you lose them, the sign-in page's recovery registers a new one with the Worker's CLAIM_CODE variable." : "Ownership is permanent. Only this identity gets in; another identity in the Access policy is refused and the attempt recorded. Changing the owner later is a recovery procedure in Settings › Account."}</span></div>${alertF.el}${errSlot}</form>`;
+  const body = html`<form class="stack" id="claim" novalidate>${head("Welcome to your Ownsend", html`<span>This install at <span class="mono">${location.host}</span> is yours: the identity you signed in with is its owner, the only one who can open the dashboard, approve agents and change settings.</span>`)}${identity}<div class="warnbox">${icon("warning")}<span>${ctx.whoami?.auth?.mode === "passkey" ? "Ownership is permanent. Only your passkeys get in. If you lose them, the sign-in page's recovery registers a new one with the Worker's CLAIM_CODE variable." : "Ownership is permanent. Only this identity gets in; another identity in the Access policy is refused and the attempt recorded. Changing the owner later is a recovery procedure in Settings › Account."}</span></div>${alertF.el}${errSlot}</form>`;
   body.addEventListener("submit", async (e) => {
     e.preventDefault(); alertF.setError(null); errSlot.classList.add("hidden");
     const v = alertF.control.value.trim();
@@ -72,7 +72,7 @@ async function stepClaim(setup, ctx) {
 
 // ---- 2 · Token ----------------------------------------------------------------------------------------------------------
 
-// The "Create token" form at Cloudflare, pre-filled with Courier's permissions (the short keys of the permission reference).
+// The "Create token" form at Cloudflare, pre-filled with Ownsend's permissions (the short keys of the permission reference).
 // Cloudflare has no OAuth for self-hosted apps, so the owner creates the token there and pastes it back; the form still asks
 // them to narrow the zones and set an expiry.
 const TOKEN_PERMISSIONS = [
@@ -82,13 +82,13 @@ const TOKEN_PERMISSIONS = [
 export function tokenFormUrl(host = location.host, accountId = null) {
   const keys = JSON.stringify(TOKEN_PERMISSIONS.map(([key, type]) => ({ key, type })));
   const acct = /^[0-9a-f]{32}$/.test(accountId ?? "") ? accountId : "*"; // known once a token resolved it: the form opens on that account
-  return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=${acct}&zoneId=all&name=${encodeURIComponent(`Courier (${host})`)}`;
+  return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(keys)}&accountId=${acct}&zoneId=all&name=${encodeURIComponent(`Ownsend (${host})`)}`;
 }
 
 async function stepToken(setup, ctx) {
   const create = html`<a class="btn" href="${tokenFormUrl(location.host, setup.account_id)}" target="_blank" rel="noopener noreferrer">Create the token at Cloudflare ${icon("right")}</a>`;
-  const tf = field({ label: "API token", block: true, control: input({ type: "password", mono: true }), help: "The button opens Cloudflare's token form with Courier's permissions filled in: Email Sending, Email Routing, Zone Settings, Queues and DNS (Edit), Zone, D1 and Account Analytics (Read). There, narrow \"All zones\" to the zones Courier will send from and set an expiry, create it, then paste it here. Courier tests each permission, stores the token encrypted and shows only its fingerprint." });
-  // Shown only when the token reaches several accounts and Courier cannot tell which one it runs on (the server answers
+  const tf = field({ label: "API token", block: true, control: input({ type: "password", mono: true }), help: "The button opens Cloudflare's token form with Ownsend's permissions filled in: Email Sending, Email Routing, Zone Settings, Queues and DNS (Edit), Zone, D1 and Account Analytics (Read). There, narrow \"All zones\" to the zones Ownsend will send from and set an expiry, create it, then paste it here. Ownsend tests each permission, stores the token encrypted and shows only its fingerprint." });
+  // Shown only when the token reaches several accounts and Ownsend cannot tell which one it runs on (the server answers
   // 422 account_required with the accounts as details).
   let acctSel = null; // built from the server's list
   const af = html`<div class="hidden"></div>`;
@@ -96,7 +96,7 @@ async function stepToken(setup, ctx) {
   const next = html`<button type="submit" class="btn btn-primary" form="tok">Test and continue</button>`;
   const errSlot = html`<div class="hidden"></div>`;
   const results = html`<div class="hidden"></div>`;
-  const body = html`<form class="stack" id="tok" novalidate>${head("Connect Cloudflare", "Courier drives Email Sending, Email Routing and DNS on your account through one scoped API token. It is stored encrypted and never leaves this Worker.")}<div class="row">${create}</div>${tf.el}${af}${errSlot}${results}${setup.token.fingerprint ? html`<span class="meta">Current token fingerprint <span class="mono">${setup.token.fingerprint}</span>. Paste a new one to replace it, or continue.</span>` : ""}</form>`;
+  const body = html`<form class="stack" id="tok" novalidate>${head("Connect Cloudflare", "Ownsend drives Email Sending, Email Routing and DNS on your account through one scoped API token. It is stored encrypted and never leaves this Worker.")}<div class="row">${create}</div>${tf.el}${af}${errSlot}${results}${setup.token.fingerprint ? html`<span class="meta">Current token fingerprint <span class="mono">${setup.token.fingerprint}</span>. Paste a new one to replace it, or continue.</span>` : ""}</form>`;
   body.addEventListener("submit", async (e) => {
     e.preventDefault(); errSlot.classList.add("hidden"); results.classList.add("hidden"); tf.setError(null); afField?.setError(null);
     const v = tf.control.value.trim();
@@ -117,7 +117,7 @@ async function stepToken(setup, ctx) {
       const list = err?.name === "account_required" && Array.isArray(err.details?.accounts) ? err.details.accounts : null;
       if (list?.length) {
         acctSel = select({ options: list.map((a) => ({ value: a.id, label: `${a.name} · ${a.id}` })), value: list.some((a) => a.id === acct) ? acct : "", ariaLabel: "Account" });
-        afField = field({ label: "Account", block: true, control: acctSel, help: "This token reaches several accounts; choose the one this Courier runs on, then Test and continue." });
+        afField = field({ label: "Account", block: true, control: acctSel, help: "This token reaches several accounts; choose the one this Ownsend runs on, then Test and continue." });
         mount(af, afField.el); af.classList.remove("hidden");
         if (acct && !list.some((a) => a.id === acct)) afField.setError("Not one of the accounts this token reaches.");
         if (!acct) { acctSel.focus(); busy(next, false, "Test and continue"); return; } // the list is the message
@@ -144,7 +144,7 @@ async function stepDomain(setup, ctx) {
   const next = html`<button type="button" class="btn btn-primary" disabled=${!chosen}>Continue</button>`;
   const renderList = () => {
     list.replaceChildren();
-    if (!domains.length) list.append(html`<div class="tbl-empty" style="padding: 16px 0"><span>No domain yet. Add one: Courier adds the DNS records, verifies them and confirms suppression handling, then brings you back here.</span><a class="btn btn-primary" href="/app/domains/add">Add a domain</a></div>`);
+    if (!domains.length) list.append(html`<div class="tbl-empty" style="padding: 16px 0"><span>No domain yet. Add one: Ownsend adds the DNS records, verifies them and confirms suppression handling, then brings you back here.</span><a class="btn btn-primary" href="/app/domains/add">Add a domain</a></div>`);
     for (const d of domains) {
       const row = html`<label class="radio" style="padding: 10px 0; border-top: 1px solid var(--c-border); justify-content: space-between"><span class="row"><input type="radio" name="domain" checked=${d.id === chosen} disabled=${!d.sendable}><span class="mono">${d.name}</span></span><span class="row">${chip("sending", d.sendable ? "verified" : "pending")}${d.sendable ? "" : html`<a class="btn btn-sm" href="/app/domains/${d.id}/add">Resume</a>`}</span></label>`;
       q(row, "input").addEventListener("change", () => { chosen = d.id; next.disabled = false; });
@@ -199,7 +199,7 @@ async function stepApp(setup, ctx) {
       const { data } = await post("/api/setup/app", { name: n });
       // The key is shown before anything else can happen: it is shown once. `data.app` is set even when the state save failed.
       const appName = data.app?.name ?? n;
-      await keyReveal({ title: `API key for ${appName}`, label: `API key for ${appName}`, secret: data.key, appName, warning: data.warning ? `${data.warning} This key is shown once.` : "This key is shown once. Courier stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: `${appName} <${data.setup?.test?.from?.address ?? `noreply@${domain.name}`}>`, to: setup.owner.alert_to || ctx.whoami?.email || "you@example.com" } });
+      await keyReveal({ title: `API key for ${appName}`, label: `API key for ${appName}`, secret: data.key, appName, warning: data.warning ? `${data.warning} This key is shown once.` : "This key is shown once. Ownsend stores only its hash; it cannot be shown again.", curl: { origin: location.origin, from: `${appName} <${data.setup?.test?.from?.address ?? `noreply@${domain.name}`}>`, to: setup.owner.alert_to || ctx.whoami?.email || "you@example.com" } });
       ctx.navigate("/setup/5");
     } catch (err) { mount(errSlot, errorBox(err)); errSlot.classList.remove("hidden"); lock(false); }
   });
@@ -210,7 +210,7 @@ async function stepApp(setup, ctx) {
 
 async function stepTest(setup, ctx) {
   const dom = setup.domain?.name ?? "mail.example.com";
-  const from = setup.test.from ?? { address: `courier@${dom}`, name: "Courier" };
+  const from = setup.test.from ?? { address: `courier@${dom}`, name: "Ownsend" };
   const viaApp = !!setup.app && from.address !== `courier@${dom}`;
   const to = input({ type: "email", value: setup.test.to ?? setup.owner.alert_to ?? ctx.whoami?.email ?? "", placeholder: "you@example.com", width: "360px" });
   const send = html`<button type="button" class="btn btn-primary">Send test</button>`;

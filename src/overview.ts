@@ -17,7 +17,7 @@ import { queueCounts } from "./settings";
 
 /**
  * Overview (04 §2, 07 §3): totals over 24 h and 30 d, what needs attention, the last failures; and the account panel.
- * Cloudflare exposes no quota, allowance or reputation for Email Sending, so the account panel shows what Courier can
+ * Cloudflare exposes no quota, allowance or reputation for Email Sending, so the account panel shows what Ownsend can
  * read (token, sending domains, the suppression list) and what it counts itself (bounce and complaint rates over 30 d
  * against Cloudflare's published guidance). Everything is one D1 round trip per panel; nothing here calls Cloudflare
  * except Refresh.
@@ -38,12 +38,12 @@ export interface Attention { kind: string; chip: [string, string]; text: string;
 
 function windowStatement(env: Env, since: string) {
   return env.DB.prepare(
-    `SELECT (SELECT count(*) FROM attempts WHERE created_at >= ?1) AS attempts,
+    `SELECT (SELECT count(*) FROM attempts WHERE created_at >= ?1 AND sandbox = 0) AS attempts,
             (SELECT coalesce(sum(charged), 0) FROM attempts WHERE created_at >= ?1 AND refunded_at IS NULL) AS recipients_charged,
-            (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status = 'delivered') AS delivered,
+            (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status = 'delivered' AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.id = recipients.attempt_id AND a.sandbox = 1)) AS delivered,
             (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status IN ('bounced_hard', 'bounced_soft')) AS bounced,
             (SELECT count(*) FROM recipients WHERE created_at >= ?1 AND status = 'complained') AS complained,
-            (SELECT count(*) FROM attempts WHERE created_at >= ?1 AND state IN ('failed', 'unknown') AND coalesce(request_ip, '') <> 'probe') AS failed_or_unknown,
+            (SELECT count(*) FROM attempts WHERE created_at >= ?1 AND state IN ('failed', 'unknown') AND canceled_at IS NULL AND sandbox = 0 AND coalesce(request_ip, '') <> 'probe') AS failed_or_unknown,
             (SELECT count(*) FROM inbound WHERE created_at >= ?1) AS inbound`,
   ).bind(since);
 }
@@ -87,19 +87,19 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
       let lag: number | null = null;
       try { lag = (JSON.parse(j.cursor_json) as { lag_ms?: number | null }).lag_ms ?? null; } catch { lag = null; }
       // lag_ms is the age of the oldest send still awaiting Cloudflare's delivery event, not a job falling behind:
-      // name it that way, with what Courier does about it (src/jobs/reconcile.ts: rechecks every 2 h, stale after 24 h).
+      // name it that way, with what Ownsend does about it (src/jobs/reconcile.ts: rechecks every 2 h, stale after 24 h).
       if (lag !== null && lag > LAG_WARN_MS) {
         const m = Math.round(lag / 60_000), age = m >= 120 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
-        out.push({ kind: "reconcile_lag", chip: ["events", "awaiting"], text: `A send from ${age} ago still has no delivery event from Cloudflare. Courier keeps asking every 2 hours and marks it stale after a day; the Log shows it as awaiting evidence.`, href: "/app/log", destination: "Log" });
+        out.push({ kind: "reconcile_lag", chip: ["events", "awaiting"], text: `A send from ${age} ago still has no delivery event from Cloudflare. Ownsend keeps asking every 2 hours and marks it stale after a day; the Log shows it as awaiting evidence.`, href: "/app/log", destination: "Log" });
       }
     }
   }
   const n = (r: D1Result<unknown>) => (r.results[0] as { n: number } | undefined)?.n ?? 0;
   if (n(stuck)) out.push({ kind: "outbox_stuck", chip: ["delivery", "pending"], text: `${plural(n(stuck), "webhook delivery")} waited over 15 minutes to be posted; the outbox job may not be running.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
-  if (n(orphans)) out.push({ kind: "orphan_events", chip: ["events", "orphan"], text: `${plural(n(orphans), "event")} from Cloudflare refer to messages Courier does not know.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
+  if (n(orphans)) out.push({ kind: "orphan_events", chip: ["events", "orphan"], text: `${plural(n(orphans), "event")} from Cloudflare refer to messages Ownsend does not know.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   if (n(dl)) out.push({ kind: "dead_letters", chip: ["queue", "dead"], text: `${plural(n(dl), "background task")} could not be done; Diagnostics lists ${n(dl) === 1 ? "it" : "them"}.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   const db = (settings.results[0] as { db_size_bytes_last: number | null } | undefined)?.db_size_bytes_last ?? 0;
-  if (db >= DB_ALERT_BYTES) out.push({ kind: "db_size", chip: ["alert", "open"], text: `Courier's database is ${(db / 1024 ** 3).toFixed(1)} GB: bodies stop at 8 GB, sends at 9 GB. Shorten retention.`, href: "/app/settings/data#retention", destination: "Settings › Retention" });
+  if (db >= DB_ALERT_BYTES) out.push({ kind: "db_size", chip: ["alert", "open"], text: `Ownsend's database is ${(db / 1024 ** 3).toFixed(1)} GB: bodies stop at 8 GB, sends at 9 GB. Shorten retention.`, href: "/app/settings/data#retention", destination: "Settings › Retention" });
   return out;
 }
 
@@ -156,7 +156,7 @@ export async function accountView(env: Env) {
               coalesce(sum(CASE WHEN r.status = 'complained' THEN 1 ELSE 0 END), 0) AS complained
        FROM recipients r JOIN attempts a ON a.id = r.attempt_id
        WHERE r.status IN ('accepted', 'sent', 'delivered', 'deferred', 'bounced_soft', 'bounced_hard', 'failed', 'complained', 'unknown')
-         AND r.created_at >= ?1 AND a.app_id <> 'app_system'`,
+         AND r.created_at >= ?1 AND a.app_id <> 'app_system' AND a.canceled_at IS NULL AND a.sandbox = 0`,
     ).bind(new Date(Date.now() - 30 * DAY_MS).toISOString()).first<{ recipients: number; bounced_hard: number; complained: number }>(),
     env.DB.prepare("SELECT detail_json, opened_at FROM alerts WHERE kind = 'token_failed' AND scope = 'token' AND state = 'open'").first<{ detail_json: string | null; opened_at: string }>(),
   ]);

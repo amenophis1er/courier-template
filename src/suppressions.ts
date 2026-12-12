@@ -154,13 +154,13 @@ export async function addSuppression(env: Env, body: Record<string, unknown>, ac
   const a = parseAddress(raw);
   if (!a || a.name !== null || raw.includes("<")) throw new HttpError(422, "validation_error", "address must be one full address, such as name@example.com.");
   const norm = a.address.toLowerCase();
-  if (/^suppressed-probe@/.test(norm)) throw new HttpError(422, "validation_error", "address is Courier's probe pattern; the probe entries are managed by Courier.");
+  if (/^suppressed-probe@/.test(norm)) throw new HttpError(422, "validation_error", "address is Ownsend's probe pattern; the probe entries are managed by Ownsend.");
   const now = nowIso();
   const have = await env.DB.prepare(`SELECT * FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND (expires_at IS NULL OR expires_at > ?2) AND ${LIVE_SQL}`).bind(norm, now).first<SuppressionRow>();
   if (have) throw new HttpError(409, "suppression_exists", `${norm} is already suppressed.`);
   let made: CfSuppression;
   try {
-    made = (await cfCall<CfSuppression>(env, "POST", "/accounts/{account_id}/email/sending/suppressions", { email: norm, scope: { type: "account" }, note: "added in Courier" })).result;
+    made = (await cfCall<CfSuppression>(env, "POST", "/accounts/{account_id}/email/sending/suppressions", { email: norm, scope: { type: "account" }, note: "added in Ownsend" })).result;
   } catch (e) {
     if (e instanceof CfError && e.status === 409) {
       // Cloudflare has it and the cache did not: adopt it rather than fail the owner.
@@ -189,14 +189,14 @@ async function upsertFrom(env: Env, s: CfSuppression) {
   await env.DB.prepare(UPSERT).bind(m.address_norm, m.scope, m.reason, m.source, m.cf_id, m.expires_at, m.read_only, now).run();
 }
 
-/** Owner removes an entry (07: `DELETE /:id` → `{ok}`; 409 `read_only`). The probe address is Courier's and stays. */
+/** Owner removes an entry (07: `DELETE /:id` → `{ok}`; 409 `read_only`). The probe address is Ownsend's and stays. */
 export async function removeSuppression(env: Env, id: string, actor: { sub: string; ip: string }): Promise<{ ok: true }> {
   const row = id.startsWith("local:")
     ? await (async () => { const k = id.slice(6); const i = k.lastIndexOf("|"); return env.DB.prepare(`SELECT * FROM suppressions WHERE address_norm = ?1 AND scope = ?2 AND cf_id IS NULL AND ${LIVE_SQL}`).bind(i < 0 ? k : k.slice(0, i), i < 0 ? "account" : k.slice(i + 1)).first<SuppressionRow>(); })()
     : await env.DB.prepare(`SELECT * FROM suppressions WHERE cf_id = ?1 AND ${LIVE_SQL}`).bind(id).first<SuppressionRow>();
   if (!row) throw new HttpError(404, "not_found", "No suppression with that id. Refresh the list.");
   if (row.read_only) throw new HttpError(409, "read_only", "Cloudflare marks this entry read-only; it expires on its own.");
-  if (row.reason === "courier_probe") throw new HttpError(409, "probe_address", "This is Courier's probe address; it stays suppressed so the suppression check can run.");
+  if (row.reason === "courier_probe") throw new HttpError(409, "probe_address", "This is Ownsend's probe address; it stays suppressed so the suppression check can run.");
   if (row.cf_id) {
     try { await cfCall(env, "DELETE", `/accounts/{account_id}/email/sending/suppressions/${encodeURIComponent(row.cf_id)}`); } catch (e) {
       if (!(e instanceof CfError && e.status === 404)) throw provider(e); // already gone at Cloudflare: the cache catches up now

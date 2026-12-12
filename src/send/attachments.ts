@@ -24,7 +24,7 @@ export async function resolveAttachments(atts: Attachment[], ownHost: string | u
     let type: string | null = null;
     try {
       const res = await fetchImpl(url, { redirect: "manual", signal: ctrl.signal, headers: { Accept: "*/*" } });
-      if (res.status >= 300 && res.status < 400) throw new HttpError(422, "validation_error", `${field} redirected; Courier does not follow redirects.`);
+      if (res.status >= 300 && res.status < 400) throw new HttpError(422, "validation_error", `${field} redirected; Ownsend does not follow redirects.`);
       if (!res.ok) throw new HttpError(422, "validation_error", `${field} could not be fetched (HTTP ${res.status}).`);
       type = res.headers.get("content-type")?.split(";")[0].trim() || null;
       bytes = await readCapped(res, remaining, field);

@@ -11,7 +11,7 @@ export class HttpError extends Error {
 }
 
 export const notFound = (message = "No such route. See the compatibility contract page.") => new HttpError(404, "not_found", message);
-export const internal = () => new HttpError(500, "internal_error", "Courier hit an unexpected error. The request id is in X-Courier-Request-Id.");
+export const internal = () => new HttpError(500, "internal_error", "Ownsend hit an unexpected error. The request id is in X-Courier-Request-Id.");
 
 export function errorResponse(c: Context, e: unknown): Response {
   const err = e instanceof HttpError ? e : internal();

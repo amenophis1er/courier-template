@@ -1,4 +1,4 @@
-/* Courier dashboard layout. Requires tokens.css and components.css, which are byte-identical copies of
+/* Ownsend dashboard layout. Requires tokens.css and components.css, which are byte-identical copies of
    docs/design/system and are never edited here. Every rule below ports an inline style from the artboards
    (docs/design/system/*.dc.html) to a class; no new visual language. Breakpoint values repeat the tokens
    (--bp-narrow 1024, --bp-desktop 1280) because custom properties cannot be used inside @media. */
@@ -240,6 +240,8 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 .btn.joined { border-radius: 4px 0 0 4px; }
 .fieldgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .fieldgrid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.alert-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); gap: 6px 32px; }
+@media (max-width: 719px) { .alert-kinds { grid-template-columns: minmax(0, 1fr); } }
 
 /* Popovers, menus, tooltips */
 .pop { position: fixed; z-index: 45; padding: 4px; } /* above drawers (30) and scrims (40): a select inside a dialog must open over it */
@@ -485,3 +487,13 @@ textarea.inp { height: 72px; padding: 8px 10px; resize: vertical; }
 /* A one-line notice inside a panel (Settings › About: a new release). */
 .callout { padding: 8px 12px; border: 1px solid; border-radius: 4px; }
 .callout a { color: inherit; }
+
+/* Templates: the editor beside its preview; variables as a small grid. */
+.tpl-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1023px) { .tpl-grid { grid-template-columns: minmax(0, 1fr); } }
+.tpl-var { display: grid; grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1fr) 32px; gap: 8px; align-items: center; }
+.tpl-var-h { font-size: 12px; }
+.tpl-samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+@media (max-width: 719px) { .tpl-samples { grid-template-columns: minmax(0, 1fr); } }
+.tpl-warn { border: 1px solid var(--tone-warning-border); background: var(--tone-warning-bg); color: var(--tone-warning-fg); border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; font-size: 13px; }
+.tpl-subject { font-size: 13px; padding: 2px 0; }

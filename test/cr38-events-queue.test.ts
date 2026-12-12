@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { pickEventsQueue } from "../src/domains";
 import { queueKind } from "../src/jobs/queue";
 
-/** The deploy form prefixes queue names with the project's: Courier finds its events queue by what it consumes. */
+/** The deploy form prefixes queue names with the project's: Ownsend finds its events queue by what it consumes. */
 describe("pickEventsQueue", () => {
   const q = (name: string, script?: string) => ({ queue_id: name, queue_name: name, consumers: script ? [{ script }] : [] });
   it("takes the template's name when that is what this Worker consumes", () => {

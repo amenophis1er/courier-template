@@ -14,9 +14,9 @@ import { resolveAlert } from "./alerts";
  * Sending domains (spec §3.2, W2, screens 5.1–5.3). Onboarding is a resumable pipeline of stages; `onboarding_stage` is
  * the last stage **completed**, `failed` with `onboarding_failed_stage` naming the stage whose work failed. Every stage
  * is idempotent against Cloudflare (it looks before it creates) and runs under a short per-domain lock with
- * compare-and-set writes, so two runs cannot create the same resource twice. Courier only ever deletes what
+ * compare-and-set writes, so two runs cannot create the same resource twice. Ownsend only ever deletes what
  * `owned_json` says it created, and ownership is recorded from evidence (an id Cloudflare returned, or a record that
- * appeared under a required name after Courier's own fix call and matches a required record), never from a name.
+ * appeared under a required name after Ownsend's own fix call and matches a required record), never from a name.
  */
 export const STAGES = [
   { key: "created", name: "Create domain" }, { key: "records_added", name: "Add DNS records" }, { key: "dns_ready", name: "Verify DNS" },
@@ -42,19 +42,19 @@ export interface StatusError { code: string; existing?: DnsRecord; missing?: Dns
 export interface DnsStatus { status: "ready" | "unconfigured" | "unlocked" | "misconfigured"; records: DnsRecord[]; errors?: StatusError[] }
 export interface Verification { status: "ready" | "pending" | "failed"; reason?: string; drift_since?: string }
 export interface RecordView { type: string; name: string; value: string; priority?: number; existing: string | null; action: "add" | "identical" | "differs" | "added" | "failed"; error?: string; verification?: Verification
-  /** "differs" only: the differing record is one Courier created (and someone changed since), so removal deletes it. */
+  /** "differs" only: the differing record is one Ownsend created (and someone changed since), so removal deletes it. */
   owned?: boolean }
 interface DnsJson { records: RecordView[]; status: DnsStatus["status"] | null; checked_at: string | null; verified_at: string | null; drift_since: string | null }
 interface CatchAll { id?: string; enabled: boolean | string; actions: { type: string; value?: string[] }[]; matchers: { type: string }[]; name?: string; tag?: string }
 export interface Owned {
   subdomain: boolean; records: string[]; subscription: boolean; routing_enabled_by_us: boolean; catch_all_by_us: boolean;
-  /** Courier enabled Email Routing on the whole zone (apex); handed to a sibling domain or disabled on teardown. */
+  /** Ownsend enabled Email Routing on the whole zone (apex); handed to a sibling domain or disabled on teardown. */
   routing_zone_by_us: boolean;
   /** DNS record ids Cloudflare added for subdomain Email Routing on our request (deleted one by one on disable). */
   routing_records: string[];
-  /** The zone's catch-all before Courier replaced it (restored on disable); null when there was none. */
+  /** The zone's catch-all before Ownsend replaced it (restored on disable); null when there was none. */
   catch_all_prev: CatchAll | null;
-  /** Record ids under the required names just before Courier's fix call: anything new after it is ours. Cleared after. */
+  /** Record ids under the required names just before Ownsend's fix call: anything new after it is ours. Cleared after. */
   fix_before: string[] | null;
 }
 const OWNED_DEFAULT: Owned = { subdomain: false, records: [], subscription: false, routing_enabled_by_us: false, catch_all_by_us: false, routing_zone_by_us: false, routing_records: [], catch_all_prev: null, fix_before: null };
@@ -453,7 +453,7 @@ export async function runStage(env: Env, id: string, actor: Actor | null, force?
   return out(env, id);
 }
 
-/** A zone record under a required name that is not in `knownBefore` and satisfies a required record is Courier's. */
+/** A zone record under a required name that is not in `knownBefore` and satisfies a required record is Ownsend's. */
 function claimNew(own: Owned, after: ZoneRecord[], knownBefore: string[], required: DnsRecord[], dmarc: "reject" | "none") {
   const before = new Set(knownBefore);
   for (const x of after) if (!before.has(x.id) && !own.records.includes(x.id) && satisfies(x, required, dmarc)) own.records.push(x.id);
@@ -462,7 +462,7 @@ function claimNew(own: Owned, after: ZoneRecord[], knownBefore: string[], requir
 /**
  * Stage records_added: add what is missing through Cloudflare's fix call, our DMARC p=none when chosen, and record the
  * ids of what we created. Intent (`fix_before`) is written before the fix call, so a crash after it still lets the next
- * run tell Courier's records from the owner's.
+ * run tell Ownsend's records from the owner's.
  */
 async function addRecords(env: Env, r: DomainRow) {
   const own = owned(r);
@@ -474,8 +474,8 @@ async function addRecords(env: Env, r: DomainRow) {
   const dm = required.find(isDmarc);
   const dmRow = rows.find(isDmarc);
   if (dm && dmRow?.action === "add" && r.dmarc_policy === "none") {
-    // Amendment A4: the owner chose p=none; Courier creates that record itself, so it is in owned_json, written at once.
-    const created = await cfCall<{ id: string }>(env, "POST", `/zones/${r.zone_id}/dns_records`, { type: "TXT", name: dm.name, content: dmarcNone(dm.content), ttl: 1, comment: "Added by Courier" });
+    // Amendment A4: the owner chose p=none; Ownsend creates that record itself, so it is in owned_json, written at once.
+    const created = await cfCall<{ id: string }>(env, "POST", `/zones/${r.zone_id}/dns_records`, { type: "TXT", name: dm.name, content: dmarcNone(dm.content), ttl: 1, comment: "Added by Ownsend" });
     own.records.push(created.result.id);
     await write(env, r.id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } });
     before.push({ id: created.result.id, type: "TXT", name: dm.name, content: dmarcNone(dm.content) });
@@ -628,14 +628,14 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
   const now = nowIso();
   const aid = attemptId();
   const from = `courier@${r.name}`;
-  const subject = `Courier: suppression check for ${r.name}`;
+  const subject = `Ownsend: suppression check for ${r.name}`;
   let result: SendResult | null = null; let last: string;
   let state: "sent" | "partial" | "failed" | "unknown" = "unknown"; let cfCode: string | null = null; let responseJson: string | null = null;
   let confirmed = false; let planRestricted = false;
   try {
     const res = await cfCall<SendResult>(env, "POST", "/accounts/{account_id}/email/sending/send", {
-      from: { address: from, name: "Courier" }, to: [{ address: owner }, { address: probeTo }], subject,
-      text: `Courier checked that ${r.name} drops suppressed recipients. Nothing to do: this message confirms the setting on your side. Probe ${tries} of ${PROBE_MAX_TRIES}.`,
+      from: { address: from, name: "Ownsend" }, to: [{ address: owner }, { address: probeTo }], subject,
+      text: `Ownsend checked that ${r.name} drops suppressed recipients. Nothing to do: this message confirms the setting on your side. Probe ${tries} of ${PROBE_MAX_TRIES}.`,
       headers: { "X-Courier-Id": aid, "X-Courier-App": "courier" },
     });
     result = res.result; responseJson = JSON.stringify(res.raw).slice(0, 16384);
@@ -683,7 +683,7 @@ async function recordProbeAttempt(env: Env, x: { aid: string; r: DomainRow; from
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO attempts (id, app_id, key_id, domain_id, from_addr, from_name, subject, recipient_count, charged, state, reason, cf_message_id, rfc_message_id, cf_error_code, response_json, request_ip, finished_at, created_at, updated_at)
-       VALUES (?1, ?2, NULL, ?3, ?4, 'Courier', ?5, 2, ?6, ?7, ?8, ?9, ?9, ?10, ?11, 'probe', ?12, ?12, ?12)`,
+       VALUES (?1, ?2, NULL, ?3, ?4, 'Ownsend', ?5, 2, ?6, ?7, ?8, ?9, ?9, ?10, ?11, 'probe', ?12, ?12, ?12)`,
     ).bind(x.aid, SYSTEM_APP_ID, x.r.id, x.from, x.subject, x.result ? (x.result.queued ?? []).length + (x.result.delivered ?? []).length : 0, x.state, x.reason, x.result?.message_id ?? null, x.cfCode, x.responseJson, x.now),
     ...recs.map((c) => env.DB.prepare(
       "INSERT INTO recipients (id, attempt_id, address, address_norm, field, status, terminal, rank, last_event_at, reason, next_check_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'to', ?5, ?6, ?7, ?8, ?9, ?10, ?8, ?8)",
@@ -697,7 +697,7 @@ export const subscriptionHealthy = (s: Subscription | undefined | null) => !!s &
 
 export interface QueueRow { queue_id: string; queue_name: string; consumers?: { script?: string; script_name?: string; service?: string }[] }
 /**
- * Courier's events queue. The deploy form prefixes resource names with the project's (`courier-acme-events`), so the
+ * Ownsend's events queue. The deploy form prefixes resource names with the project's (`courier-acme-events`), so the
  * name alone is not enough: the queue this Worker consumes whose name ends in "events" (not a dead-letter queue), else
  * the template's name.
  */
@@ -715,10 +715,10 @@ async function eventsQueue(env: Env): Promise<QueueRow | undefined> {
   return pickEventsQueue(await cfPages<QueueRow>(env, `/accounts/{account_id}/queues`), await ownNames(env));
 }
 
-/** The account's subscriptions into Courier's events queue (all pages). Throws queue_missing when the queue is gone. */
+/** The account's subscriptions into Ownsend's events queue (all pages). Throws queue_missing when the queue is gone. */
 export async function listEventSubscriptions(env: Env): Promise<Subscription[]> {
   const q = await eventsQueue(env);
-  if (!q) throw new HttpError(409, "queue_missing", `Courier's events queue (${EVENTS_QUEUE}, or the one this Worker consumes) does not exist on the account. Deploy the Worker again, then resume.`);
+  if (!q) throw new HttpError(409, "queue_missing", `Ownsend's events queue (${EVENTS_QUEUE}, or the one this Worker consumes) does not exist on the account. Deploy the Worker again, then resume.`);
   const subs = await cfPages<Subscription>(env, `/accounts/{account_id}/event_subscriptions/subscriptions?queue_id=${encodeURIComponent(q.queue_id)}`);
   return subs.map((s) => ({ ...s, _queue: q.queue_id })) as (Subscription & { _queue: string })[];
 }
@@ -768,7 +768,7 @@ export async function continueAfterProbe(env: Env, id: string) {
  * hour old (within 24 h), when no event has been seen since it. Probes do not count: they go out before the subscription exists.
  */
 export async function silentSince(env: Env, r: DomainRow, now = nowIso()): Promise<string | null> {
-  const last = await env.DB.prepare("SELECT max(created_at) AS at FROM attempts WHERE domain_id = ?1 AND cf_message_id IS NOT NULL AND request_ip <> 'probe' AND created_at >= ?2 AND created_at < ?3")
+  const last = await env.DB.prepare("SELECT max(created_at) AS at FROM attempts WHERE domain_id = ?1 AND cf_message_id IS NOT NULL AND sandbox = 0 AND request_ip <> 'probe' AND created_at >= ?2 AND created_at < ?3")
     .bind(r.id, plusMs(now, -24 * 60 * 60_000), plusMs(now, -60 * 60_000)).first<{ at: string | null }>();
   if (!last?.at) return null;
   return !r.events_last_seen_at || r.events_last_seen_at < last.at ? last.at : null;
@@ -791,8 +791,8 @@ export async function domainDetail(env: Env, id: string): Promise<Detail> {
   const monthAgo = plusMs(now, -30 * 24 * 60 * 60_000);
   const [grants, stats, rc, inbound, silentAt] = await Promise.all([
     env.DB.prepare("SELECT a.id, a.name, a.default_from FROM grants g JOIN apps a ON a.id = g.app_id WHERE g.domain_id = ?1 AND a.is_system = 0 AND a.archived_at IS NULL ORDER BY a.name").bind(id).all<{ id: string; name: string; default_from: string | null }>(),
-    env.DB.prepare("SELECT max(created_at) AS last_send_at, sum(created_at >= ?2) AS sent_24h, sum(created_at >= ?3) AS sent_30d FROM attempts WHERE domain_id = ?1 AND state IN ('sent','partial','unknown','failed')").bind(id, dayAgo, monthAgo).first<{ last_send_at: string | null; sent_24h: number | null; sent_30d: number | null }>(),
-    env.DB.prepare("SELECT sum(r.status = 'delivered') AS delivered, sum(r.status IN ('bounced_hard','bounced_soft')) AS bounced FROM recipients r JOIN attempts a ON a.id = r.attempt_id WHERE a.domain_id = ?1 AND a.created_at >= ?2").bind(id, dayAgo).first<{ delivered: number | null; bounced: number | null }>(),
+    env.DB.prepare("SELECT max(created_at) AS last_send_at, sum(created_at >= ?2) AS sent_24h, sum(created_at >= ?3) AS sent_30d FROM attempts WHERE domain_id = ?1 AND sandbox = 0 AND state IN ('sent','partial','unknown','failed')").bind(id, dayAgo, monthAgo).first<{ last_send_at: string | null; sent_24h: number | null; sent_30d: number | null }>(),
+    env.DB.prepare("SELECT sum(r.status = 'delivered') AS delivered, sum(r.status IN ('bounced_hard','bounced_soft')) AS bounced FROM recipients r JOIN attempts a ON a.id = r.attempt_id WHERE a.domain_id = ?1 AND a.sandbox = 0 AND a.created_at >= ?2").bind(id, dayAgo).first<{ delivered: number | null; bounced: number | null }>(),
     env.DB.prepare("SELECT count(*) AS n FROM inbound WHERE domain_id = ?1 AND created_at >= ?2").bind(id, dayAgo).first<{ n: number }>(),
     silentSince(env, r, now),
   ]);
@@ -852,7 +852,7 @@ export async function receivingPlan(env: Env, id: string): Promise<ReceivingPlan
     const mx = mxAll.filter((m) => norm(m.name) === r.name || (norm(m.name).startsWith("*.") && !mxAll.some((o) => norm(o.name) === r.name)));
     const foreign = mx.some((m) => !isCfMx(m.content));
     const own = owned(r);
-    const refusal = foreign ? `MX for ${mx.find((m) => !isCfMx(m.content))!.name} points at another mail provider (${mx.map((m) => m.content).join(", ")}). Enabling Email Routing would take over its incoming mail. Courier refuses.` : null;
+    const refusal = foreign ? `MX for ${mx.find((m) => !isCfMx(m.content))!.name} points at another mail provider (${mx.map((m) => m.content).join(", ")}). Enabling Email Routing would take over its incoming mail. Ownsend refuses.` : null;
     return {
       routing: { enabled: truthy(settings.enabled), status: settings.status }, mx: mx.map((m) => ({ content: m.content, priority: m.priority, name: m.name })), foreign_mx: foreign,
       rules: rules.map((x) => ({ name: x.name ?? "", enabled: truthy(x.enabled), matchers: x.matchers ?? [], actions: x.actions ?? [] })),
@@ -866,7 +866,7 @@ const isRoutingRecord = (x: ZoneRecord) => (x.type === "MX" && isCfMx(x.content)
 
 /**
  * Enable receiving. Every refusal is decided before anything changes; every Cloudflare step that succeeds is written to
- * owned_json before the next one starts, so a later failure cannot lose what Courier turned on.
+ * owned_json before the next one starts, so a later failure cannot lose what Ownsend turned on.
  */
 export async function enableReceiving(env: Env, id: string, defaultAction: "forward_owner" | "drop", actor: Actor): Promise<DomainView> {
   const r = await loadRow(env, id);
@@ -878,8 +878,8 @@ export async function enableReceiving(env: Env, id: string, defaultAction: "forw
   const current = await cfCall<CatchAll>(env, "GET", `/zones/${r.zone_id}/email/routing/rules/catch_all`).then((x) => x.result).catch(not404(null as CatchAll | null)).catch((e) => { throw new HttpError(502, "provider_error", describe(e)); });
   const ours = pointsAtWorker(current, worker);
   if (!ours && current && (truthy(current.enabled) || own.catch_all_by_us)) {
-    // Enabled and someone else's; or Courier set it once and the owner has since pointed it elsewhere (even disabled): theirs now.
-    throw new HttpError(409, "catch_all_in_use", `The zone's catch-all rule is ${truthy(current.enabled) ? "already enabled and " : ""}not Courier's${own.catch_all_by_us ? " any more" : ""}. Disable it in Cloudflare Email Routing first, or keep it and do not enable receiving here.`);
+    // Enabled and someone else's; or Ownsend set it once and the owner has since pointed it elsewhere (even disabled): theirs now.
+    throw new HttpError(409, "catch_all_in_use", `The zone's catch-all rule is ${truthy(current.enabled) ? "already enabled and " : ""}not Ownsend's${own.catch_all_by_us ? " any more" : ""}. Disable it in Cloudflare Email Routing first, or keep it and do not enable receiving here.`);
   }
   const token = await claimStage(env, r);
   if (!token) throw BUSY();
@@ -899,7 +899,7 @@ export async function enableReceiving(env: Env, id: string, defaultAction: "forw
     } // else: routing for this name exists already (Cloudflare MX present) and is not ours.
     if (!ours) {
       if (!own.catch_all_by_us) { own.catch_all_prev = current ? { enabled: truthy(current.enabled), actions: current.actions ?? [], matchers: current.matchers ?? [{ type: "all" }], name: current.name } : null; await save(); }
-      await cfCall(env, "PUT", `/zones/${r.zone_id}/email/routing/rules/catch_all`, { name: "Courier", enabled: true, matchers: [{ type: "all" }], actions: [{ type: "worker", value: [worker] }] });
+      await cfCall(env, "PUT", `/zones/${r.zone_id}/email/routing/rules/catch_all`, { name: "Ownsend", enabled: true, matchers: [{ type: "all" }], actions: [{ type: "worker", value: [worker] }] });
       own.catch_all_by_us = true; await save();
     }
   } catch (e) { await unlock(env, id, token); if (e instanceof HttpError) throw e; throw new HttpError(502, "provider_error", describe(e)); }
@@ -913,7 +913,7 @@ async function zoneSibling(env: Env, r: DomainRow): Promise<DomainRow | null> {
 }
 
 /**
- * Undo what Courier turned on for receiving, one step at a time, dropping each flag only when its undo succeeded. Zone-wide
+ * Undo what Ownsend turned on for receiving, one step at a time, dropping each flag only when its undo succeeded. Zone-wide
  * pieces (apex routing, the catch-all) are kept and handed over when a sibling domain in the zone still receives.
  */
 async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: string[]) {
@@ -939,14 +939,14 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
     } finally { await unlock(env, sibling.id, token); }
   }
   if (own.catch_all_by_us) {
-    // Re-read first: a catch-all the owner has since pointed elsewhere is theirs, left as it is, and no longer Courier's to restore.
+    // Re-read first: a catch-all the owner has since pointed elsewhere is theirs, left as it is, and no longer Ownsend's to restore.
     const worker = await workerName(env);
     let current: CatchAll | null | undefined;
     try { current = (await cfCall<CatchAll>(env, "GET", `/zones/${r.zone_id}/email/routing/rules/catch_all`)).result ?? null; } catch (e) { if (e instanceof CfError && e.status === 404) current = null; else { errors.push(`catch-all: ${describe(e)}`); current = undefined; } }
     if (current === null || (current && !pointsAtWorker(current, worker))) { own.catch_all_by_us = false; own.catch_all_prev = null; }
     else if (current) {
       const prev = own.catch_all_prev;
-      const body = prev ? { name: prev.name ?? "Catch-all", enabled: prev.enabled, matchers: prev.matchers?.length ? prev.matchers : [{ type: "all" }], actions: prev.actions?.length ? prev.actions : [{ type: "drop" }] } : { name: "Courier", enabled: false, matchers: [{ type: "all" }], actions: [{ type: "drop" }] };
+      const body = prev ? { name: prev.name ?? "Catch-all", enabled: prev.enabled, matchers: prev.matchers?.length ? prev.matchers : [{ type: "all" }], actions: prev.actions?.length ? prev.actions : [{ type: "drop" }] } : { name: "Ownsend", enabled: false, matchers: [{ type: "all" }], actions: [{ type: "drop" }] };
       if (await attempt("catch-all", () => cfCall(env, "PUT", `/zones/${r.zone_id}/email/routing/rules/catch_all`, body))) { own.catch_all_by_us = false; own.catch_all_prev = null; }
     }
   }
@@ -998,17 +998,17 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
     // them, except _dmarc, which Cloudflare leaves in place. Harmless: p=reject on an unused name only blocks spoofing.
     else if (rec.action === "identical" && own.subdomain && isDmarc(rec)) keeps.push(`${rec.type} ${rec.name} (made by Cloudflare, which leaves it in place; harmless, delete it in DNS if you like)`);
     else if (rec.action === "identical" && own.subdomain) deletes.push(`${rec.type} ${rec.name} (removed by Cloudflare with the sending domain)`);
-    // A record Courier created and someone changed since is still Courier's: removal deletes it by id.
-    else if (rec.action === "differs" && rec.owned) deletes.push(`${rec.type} ${rec.name} (created by Courier, changed since)`);
+    // A record Ownsend created and someone changed since is still Ownsend's: removal deletes it by id.
+    else if (rec.action === "differs" && rec.owned) deletes.push(`${rec.type} ${rec.name} (created by Ownsend, changed since)`);
     else if (rec.action === "identical" || rec.action === "differs") keeps.push(`${rec.type} ${rec.name}`);
   }
-  // Records Courier owns that the stored view does not account for (a view written before "owned" existed): removal
+  // Records Ownsend owns that the stored view does not account for (a view written before "owned" existed): removal
   // deletes every owned id, so the plan says so.
   const shown = d.records.filter((x) => x.action === "added" || (x.action === "differs" && x.owned)).length;
-  if (own.records.length > shown) deletes.push(`${own.records.length - shown} more DNS record(s) Courier created`);
+  if (own.records.length > shown) deletes.push(`${own.records.length - shown} more DNS record(s) Ownsend created`);
   if (own.routing_records.length) deletes.push(`${own.routing_records.length} Email Routing record(s) for ${r.name}`);
-  if (own.subdomain) deletes.push(`sending domain ${r.name} at Cloudflare`); else if (r.cf_subdomain_id) keeps.push(`sending domain ${r.name} at Cloudflare (existed before Courier)`);
-  if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Courier)");
+  if (own.subdomain) deletes.push(`sending domain ${r.name} at Cloudflare`); else if (r.cf_subdomain_id) keeps.push(`sending domain ${r.name} at Cloudflare (existed before Ownsend)`);
+  if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Ownsend)");
   const sibling = await zoneSibling(env, r);
   if (own.catch_all_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing catch-all (kept for ${sibling.name})` : own.catch_all_prev ? "Email Routing catch-all (restored to the previous rule)" : "Email Routing catch-all (disabled)");
   if (own.routing_zone_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing on the zone (kept for ${sibling.name})` : "Email Routing on the zone (disabled)");
@@ -1016,7 +1016,7 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
 }
 
 /**
- * Remove: deletes at Cloudflare what Courier owns, then soft-removes the row. When a delete fails, the row stays (parked
+ * Remove: deletes at Cloudflare what Ownsend owns, then soft-removes the row. When a delete fails, the row stays (parked
  * `failed/remove` with the errors) and still owns what is left, so DELETE again retries exactly that. 404s are done already.
  */
 export async function removeDomain(env: Env, id: string, actor: Actor): Promise<{ domain: DomainView; errors: string[]; removed: boolean }> {

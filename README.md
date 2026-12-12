@@ -1,4 +1,4 @@
-# Courier
+# Ownsend
 
 Transactional email for your own apps, on your own Cloudflare account. One Worker you deploy once; it gives every app a key (and sandbox keys for staging and CI), a Resend-compatible send endpoint, a send log, inbound rules (forward, to an app by webhook or polling, store) and the suppression list, all on Cloudflare Email Sending and Email Routing.
 
@@ -6,33 +6,33 @@ Single-tenant by design: you run your copy, nobody else's mail passes through it
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/amenophis1er/courier-template)
 
-Site and install guide: [courier.amenophis.dev](https://courier.amenophis.dev).
+Site and install guide: [ownsend.dev](https://ownsend.dev).
 
 ## Install
 
-Three ways, the same Courier on your own Cloudflare account. One Courier per account.
+Three ways, the same Ownsend on your own Cloudflare account. One Ownsend per account.
 
 ### Before you start
 
 What a fresh Cloudflare account needs:
 
-- **Workers Paid, to reach real recipients.** On Workers Free, Email Sending delivers only to addresses verified on the account (Cloudflare refuses the rest with `10208 recipient_plan_restricted`, which Courier reports as an upgrade instruction), so Courier can be tried there but not used. Paid is 5 USD a month with an allowance of outbound messages; see [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/).
+- **Workers Paid, to reach real recipients.** On Workers Free, Email Sending delivers only to addresses verified on the account (Cloudflare refuses the rest with `10208 recipient_plan_restricted`, which Ownsend reports as an upgrade instruction), so Ownsend can be tried there but not used. Paid is 5 USD a month with an allowance of outbound messages; see [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/).
 - **R2 enabled.** Add the R2 plan once (free within the allowance: R2 Object Storage → Purchase R2 Plan). The installer checks it and links there; the Deploy button stops with "uses R2 which is only available with an R2 subscription" until it is on.
 - **A zone on Cloudflare** for the domain you will send from.
 - **Deploy button only:** Cloudflare creates a repository named after the project, so if you already have one called `courier`, rename the project in the form. After the deploy, check that the Worker's `workers.dev` address is on (Worker → Settings → Domains & Routes) and switch it on if not. The installer needs no repository and turns the address on itself.
 
 ### With Cloudflare (recommended)
 
-Open [courier.amenophis.dev/install](https://courier.amenophis.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Courier's API token on the account, then you register a passkey on your new Courier and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://courier.amenophis.dev/uninstall/) removes it the same way.
+Open [install.ownsend.dev/install](https://install.ownsend.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Ownsend's API token on the account, then you register a passkey on your new Ownsend and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://install.ownsend.dev/uninstall/) removes it the same way.
 
-To update later, open the installer again and sign in: it recognises the Courier it made and offers **Update Courier**, which uploads the new release and applies its migrations. Data, passkeys, secrets and Courier's token are kept.
+To update later, open the installer again and sign in: it recognises the Ownsend it made and offers **Update Ownsend**, which uploads the new release and applies its migrations. Data, passkeys, secrets and Ownsend's token are kept.
 
-Courier tells you when a release is out: once a day it fetches `https://courier.amenophis.dev/version.json`, a public file holding the latest version number, and shows a banner and a line in Settings › System › About. Nothing about your Courier is sent. Turn it off there, and within a minute Courier makes no request outside Cloudflare for it.
+Ownsend tells you when a release is out: once a day it fetches `https://ownsend.dev/version.json`, a public file holding the latest version number, and shows a banner and a line in Settings › System › About. Nothing about your Ownsend is sent. Turn it off there, and within a minute Ownsend makes no request outside Cloudflare for it.
 
 ### Deploy button
 
 1. Click **Deploy to Cloudflare** above. Cloudflare copies the template into a repository of yours, creates the D1 database, the KV namespace, the R2 bucket and the queues, and deploys the Worker. On the setup page paste any random string of 32+ characters as `ENCRYPTION_KEY` (`openssl rand -base64 32`).
-2. Open the Worker's address with `/app/` at the end. Courier's first page sets up Cloudflare Access for you: paste a token (pre-filled link: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit) and your email, and Courier creates the Access application, allows you and sets the two secrets; the token is used for those calls and dropped. The same page lists the three steps for doing it by hand: create a Cloudflare Access self-hosted application for `<worker host>` with path `app` (and `app/*`) allowing your email, copy its audience tag and your team domain, and add them to the Worker as the secrets `POLICY_AUD` and `TEAM_DOMAIN` (Settings → Variables and Secrets; no redeploy needed).
+2. Open the Worker's address with `/app/` at the end. Ownsend's first page sets up Cloudflare Access for you: paste a token (pre-filled link: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit) and your email, and Ownsend creates the Access application, allows you and sets the two secrets; the token is used for those calls and dropped. The same page lists the three steps for doing it by hand: create a Cloudflare Access self-hosted application for `<worker host>` with path `app` (and `app/*`) allowing your email, copy its audience tag and your team domain, and add them to the Worker as the secrets `POLICY_AUD` and `TEAM_DOMAIN` (Settings → Variables and Secrets; no redeploy needed).
    Or protect it with a **passkey** instead, with no Zero Trust at all: the page gives you a claim code; set the Worker variable `CLAIM_CODE` to it (Settings → Variables and Secrets, then Deploy) to prove you control the Worker, and register your passkey (Touch ID, Windows Hello, a security key, a password manager). Access brings single sign-on, device rules and more users without code; a passkey brings nothing to manage. Both can be layered later (Settings › Account › Passkeys: "Cloudflare Access, then a passkey").
 3. Open `/app/` again, sign in through Access or with the passkey: you are the owner, and the first-run page takes over (claim, Cloudflare API token, first sending domain, first app and key, a test send with that key). It is one card without the dashboard around it; once complete, everything it set up is managed in the dashboard.
 
@@ -68,7 +68,7 @@ npx wrangler r2 bucket create courier
 for q in courier-events courier-jobs; do npx wrangler queues create "$q"; done
 ```
 
-After each of the first three, wrangler asks *"Would you like Wrangler to add it on your behalf?"*: answer **No**. The bindings are already in `wrangler.jsonc` under Courier's names; yes adds a second, wrong one.
+After each of the first three, wrangler asks *"Would you like Wrangler to add it on your behalf?"*: answer **No**. The bindings are already in `wrangler.jsonc` under Ownsend's names; yes adds a second, wrong one.
 
 **3. Put the two ids in `wrangler.jsonc`**
 
@@ -96,24 +96,24 @@ Then the first-run card takes over, as in step 3 of the one-click install: claim
 
 To update later: pull the new template release and run `npm run deploy` again. To remove it, see Uninstall below: the uninstall page handles a clone install too.
 
-### One Courier per account
+### One Ownsend per account
 
-Courier manages account-wide things: the suppression list, Email Routing rules, DNS records, the API token. Run one Courier per Cloudflare account. The deploy form pre-selects existing resources whose names match (`courier`, `courier-events`, …), so a second install on the same account would share the first one's database and queues. For a development instance, use a second Cloudflare account.
+Ownsend manages account-wide things: the suppression list, Email Routing rules, DNS records, the API token. Run one Ownsend per Cloudflare account. The deploy form pre-selects existing resources whose names match (`courier`, `courier-events`, …), so a second install on the same account would share the first one's database and queues. For a development instance, use a second Cloudflare account.
 
 ### Uninstall
 
-Courier cannot delete itself: its token is scoped to email and DNS. In order:
+Ownsend cannot delete itself: its token is scoped to email and DNS. In order:
 
-1. In Courier, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Courier deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Courier domain needs them). Suppressions belong to the account and stay.
-2. Open [the uninstall page](https://courier.amenophis.dev/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Courier however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Courier, and for a deploy-button install its build token and your GitHub copy.
+1. In Ownsend, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Ownsend deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Ownsend domain needs them). Suppressions belong to the account and stay.
+2. Open [the uninstall page](https://install.ownsend.dev/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Ownsend however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Ownsend, and for a deploy-button install its build token and your GitHub copy.
 
-By hand instead: delete the Access application, revoke Courier's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the queues (`courier-events`, `courier-jobs`, and on installs from before 0.1.18 their `-dlq` twins). Verified destination addresses stay; they are harmless.
+By hand instead: delete the Access application, revoke Ownsend's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the queues (`courier-events`, `courier-jobs`, and on installs from before 0.1.18 their `-dlq` twins). Verified destination addresses stay; they are harmless.
 
-### What Courier needs from Cloudflare
+### What Ownsend needs from Cloudflare
 
 Email Sending and Email Routing on the account, a zone for the sending domain, and a Cloudflare API token the wizard helps you create (Email Sending, Email Routing, DNS, Zone Settings, Analytics on that zone). Cloudflare Access (Zero Trust, free plan is enough) protects the dashboard. The `/api/*` routes stay open to your apps' keys.
 
-**What it costs.** Courier is free; you pay Cloudflare only. Sending to real recipients needs the Workers Paid plan ($5 a month), which includes 3,000 outbound messages a month, then $0.35 per 1,000. Inbound mail through Email Routing is free and unlimited. Hard bounces count toward the quota; sends refused at the API, suppressed addresses included, do not. D1, KV, R2 and the queues stay inside the Paid plan's included quotas at ordinary volumes. On the Workers Free plan Email Sending reaches only addresses verified on the account, enough to try Courier. Usage and the bill are in the Cloudflare dashboard under Billing; Courier's Overview shows the recipients it charged over 24 h and 30 d. Prices as published in December 2026: see [Cloudflare's pricing page](https://developers.cloudflare.com/email-service/platform/pricing/).
+**What it costs.** Ownsend is free; you pay Cloudflare only. Sending to real recipients needs the Workers Paid plan ($5 a month), which includes 3,000 outbound messages a month, then $0.35 per 1,000. Inbound mail through Email Routing is free and unlimited. Hard bounces count toward the quota; sends refused at the API, suppressed addresses included, do not. D1, KV, R2 and the queues stay inside the Paid plan's included quotas at ordinary volumes. On the Workers Free plan Email Sending reaches only addresses verified on the account, enough to try Ownsend. Usage and the bill are in the Cloudflare dashboard under Billing; Ownsend's Overview shows the recipients it charged over 24 h and 30 d. Prices as published in December 2026: see [Cloudflare's pricing page](https://developers.cloudflare.com/email-service/platform/pricing/).
 
 ## Develop
 
@@ -136,9 +136,9 @@ Every app key also works as an MCP server: `POST /mcp`, stateless Streamable HTT
 claude mcp add --transport http courier https://<your host>/mcp --header "Authorization: Bearer <app key>"
 ```
 
-The owner has a second server, `POST /mcp/owner`, that operates Courier itself: the dashboard as read tools (overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, webhook deliveries) and, with the `operate` scope, everything the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Removals and archives return a plan first; keys and secrets are returned once. Two ways in:
+The owner has a second server, `POST /mcp/owner`, that operates Ownsend itself: the dashboard as read tools (overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, webhook deliveries) and, with the `operate` scope, everything the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Removals and archives return a plan first; keys and secrets are returned once. Two ways in:
 
-- **OAuth**, the way MCP clients expect: add the server with no token and the client opens Courier's consent page (behind Access, so it is you who approves), where you choose read-only or read-and-operate. `claude mcp add --transport http courier-owner https://<your host>/mcp/owner`.
+- **OAuth**, the way MCP clients expect: add the server with no token and the client opens Ownsend's consent page (behind Access, so it is you who approves), where you choose read-only or read-and-operate. `claude mcp add --transport http courier-owner https://<your host>/mcp/owner`.
 - **A token** from Settings › Agents, shown once, sent as `Authorization: Bearer`.
 
 Connections are listed and revoked under Settings › Agents; every operate action is audited as `owner_token:<id>`. Owner tokens never open the dashboard or the app API, and app keys never open the owner server.

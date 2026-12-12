@@ -93,7 +93,8 @@ export async function createApp(env: Env, input: CreateInput, actor: Actor): Pro
   const key = insertKeyStatement(env, id, minted);
   try {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO apps (id, name, description, default_from, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(id, input.name, input.description ?? null, defaultFrom, now),
+      // New apps keep bodies (up to the retention setting, 7 days at most): the Log can show what was sent. App detail › Sending turns it off.
+      env.DB.prepare("INSERT INTO apps (id, name, description, default_from, body_retention, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)").bind(id, input.name, input.description ?? null, defaultFrom, now),
       ...granted.map((d) => env.DB.prepare("INSERT INTO grants (app_id, domain_id, created_at) VALUES (?1, ?2, ?3)").bind(id, d.id, now)),
       key.stmt,
       auditStatement(env, actor.sub, "app.create", id, { name: input.name, grants: granted.map((d) => d.name), key_prefix: minted.prefix }, actor.ip),
@@ -360,7 +361,7 @@ export async function rotateKey(env: Env, id: string, keyId: string, graceHours:
   const live = "(state = 'active' OR (state = 'grace' AND grace_until > ?4))";
   const oldStmt = graceHours === 0
     ? env.DB.prepare(`UPDATE keys SET state = 'revoked', revoked_at = ?2, grace_until = NULL, updated_at = ?2 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, now, id, now, ins.id)
-    : env.DB.prepare(`UPDATE keys SET state = 'grace', grace_until = min(coalesce(grace_until, ?2), ?2), updated_at = ?6 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, plusMs(now, graceHours * 3_600_000), id, now, ins.id, now);
+    : env.DB.prepare(`UPDATE keys SET state = 'grace', grace_until = min(coalesce(grace_until, ?2), ?2), rotated_at = coalesce(rotated_at, ?6), updated_at = ?6 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, plusMs(now, graceHours * 3_600_000), id, now, ins.id, now);
   const au = auditId();
   const results = await env.DB.batch([ins.stmt, oldStmt, auditStatement(env, actor.sub, "key.rotate", id, { old_prefix: old.prefix, new_prefix: minted.prefix, grace_hours: graceHours, ...(old.name ? { name: old.name } : {}) }, actor.ip, au)]);
   await changed(env, results, 0, au, archivedMeanwhile);

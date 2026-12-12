@@ -5,6 +5,9 @@ import type { Authed } from "../keys";
 import { recordRejection } from "../rejections";
 import { suppressedAmong } from "../suppress";
 import { cfCall, CfError, CfTransportError, PLAN_RESTRICTED, PLAN_RESTRICTED_TEXT, type FetchLike, type SendResult } from "../cf";
+import { expandTemplate } from "../templates";
+import { canonical } from "./request";
+import { sha256Hex } from "../crypto";
 import { parseSendRequest, scheduledAt, MAX_MESSAGE_BYTES, type Addr, type SendRequest, type Attachment } from "./request";
 import { resolveAttachments } from "./attachments";
 import { enqueueDue } from "./queued";
@@ -103,8 +106,24 @@ export interface PrepareCache { settings?: Promise<Settings | null>; domains: Ma
 
 export async function prepareSend(env: Env, authed: Authed, body: Record<string, unknown>, idemFor: (parsed: SendRequest) => IdemPlan, reject: Reject, deps: SendDeps = {}, opts: { noAttachments?: boolean; cache?: PrepareCache } = {}): Promise<{ replay: SendOutcome } | { ready: Prepared }> {
   const { app } = authed;
+  // A templated send answers a retry before the template is read: deleting or republishing it since must not turn
+  // a replay into a 422. The fingerprint is the request's own, as below.
+  if (body.template !== undefined && body.template !== null) {
+    const fingerprint = await sha256Hex(canonical(body));
+    const plan0 = idemFor({ fingerprint } as SendRequest);
+    const idem0 = isSandbox(authed) ? { ...plan0, key: `test:${plan0.key}` } : plan0;
+    const first = await readIdem(env, app.id, idem0.key, nowIso());
+    if (first) return { replay: await replayOrConflict(env, first, fingerprint) };
+  }
   let parsed: SendRequest;
-  try { parsed = await parseSendRequest(body); } catch (e) {
+  try {
+    // A template is rendered first; the fingerprint stays the request's own, so a retry after a republish still replays.
+    if (body.template !== undefined && body.template !== null) {
+      const x = await expandTemplate(env, body);
+      parsed = await parseSendRequest(x.body, body);
+      parsed.template = x.ref;
+    } else parsed = await parseSendRequest(body);
+  } catch (e) {
     if (e instanceof HttpError) throw await reject(e.statusCode, e.name, e.message);
     throw e;
   }
@@ -242,8 +261,8 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
   // The attempt is written only if the gates still hold (app active and live, key live unless system app, which has none, kill switch off unless system, domain granted and sendable).
   push("attempt", env.DB.prepare(
     `INSERT INTO attempts (id, app_id, key_id, domain_id, idem_key, fingerprint, from_addr, from_name, reply_to, subject, recipient_count, charged, budget_day,
-       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at, queued_at, scheduled_at, sandbox)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19, ?21, ?22, ?23
+       size_bytes, tags_json, headers_json, attachments_json, state, request_ip, created_at, updated_at, queued_at, scheduled_at, sandbox, template_id, template_version_id)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'accepted', ?18, ?19, ?19, ?21, ?22, ?23, ?24, ?25
      WHERE EXISTS (SELECT 1 FROM apps a WHERE a.id = ?2 AND a.state = 'active' AND a.archived_at IS NULL)
        AND (?20 = 1 OR EXISTS (SELECT 1 FROM keys k WHERE k.id = ?3 AND k.app_id = ?2 AND (k.state = 'active' OR (k.state = 'grace' AND k.grace_until > ?19))))
        AND (?20 = 1 OR (SELECT kill_switch FROM settings WHERE id = 1) = 0)
@@ -252,7 +271,7 @@ export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, r
     unique.length, charge, app.daily_budget_recipients !== null && !sandbox ? day : null, sizeBytes, parsed.tags.length ? JSON.stringify(parsed.tags) : null,
     Object.keys(parsed.headers).length ? JSON.stringify(parsed.headers) : null, attachmentsMeta.length ? JSON.stringify(attachmentsMeta) : null, ip, admitted, app.is_system ? 1 : 0,
     // A queued attempt's queued_at is when it is due: now, or its scheduled time (held: its batch is not all in yet).
-    queued ? (opts.held ? HELD : parsed.scheduled_at ?? admitted) : null, parsed.scheduled_at, sandbox ? 1 : 0));
+    queued ? (opts.held ? HELD : parsed.scheduled_at ?? admitted) : null, parsed.scheduled_at, sandbox ? 1 : 0, parsed.template?.template_id ?? null, parsed.template?.version_id ?? null));
   const recipientIds = new Map<string, string>();
   const recheck = plusMs(admitted, 2 * 60 * 60_000);
   // Multi-row VALUES (9 bound parameters per row, 10 rows = 90 ≤ 100; VALUES has no compound-select limit), written only with the attempt.
@@ -462,7 +481,7 @@ interface GateError { statusCode: number; name: string; message: string; detail?
 
 async function gateError(env: Env, app: Authed["app"], fromDomain: string, settings: Settings | null, load: (name: string) => Promise<DomainRow | null> = (n) => loadDomain(env, app, n)): Promise<GateError | null> {
   if (settings?.kill_switch && !app.is_system) return { statusCode: 503, name: "sending_disabled", message: "Sending is switched off by the owner. Nothing was sent." };
-  if ((settings?.db_size_bytes_last ?? 0) >= STOP_SENDS_BYTES) return { statusCode: 503, name: "storage_full", message: "Courier's database is full. Nothing was sent until retention frees space." };
+  if ((settings?.db_size_bytes_last ?? 0) >= STOP_SENDS_BYTES) return { statusCode: 503, name: "storage_full", message: "Ownsend's database is full. Nothing was sent until retention frees space." };
   if (app.state !== "active") return { statusCode: 403, name: "app_paused", message: `This app is paused${app.paused_reason ? ` (${app.paused_reason})` : ""}. Nothing was sent.` };
   const d = await load(fromDomain);
   if (!d) return { statusCode: 403, name: "forbidden_sender", message: `This app may not send from ${fromDomain}. Ask the owner to grant the domain.`, detail: fromDomain };

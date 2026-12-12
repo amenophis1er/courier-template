@@ -29,12 +29,12 @@ export async function request(method, path, body) {
   // The browser sets Origin itself on every non-GET request (it is a forbidden header name); the Worker checks it.
   const headers = { Accept: "application/json" };
   // redirect: "manual" makes an Access redirect to the team login visible as an opaqueredirect instead of a
-  // cross-origin network failure, so it can be told apart from "Courier is unreachable".
+  // cross-origin network failure, so it can be told apart from "Ownsend is unreachable".
   const init = { method, headers, credentials: "same-origin", redirect: "manual" };
   if (body !== undefined) { headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(BASE + path, init); }
-  catch (e) { throw new ApiError(0, "network", "Could not reach Courier. Check the connection and try again.", null); }
+  catch (e) { throw new ApiError(0, "network", "Could not reach Ownsend. Check the connection and try again.", null); }
   const requestId = res.headers.get("X-Courier-Request-Id");
   let data = null;
   const text = res.type === "opaqueredirect" ? "" : await res.text();

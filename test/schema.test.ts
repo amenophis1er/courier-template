@@ -9,7 +9,7 @@ describe("schema and seeds", () => {
     const r = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY name").all<{ name: string }>();
     expect(r.results.map((x) => x.name)).toEqual([
       "alerts", "apps", "attempts", "audit", "auth_tokens", "budgets", "bursts", "counters", "dead_letters", "deliveries", "domains", "events", "grants",
-      "idem", "inbound", "inbound_seen", "jobs", "keys", "oauth_clients", "oauth_codes", "oauth_tokens", "owner_tokens", "passkeys", "recipients", "rejections", "rules", "send_jobs", "sessions", "settings", "suppressions", "webhook_secrets",
+      "idem", "inbound", "inbound_seen", "jobs", "keys", "oauth_clients", "oauth_codes", "oauth_tokens", "owner_tokens", "passkeys", "recipients", "rejections", "rules", "send_jobs", "sessions", "settings", "suppressions", "template_versions", "templates", "webhook_secrets",
     ]);
   });
 
@@ -35,7 +35,7 @@ describe("schema and seeds", () => {
     expect(p.checks.filter((c) => !c.ok)).toEqual([]);
     expect(p.ok).toBe(true);
     expect(p.checks.find((c) => c.kind === "migration")).toMatchObject({ ok: true });
-    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys"]);
+    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys", "0010_alert_channels", "0011_templates"]);
   });
 
   it("job leases are exclusive and released only by their run token", async () => {

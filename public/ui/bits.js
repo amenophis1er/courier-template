@@ -152,7 +152,7 @@ export function banner({ tone, text, link, action, acked, ariaLabel }) {
 
 /** Interstitial frame (05 §17): no navigation; title, lead, then content. */
 export function interstitial({ title, lead, body, requestId }) {
-  const el = html`<div class="inter"><div class="inter-body"><div class="col" style="gap: 6px"><span class="meta" style="font-weight: 600">Courier</span><h2></h2><p class="text-2"></p></div></div></div>`;
+  const el = html`<div class="inter"><div class="inter-body"><div class="col" style="gap: 6px"><span class="meta" style="font-weight: 600">Ownsend</span><h2></h2><p class="text-2"></p></div></div></div>`;
   q(el, "h2").textContent = title;
   if (lead) append(q(el, "p"), lead); else q(el, "p").remove();
   append(q(el, ".inter-body"), body);

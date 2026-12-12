@@ -13,7 +13,7 @@ const ACTION = {
   add: { tone: "progress", label: "Add" },
   identical: { tone: "good", label: "Leave unchanged, identical" },
   differs: { tone: "warning", label: "Leave unchanged, differs" },
-  added: { tone: "good", label: "Added by Courier" },
+  added: { tone: "good", label: "Added by Ownsend" },
   failed: { tone: "bad", label: "Failed to add" },
 };
 
@@ -25,7 +25,7 @@ const ACTION = {
 export function dnsTable(records, opts) {
   const { domain, postAdd = false } = opts;
   const el = html`<div class="panel"></div>`;
-  el.append(html`<div class="policy">Courier adds records only under <span class="mono">cf-bounce.${domain}</span>, <span class="mono">cf-bounce._domainkey</span> and <span class="mono">_dmarc</span>; it never changes existing SPF, DMARC or MX records.</div>`);
+  el.append(html`<div class="policy">Ownsend adds records only under <span class="mono">cf-bounce.${domain}</span>, <span class="mono">cf-bounce._domainkey</span> and <span class="mono">_dmarc</span>; it never changes existing SPF, DMARC or MX records.</div>`);
   const t = html`<table class="dns"><colgroup><col style="width: 170px"><col><col><col style="width: 170px">${postAdd ? html`<col style="width: 190px">` : ""}</colgroup><thead><tr><th scope="col">Record</th><th scope="col">Required</th><th scope="col">Existing</th><th scope="col">Action</th>${postAdd ? html`<th scope="col">Verification</th>` : ""}</tr></thead><tbody></tbody></table>`;
   const tb = q(t, "tbody");
   const mx = records.filter((r) => r.type === "MX");
@@ -38,13 +38,13 @@ export function dnsTable(records, opts) {
       mxNoteDone = true;
       notes.push(note("info", html`<span>${mx.length === 1 ? "The MX record applies" : `The ${COUNT[mx.length] ?? mx.length} MX records apply`} only to the bounce subdomain <span class="mono">cf-bounce.${domain}</span>. Mail sent to <span class="mono">${domain}</span> itself keeps its current routing.</span>`));
     }
-    if (r.action === "differs") notes.push(note("warning", html`<span>The existing ${r.name.startsWith("_dmarc") ? "DMARC" : "SPF"} record differs from the required one, so this record may fail verification and the domain stays Pending. Courier leaves it unchanged; edit it in Cloudflare DNS.</span>`));
+    if (r.action === "differs") notes.push(note("warning", html`<span>The existing ${r.name.startsWith("_dmarc") ? "DMARC" : "SPF"} record differs from the required one, so this record may fail verification and the domain stays Pending. Ownsend leaves it unchanged; edit it in Cloudflare DNS.</span>`));
     if (r === noDmarc && opts.dmarcChoice !== undefined && !postAdd) {
       const rg = radioGroup({ name: "dmarc", legend: `DMARC policy for ${domain}`, value: opts.dmarcChoice ?? "reject", onChange: opts.onDmarcChange, options: [
         { value: "reject", label: html`<span><span class="mono">p=reject</span>, as Cloudflare suggests</span>` },
         { value: "none", label: html`<span>Add with <span class="mono">p=none</span> instead</span>` },
       ] });
-      notes.push(note("info", [html`<span>No <span class="mono">_dmarc</span> record exists. With <span class="mono">p=reject</span>, receivers reject all unauthenticated mail that claims to be from <span class="mono">${domain}</span>, not only Courier’s.</span>`, rg]));
+      notes.push(note("info", [html`<span>No <span class="mono">_dmarc</span> record exists. With <span class="mono">p=reject</span>, receivers reject all unauthenticated mail that claims to be from <span class="mono">${domain}</span>, not only Ownsend’s.</span>`, rg]));
     }
     if (r.action === "failed" && r.error) notes.push(note("bad", html`<span>Could not add this record. Cloudflare: <span class="mono">${r.error}</span></span>`));
     const tr = html`<tr class="rec ${notes.length ? "has-note" : ""}">

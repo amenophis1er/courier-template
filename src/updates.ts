@@ -2,15 +2,15 @@ import type { Env } from "./env";
 import { nowIso } from "./ids";
 
 /**
- * Update check: once a day Courier asks courier.amenophis.dev which release is the latest, and the dashboard says
- * when a newer one exists. The request is a plain GET of a public file: nothing about this Courier is sent (no
+ * Update check: once a day Ownsend asks ownsend.dev which release is the latest, and the dashboard says
+ * when a newer one exists. The request is a plain GET of a public file: nothing about this Ownsend is sent (no
  * identifier, no counts; the only header is the runtime's own). The answer is cached in KV; a failed or slow fetch keeps
  * the last good answer and shows nothing new. Settings › About turns the check off; the switch is in KV, so every location
- * sees it within about a minute, after which Courier makes no request outside Cloudflare for it.
+ * sees it within about a minute, after which Ownsend makes no request outside Cloudflare for it.
  */
 
-export const VERSION_URL = "https://courier.amenophis.dev/version.json";
-export const CHANGELOG_URL = "https://courier.amenophis.dev/changelog/";
+export const VERSION_URL = "https://ownsend.dev/version.json";
+export const CHANGELOG_URL = "https://ownsend.dev/changelog/";
 const LATEST_KEY = "update:latest:v1";
 const OFF_KEY = "update:check:v1";
 const TIMEOUT_MS = 5_000;
@@ -77,7 +77,7 @@ async function cached(env: Env): Promise<Latest | null> {
 /**
  * Fetches the latest release and caches it. Returns the cached answer (or null) when the check is off, and on any failure:
  * the caller never sees an error, only "nothing new". A release must be a plain X.Y.Z; the changelog link always points
- * at courier.amenophis.dev, whatever the file says.
+ * at ownsend.dev, whatever the file says.
  */
 export async function checkForUpdate(env: Env, fetcher: typeof fetch = fetch): Promise<{ latest: Latest | null; ok: boolean }> {
   if (!(await checkEnabled(env))) return { latest: await cached(env), ok: false };

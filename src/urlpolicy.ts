@@ -2,7 +2,7 @@ import { HttpError } from "./http";
 
 /**
  * SSRF policy (spec §8) for webhook URLs and attachment `path` fetches: https only, a DNS name (no IP literal), not
- * localhost or a reserved suffix, not Courier's own hostname, no credentials. Name-based: Workers cannot see the resolved IP.
+ * localhost or a reserved suffix, not Ownsend's own hostname, no credentials. Name-based: Workers cannot see the resolved IP.
  */
 export function checkOutboundUrl(raw: string, field: string, ownHost?: string): URL {
   let u: URL;
@@ -16,7 +16,7 @@ export function checkOutboundUrl(raw: string, field: string, ownHost?: string): 
   // Cloudflare refuses Worker-to-Worker requests on workers.dev (error 1042): a webhook there would fail on every attempt.
   if (/\.workers\.dev$/.test(host)) throw bad(field, "is a workers.dev address, which a Worker cannot call (Cloudflare error 1042). Give that Worker a custom domain and use it.");
   const own = ownHost?.toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, "");
-  if (own && host === own) throw bad(field, "must not point at Courier itself");
+  if (own && host === own) throw bad(field, "must not point at Ownsend itself");
   return u;
 }
 

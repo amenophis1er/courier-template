@@ -15,7 +15,7 @@ import { outcomeStack } from "../ui/outcome.js";
 export const title = (ctx) => (ctx.variant === "rejection" ? "Rejected request" : "Log");
 export const crumbs = (ctx) => (ctx.variant === "rejection" ? [{ label: "Log", href: "/app/log" }, { label: "Rejected request" }] : [{ label: "Log" }]);
 
-const ATTEMPT = ["accepted", "sent", "partial", "failed", "unknown", "rejected"];
+const ATTEMPT = ["accepted", "sent", "partial", "failed", "unknown", "rejected", "canceled"];
 const RECIPIENT = ["delivered", "deferred", "bounced_soft", "bounced_hard", "complained", "suppressed", "failed", "unknown", "sent", "accepted"];
 const INBOUND = ["forwarded", "stored", "webhook_queued", "webhook_delivered", "webhook_dead", "dropped", "loop_dropped", "forward_failed", "rejected", "unknown"];
 
@@ -186,7 +186,7 @@ export async function openLogRow(r, ctx, tr) {
       const { data } = await get(`/api/inbound/${r.id}`);
       const i = data.inbound;
       if (!r.subject) { q(drawer.el, "h2").textContent = i.subject ?? "(no subject)"; drawer.el.setAttribute("aria-label", i.subject ?? "(no subject)"); }
-      mount(drawer.body, [dl([{ label: "Received", value: html`<span title="${absUtc(i.received_at)}">${relTime(i.received_at)} · ${absUtc(i.received_at)}</span>` }, { label: "From", value: html`<span class="mono" style="font-size: 12px">${i.from}</span>` }, { label: "To", value: html`<span class="mono" style="font-size: 12px">${i.to}</span>` }, { label: "Domain", value: i.domain.name }, { label: "Action", value: i.action.kind === "webhook" ? `Webhook to ${i.action.app.name}` : readable(i.action.kind) }, { label: "Rule", value: i.rule ? html`<a href="/app/domains/${i.rule.domain_id}/rules">${i.rule.name}</a>` : html`<span class="meta">domain default</span>` }, { label: "Courier id", id: i.id }]), html`<div class="note">${icon("info")}<span>${i.outcome_detail}</span></div>`]);
+      mount(drawer.body, [dl([{ label: "Received", value: html`<span title="${absUtc(i.received_at)}">${relTime(i.received_at)} · ${absUtc(i.received_at)}</span>` }, { label: "From", value: html`<span class="mono" style="font-size: 12px">${i.from}</span>` }, { label: "To", value: html`<span class="mono" style="font-size: 12px">${i.to}</span>` }, { label: "Domain", value: i.domain.name }, { label: "Action", value: i.action.kind === "webhook" ? `Webhook to ${i.action.app.name}` : readable(i.action.kind) }, { label: "Rule", value: i.rule ? html`<a href="/app/domains/${i.rule.domain_id}/rules">${i.rule.name}</a>` : html`<span class="meta">domain default</span>` }, { label: "Ownsend id", id: i.id }]), html`<div class="note">${icon("info")}<span>${i.outcome_detail}</span></div>`]);
     } catch (e) { mount(drawer.body, html`<div class="errbox">${icon("bad")}<span>${e.message}</span></div>`); }
     return;
   }
@@ -198,11 +198,25 @@ export async function openLogRow(r, ctx, tr) {
     const outcomes = html`<div></div>`;
     for (const rc of data.recipients) outcomes.append(outcomeStack(rc));
     mount(drawer.body, [
-      dl([{ label: "Sent", value: html`<span title="${absUtc(e.created_at)}">${relTime(e.created_at)} · ${absUtc(e.created_at)}</span>` }, { label: "App", value: html`<a href="/app/apps/${e.app.id}">${e.app.name}</a>` }, { label: "From", value: html`<span class="mono" style="font-size: 12px">${e.from}</span>` }, { label: "Courier id", id: e.id }, { label: "Message id", id: e.cf_message_id }]),
+      dl([{ label: "Sent", value: html`<span title="${absUtc(e.created_at)}">${relTime(e.created_at)} · ${absUtc(e.created_at)}</span>` }, { label: "App", value: html`<a href="/app/apps/${e.app.id}">${e.app.name}</a>` }, { label: "From", value: html`<span class="mono" style="font-size: 12px">${e.from}</span>` }, { label: "Ownsend id", id: e.id }, { label: "Message id", id: e.cf_message_id }]),
       html`<div class="col" style="gap: 4px"><span class="lbl">Recipients</span>${outcomes}</div>`,
+      contentNote(data.body, e.app),
     ]);
   } catch (err) { mount(drawer.body, html`<div class="errbox">${icon("bad")}<span>${err.message}</span></div>`); }
 }
+/** Whether the message's content can be read, and where: the drawer has no viewer, the full page does. */
+function contentNote(body, app) {
+  const st = body?.state ?? "not_retained";
+  const until = body?.expires_at ? absUtc(body.expires_at, { seconds: false }) : null;
+  const text = st === "retained" ? html`<span>Content kept${until ? ` until ${until}` : ""}: open the full page to read it.</span>`
+    : st === "not_retained" && !app.body_retention ? html`<span>Content not kept: ${app.name ?? "this app"} does not keep bodies. <a href="/app/apps/${app.id}/sending">Turn it on in App › Sending</a> to keep new ones for up to 7 days.</span>`
+    : st === "not_retained" ? html`<span>Content not kept for this message: sent before ${app.name ?? "this app"} kept bodies, or while the account's bodies retention was 0 days or storage was full.</span>`
+    : st === "unavailable" ? html`<span>Content could not be read from storage just now: open the full page to try again.</span>`
+    : st === "expired" ? html`<span>Content expired${until ? ` at ${until}` : ""}: bodies are kept for 7 days at most.</span>`
+    : html`<span>Content not available here: the full page says why.</span>`;
+  return html`<div class="note">${icon("info")}${text}</div>`;
+}
+
 const closeBtn = () => { const b = html`<button type="button" class="btn">Close</button>`; b.addEventListener("click", () => (document.querySelector(".drawer .close"))?.click()); return b; };
 
 function rejectionBody(rj) {
@@ -222,7 +236,7 @@ function rejectionBody(rj) {
 /** A rejection code as a sentence; the rows show it, the drawer shows both. */
 export function explain(reason, fallback = "The request was refused before any send.") {
   const killSwitch = "The kill switch is on; sends are refused with 503 sending_disabled.";
-  return { invalid_api_key: "No active key matched the Authorization header.", missing_api_key: "The request carried no Authorization header.", recipient_not_allowed: "A recipient is outside the app’s allow list.", domain_not_granted: "The from address is on a domain this app may not send from.", forbidden_sender: "The from address is on a domain this app may not use, or one that cannot send yet.", app_paused: "The app is paused.", sending_disabled: killSwitch, kill_switch: killSwitch, budget_exceeded: "The app’s daily budget is used up.", daily_quota_exceeded: "The app’s daily budget is used up.", rate_limited: "More requests per minute than the app’s burst allows.", rate_limit_exceeded: "More requests per minute than the app’s burst allows.", validation: "The request body did not validate.", invalid_parameter: "A parameter was not valid.", storage_full: "Courier’s database is full; sends wait until retention frees space.", all_recipients_suppressed: "Every recipient is on the suppression list.", invalid_idempotency_key: "The Idempotency-Key was not valid.", invalid_idempotent_request: "The Idempotency-Key was already used with a different body.", concurrent_idempotent_requests: "Another request with the same Idempotency-Key was running.", idempotent_request_rejected: "The earlier request with this Idempotency-Key was refused.", validation_error: "The request body did not validate." }[reason] ?? fallback;
+  return { invalid_api_key: "No active key matched the Authorization header.", missing_api_key: "The request carried no Authorization header.", recipient_not_allowed: "A recipient is outside the app’s allow list.", domain_not_granted: "The from address is on a domain this app may not send from.", forbidden_sender: "The from address is on a domain this app may not use, or one that cannot send yet.", app_paused: "The app is paused.", sending_disabled: killSwitch, kill_switch: killSwitch, budget_exceeded: "The app’s daily budget is used up.", daily_quota_exceeded: "The app’s daily budget is used up.", rate_limited: "More requests per minute than the app’s burst allows.", rate_limit_exceeded: "More requests per minute than the app’s burst allows.", validation: "The request body did not validate.", invalid_parameter: "A parameter was not valid.", storage_full: "Ownsend’s database is full; sends wait until retention frees space.", all_recipients_suppressed: "Every recipient is on the suppression list.", invalid_idempotency_key: "The Idempotency-Key was not valid.", invalid_idempotent_request: "The Idempotency-Key was already used with a different body.", concurrent_idempotent_requests: "Another request with the same Idempotency-Key was running.", idempotent_request_rejected: "The earlier request with this Idempotency-Key was refused.", validation_error: "The request body did not validate." }[reason] ?? fallback;
 }
 
 async function rejectionPage(ctx) {

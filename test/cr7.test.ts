@@ -170,7 +170,7 @@ describe("stages", () => {
     expect(au.results.map((x) => JSON.parse(x.detail_json).ok)).toContain(false);
   });
 
-  it("a DNS fix that fails marks the rows failed with Cloudflare's text and parks at records_added; the DMARC p=none choice is Courier's own record", async () => {
+  it("a DNS fix that fails marks the rows failed with Cloudflare's text and parks at records_added; the DMARC p=none choice is Ownsend's own record", async () => {
     const id = await created("mail.example.com", "none");
     cf.fail(/\/email\/sending\/subdomains\/[^/]+\/dns$/, 400, 1004, "DNS write refused", 1, "POST");
     let r = await stage(id);
@@ -178,7 +178,7 @@ describe("stages", () => {
     const failedRows = r.body.records.filter((x: any) => x.action === "failed");
     expect(failedRows).toHaveLength(5);
     expect(failedRows[0].error).toContain("DNS write refused");
-    // The DMARC record was created by Courier before the fix failed, with p=none, and is owned.
+    // The DMARC record was created by Ownsend before the fix failed, with p=none, and is owned.
     const dm = cf.records.find((x) => x.name === "_dmarc.mail.example.com");
     expect(dm!.content).toContain("p=none");
     expect((await owned(id)).records).toEqual([dm!.id]);
@@ -353,7 +353,7 @@ describe("sync", () => {
 });
 
 describe("receiving, patch, removal", () => {
-  it("refuses to enable receiving when MX points at a mail provider; enables on an apex with Courier's catch-all; disables what it created", async () => {
+  it("refuses to enable receiving when MX points at a mail provider; enables on an apex with Ownsend's catch-all; disables what it created", async () => {
     const id = await onboarded("example.com");
     cf.records.push({ id: "mx-g", type: "MX", name: "example.com", content: "aspmx.l.google.com", priority: 1 });
     const plan = await dash("GET", `/api/domains/${id}/receiving`);
@@ -380,7 +380,7 @@ describe("receiving, patch, removal", () => {
     expect((await E.DB.prepare("SELECT count(*) AS n FROM audit WHERE action LIKE 'domain.receiving.%'").first<any>()).n).toBe(3);
   });
 
-  it("a subdomain uses routing/dns; a catch-all that is enabled and not Courier's is refused; routing already on is left alone and not disabled later", async () => {
+  it("a subdomain uses routing/dns; a catch-all that is enabled and not Ownsend's is refused; routing already on is left alone and not disabled later", async () => {
     const id = await onboarded("mail.example.com");
     cf.routing.set("zone1", { enabled: true, status: "ready" });
     cf.catchAll.set("zone1", { enabled: true, actions: [{ type: "forward", value: ["someone@example.org"] }], matchers: [{ type: "all" }] });
@@ -411,7 +411,7 @@ describe("receiving, patch, removal", () => {
   });
 
   it("records Cloudflare made with the sending domain: the plan says Cloudflare removes them, except _dmarc, which stays", async () => {
-    // Cloudflare creates every record itself when the sending subdomain is made on a Cloudflare zone; Courier sees them as identical.
+    // Cloudflare creates every record itself when the sending subdomain is made on a Cloudflare zone; Ownsend sees them as identical.
     for (const r of cf.requiredFor("mail.example.com")) cf.records.push({ id: cf.id("rec"), ...r });
     const id = await onboarded();
     const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
@@ -419,22 +419,22 @@ describe("receiving, patch, removal", () => {
     expect(plan.keeps).toEqual(["TXT _dmarc.mail.example.com (made by Cloudflare, which leaves it in place; harmless, delete it in DNS if you like)"]);
   });
 
-  it("a record Courier created and someone changed since is planned for deletion, as removal deletes it", async () => {
+  it("a record Ownsend created and someone changed since is planned for deletion, as removal deletes it", async () => {
     const id = await onboarded();
     const mine = cf.records.find((x) => x.name === "_dmarc.mail.example.com")!;
-    mine.content = "v=DMARC1; p=quarantine"; // edited in place: same id, Courier's
+    mine.content = "v=DMARC1; p=quarantine"; // edited in place: same id, Ownsend's
     await recheckRecords(E, id);
     const plan = (await dash("GET", `/api/domains/${id}/remove-plan`)).body;
-    expect(plan.deletes).toContain("TXT _dmarc.mail.example.com (created by Courier, changed since)");
+    expect(plan.deletes).toContain("TXT _dmarc.mail.example.com (created by Ownsend, changed since)");
     expect(plan.keeps).toEqual([]);
     // A stored view from before the flag existed still tells: the owned ids it does not account for are counted.
     const row = await E.DB.prepare("SELECT dns_json FROM domains WHERE id = ?1").bind(id).first<any>();
     const old = JSON.parse(row.dns_json); for (const rec of old.records) delete rec.owned;
     await E.DB.prepare("UPDATE domains SET dns_json = ?2 WHERE id = ?1").bind(id, JSON.stringify(old)).run();
-    expect((await dash("GET", `/api/domains/${id}/remove-plan`)).body.deletes).toContain("1 more DNS record(s) Courier created");
+    expect((await dash("GET", `/api/domains/${id}/remove-plan`)).body.deletes).toContain("1 more DNS record(s) Ownsend created");
   });
 
-  it("removal is refused while a non-system app holds a grant; the plan lists what goes; removal deletes only what Courier owns and re-adding reuses the row", async () => {
+  it("removal is refused while a non-system app holds a grant; the plan lists what goes; removal deletes only what Ownsend owns and re-adding reuses the row", async () => {
     cf.records.push({ id: "pre-dmarc", type: "TXT", name: "_dmarc.mail.example.com", content: "v=DMARC1; p=none" });
     const id = await onboarded();
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });

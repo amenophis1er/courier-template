@@ -1,3 +1,4 @@
+import { publishedTemplates } from "./templates";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { authenticateKey, type Authed } from "./keys";
@@ -11,7 +12,7 @@ import { mcpServer, requireStr, PROTOCOL_VERSIONS } from "./mcp-transport";
  * App-side MCP server: the public API as tools. One endpoint, POST /mcp, the app key in `Authorization: Bearer`
  * exactly as for /api; the key scopes everything (an app sees its own emails and the inbound messages delivered to its
  * webhook, nothing else). The transport lives in mcp-transport.ts.
- *   claude mcp add --transport http courier https://<host>/mcp --header "Authorization: Bearer <key>"
+ *   claude mcp add --transport http ownsend https://<host>/mcp --header "Authorization: Bearer <key>"
  */
 export { PROTOCOL_VERSIONS };
 
@@ -21,28 +22,34 @@ const ADDR_LIST = { oneOf: [ADDR, { type: "array", items: ADDR, maxItems: 50 }],
 export const TOOLS = [
   {
     name: "send_email",
-    description: "Send a transactional email through Courier from one of this app's granted domains. Same contract as POST /api/emails: the sender domain must be verified and granted to the app; suppressed recipients are dropped and reported. Returns the Courier id and the RFC Message-ID.",
+    description: "Send a transactional email through Ownsend from one of this app's granted domains. Same contract as POST /api/emails: the sender domain must be verified and granted to the app; suppressed recipients are dropped and reported. Returns the Ownsend id and the RFC Message-ID.",
     inputSchema: {
       type: "object",
       properties: {
         from: { ...ADDR, description: "Sender, on a domain this app may send from." },
         to: ADDR_LIST, cc: ADDR_LIST, bcc: ADDR_LIST,
         reply_to: ADDR,
-        subject: { type: "string", maxLength: 998 },
-        text: { type: "string", description: "Plain-text body. Give text, html or both." },
+        subject: { type: "string", maxLength: 998, description: "Required unless the template has a default subject." },
+        text: { type: "string", description: "Plain-text body. Give text, html or both, or a template." },
         html: { type: "string", description: "HTML body." },
+        template: { type: "object", description: "Send a published template instead of html/text (list_templates shows them): its id or alias, and values for its variables. Its subject, from and reply_to apply when you leave them out.", properties: { id: { type: "string" }, variables: { type: "object", additionalProperties: { type: ["string", "number"] } } }, required: ["id"] },
         headers: { type: "object", additionalProperties: { type: "string" }, description: "Extra headers, e.g. In-Reply-To and References for threading." },
         tags: { type: "array", items: { type: "object", properties: { name: { type: "string" }, value: { type: "string" } }, required: ["name", "value"] } },
         scheduled_at: { type: "string", description: "Send later instead of now: ISO 8601 (2026-08-05T11:52:01Z) or words such as \"in 10 min\", \"tomorrow at 9am\" or \"Friday at 3pm ET\" (no zone: UTC), at most 30 days ahead. The email is charged now and can be rescheduled or canceled until it leaves." },
         idempotency_key: { type: "string", minLength: 1, maxLength: 256, pattern: "^[\\x21-\\x7e]+$", description: "Printable ASCII. Same key within 24 hours replays the first answer instead of sending again (the result then carries replayed: true)." },
       },
-      required: ["from", "to", "subject"],
+      required: ["to"],
     },
+  },
+  {
+    name: "list_templates",
+    description: "The published email templates send_email can use (template: {id, variables}): id, alias, name, default subject and the variables each takes, with their type and fallback.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "get_email",
     description: "Read one email this app sent: addresses, subject, bodies while retained, and per-recipient delivery status.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Courier id, em_…" } }, required: ["id"] },
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Ownsend id, em_…" } }, required: ["id"] },
   },
   {
     name: "list_emails",
@@ -52,12 +59,12 @@ export const TOOLS = [
   {
     name: "reschedule_email",
     description: "Give a scheduled email of this app a new time, while it has not left. Same forms as send_email's scheduled_at; \"now\" sends it at once.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Courier id, em_…" }, scheduled_at: { type: "string" } }, required: ["id", "scheduled_at"] },
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Ownsend id, em_…" }, scheduled_at: { type: "string" } }, required: ["id", "scheduled_at"] },
   },
   {
     name: "cancel_email",
     description: "Cancel a scheduled email of this app before it leaves: nothing is sent and its recipients are refunded to the daily budget. A canceled email cannot be rescheduled.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Courier id, em_…" } }, required: ["id"] },
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The Ownsend id, em_…" } }, required: ["id"] },
   },
   {
     name: "get_inbound",
@@ -92,6 +99,7 @@ async function runTool(env: Env, authed: Authed, name: ToolName, args: Record<st
       const out = await sendEmail(env, authed, req, ip, { ownHost }); // refusals throw HttpError
       return out.headers?.["Idempotent-Replayed"] ? { ...out.body, replayed: true } : out.body;
     }
+    case "list_templates": return { templates: await publishedTemplates(env) };
     case "get_email": return publicEmail(env, requireStr(args, "id"), authed.app.id);
     case "reschedule_email": return rescheduleEmail(env, requireStr(args, "id"), authed.app.id, { scheduled_at: requireStr(args, "scheduled_at") });
     case "cancel_email": return cancelScheduled(env, requireStr(args, "id"), authed.app.id);
@@ -127,8 +135,8 @@ async function runTool(env: Env, authed: Authed, name: ToolName, args: Record<st
 
 export const mcp = mcpServer<Authed>({
   authenticate: (env, req) => authenticateKey(env, req.headers.get("Authorization") ?? undefined, req.headers.get("CF-Connecting-IP") ?? ""),
-  serverInfo: (a, env) => ({ name: "courier", title: `Courier (${a.app.name})`, version: env.COURIER_VERSION }),
-  instructions: (a, ctx) => `Transactional email for the app "${a.app.name}" on ${ctx.ownHost}. send_email sends from this app's granted domains, now or at a scheduled_at (reschedule_email and cancel_email change it until it leaves); get_email, list_emails, list_inbound and get_inbound read what this app sent or received (list_inbound with after= polls for new mail). Nothing outside this app is visible.`,
+  serverInfo: (a, env) => ({ name: "ownsend", title: `Ownsend (${a.app.name})`, version: env.COURIER_VERSION }),
+  instructions: (a, ctx) => `Transactional email for the app "${a.app.name}" on ${ctx.ownHost}. send_email sends from this app's granted domains, with its own body or a published template (list_templates), now or at a scheduled_at (reschedule_email and cancel_email change it until it leaves); get_email, list_emails, list_inbound and get_inbound read what this app sent or received (list_inbound with after= polls for new mail). Nothing outside this app is visible.`,
   tools: () => TOOLS,
   run: (env, a, name, args, ctx) => runTool(env, a, name as ToolName, args, ctx.ip, ctx.ownHost),
 });

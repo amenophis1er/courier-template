@@ -1,5 +1,5 @@
 /**
- * `scheduled_at`, as Resend takes it: ISO 8601, or plain English. Courier reads:
+ * `scheduled_at`, as Resend takes it: ISO 8601, or plain English. Ownsend reads:
  *
  *   ISO 8601        2026-08-05T11:52:01.858Z, 2026-08-05T13:52+02:00, 2026-08-05 11:52 (no offset: UTC)
  *   relative        in 1 min, in 2 hours, in 1 hour 30 minutes, in a day, 90 seconds from now, now
@@ -28,7 +28,7 @@ const ZONES: Record<string, string> = {
   cet: "Europe/Paris", cest: "Europe/Paris", bst: "Europe/London",
 };
 
-/** The instant `s` names, read at `now`; null when Courier cannot read it. */
+/** The instant `s` names, read at `now`; null when Ownsend cannot read it. */
 export function parseWhen(input: string, now: Date = new Date()): Date | null {
   const s = input.trim().toLowerCase().replace(/\s+/g, " ");
   if (!s || s.length > 100) return null;
@@ -158,7 +158,7 @@ function wallDate(now: Date, zone: Zone) {
 
 /**
  * The instant a wall time names in a zone. NaN when that wall time does not exist (skipped by a daylight-saving change) or
- * happens twice (repeated by one): Courier does not guess, the caller gives an offset instead.
+ * happens twice (repeated by one): Ownsend does not guess, the caller gives an offset instead.
  */
 function toInstant(day: { y: number; mo: number; d: number }, add: number, t: { h: number; m: number }, zone: Zone): number {
   const wall = Date.UTC(day.y, day.mo, day.d + add, t.h, t.m);

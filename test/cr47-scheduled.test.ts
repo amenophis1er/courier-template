@@ -34,7 +34,7 @@ beforeEach(async () => {
   ({ app: { id: appId }, key } = await appWithKey({ patch: { daily_budget_recipients: 100 } }));
 });
 
-describe("scheduled_at: what Courier reads", () => {
+describe("scheduled_at: what Ownsend reads", () => {
   const now = new Date("2026-12-10T14:00:00Z"); // a Thursday
   it.each([
     ["2026-12-11T11:52:01.858Z", "2026-12-11T11:52:01.858Z"],
@@ -313,6 +313,23 @@ describe("PATCH /api/emails/:id (reschedule)", () => {
 });
 
 describe("POST /api/emails/:id/cancel", () => {
+  it("a canceled email is not a failure: Overview leaves it out, the Log's failed filter skips it, canceled finds it", async () => {
+    const id = (await send({ scheduled_at: at(3_600_000) })).body.id;
+    expect((await cancel(id)).status).toBe(200);
+    const ov = (await dash("GET", "/api/overview")).body;
+    expect(ov.totals["24h"].failed_or_unknown).toBe(0);
+    expect(ov.recent_failures.map((r: { id: string }) => r.id)).not.toContain(id);
+    const ids = async (q: string) => (await dash("GET", `/api/log?${q}`)).body.rows.map((r: { id: string }) => r.id);
+    expect(await ids("attempt=failed")).not.toContain(id);
+    expect(await ids("attempt=canceled")).toEqual([id]);
+    // A real failure next to it is still counted and listed.
+    const bad = (await send({ subject: "real failure" })).body.id;
+    await E.DB.prepare("UPDATE attempts SET state = 'failed', reason = 'test' WHERE id = ?1").bind(bad).run();
+    expect((await dash("GET", "/api/overview")).body.totals["24h"].failed_or_unknown).toBe(1);
+    expect(await ids("attempt=failed")).toEqual([bad]);
+    expect((await ids("attempt=canceled,failed")).sort()).toEqual([id, bad].sort());
+  });
+
   it("cancels: refunded, recipients failed, job and attachments deleted, reads canceled; twice answers the same; never sent", async () => {
     const id = (await send({ scheduled_at: "in 1 min", attachments: [{ filename: "a.txt", content: btoa("x") }] }, { "Idempotency-Key": "c-1" })).body.id;
     expect(await used()).toBe(1);

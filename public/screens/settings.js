@@ -256,7 +256,8 @@ export async function render(ctx) {
       ];
       const avail = u.available ? html`<div class="callout t-progress"><b>Ownsend ${u.latest.version} is available.</b> <a href="${safeHref(u.latest.changelog_url)}" data-ext target="_blank" rel="noreferrer">What changed</a></div>` : "";
       const how = installer
-        ? html`<p class="help">The installer made this Ownsend, and updates it the same way: sign in with Cloudflare once, check the account, then Update Ownsend. It uploads the latest release and applies its database changes; data, passkeys, secrets and Ownsend's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener">Update with Cloudflare</a></div>`
+        // One root: html() keeps only the first element, which hid the button below until .
+        ? html`<div class="stack-sm"><p class="help">The installer made this Ownsend, and updates it the same way: sign in with Cloudflare once, check the account, then Update now. It uploads the latest release and applies its database changes; data, passkeys, secrets and Ownsend's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener noreferrer">Update Ownsend</a></div></div>`
         : html`<p class="help">Made with the deploy button, Ownsend updates when its GitHub copy changes: pull the release tag from courier-template into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
       const sw = toggle({ label: "Check for new releases", checked: u.check,
         help: "Once a day Ownsend fetches ownsend.dev/version.json, a public file holding the latest version number. Nothing about this Ownsend is sent. Off: Ownsend stops asking within a minute.",

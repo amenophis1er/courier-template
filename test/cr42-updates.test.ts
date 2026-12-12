@@ -3,7 +3,8 @@ import { env } from "cloudflare:workers";
 import { dash, resetDb } from "./dash";
 import { compareVersions, checkForUpdate, updateView, VERSION_URL, CHANGELOG_URL } from "../src/updates";
 import { RUNNERS } from "../src/jobs/scheduled";
-import { patchSettings } from "../src/settings";
+import { patchSettings, updatePage, UPDATE_URL } from "../src/settings";
+import { storeToken } from "../src/token";
 
 const E = env as any;
 const realFetch = globalThis.fetch;
@@ -154,5 +155,17 @@ describe("settings", () => {
     expect(r.body).toMatchObject({ ok: true, update: { available: true, latest: { version: "999.0.0" } } });
     await dash("PATCH", "/api/settings", { updates: { check: false } });
     expect((await dash("POST", "/api/settings/updates/check")).status).toBe(409);
+  });
+});
+
+describe("update link", () => {
+  it("names the account in the installer page's fragment, and falls back to the plain sign-in when the account is unknown or malformed", async () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    expect(updatePage(id)).toBe(`https://install.ownsend.dev/install/#update=${id}`);
+    for (const bad of [null, undefined, "", "acct1", "abc", "g".repeat(32), id.slice(1), id.toUpperCase(), `${id}&x=1`, `${id}0`, `x\n${id}`, `${id}\nx`]) expect(updatePage(bad)).toBe(UPDATE_URL);
+    expect((await dash("GET", "/api/settings")).body.settings.about.update_url).toBe(UPDATE_URL); // no token stored here
+    await storeToken(E, "cf-test-token-value", id, { sub: "sub-owner", ip: "203.0.113.9" });
+    expect((await dash("GET", "/api/settings")).body.settings.about.update_url).toBe(`https://install.ownsend.dev/install/#update=${id}`);
+    await E.KV.delete("token:v1"); // test/dash.ts: a test cleans what it puts in KV
   });
 });

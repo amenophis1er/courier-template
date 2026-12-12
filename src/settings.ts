@@ -27,6 +27,12 @@ export const CONTRACT_URL = "https://ownsend.dev/api";
 export const UNINSTALL_URL = "https://install.ownsend.dev/uninstall/";
 /** The installer's sign-in: for a Ownsend it made, it offers the update. */
 export const UPDATE_URL = "https://install.ownsend.dev/install/login";
+/**
+ * The installer's page for updating this Ownsend: #update=<account id> preselects the account and sends the owner
+ * straight to Cloudflare's sign-in. In the fragment, so it never reaches a server; an account id is not a secret.
+ */
+export const updatePage = (accountId: string | null | undefined) =>
+  /^[0-9a-f]{32}$/.test(accountId ?? "") ? `https://install.ownsend.dev/install/#update=${accountId}` : UPDATE_URL;
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
 export const QUEUES = ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] as const;
 const MB = 1024 * 1024;
@@ -90,7 +96,7 @@ export async function settingsView(env: Env) {
         quota_pct: r.alert_quota_pct, send_to: r.alert_to ?? "",
         ...alertChannels(r),
       },
-      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: UPDATE_URL, update },
+      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: updatePage(token.account_id), update },
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
       // names are the template's; an install that renamed them in the deploy form knows its own.
       uninstall: {

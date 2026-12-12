@@ -334,7 +334,9 @@ async function loadBanners() {
     if (up?.available && dismissed() !== up.latest.version) {
       const dismiss = html`<button type="button" class="btn btn-ghost btn-sm">Dismiss</button>`;
       dismiss.addEventListener("click", () => { try { localStorage.setItem(UPDATE_DISMISSED, up.latest.version); } catch { /* private mode: it shows again next load */ } loadBanners(); });
-      items.push(banner({ tone: "progress", text: html`<span><b>Ownsend ${up.latest.version} is available.</b> You run ${s.settings.about.version}. <a href="${safeHref(up.latest.changelog_url)}" target="_blank" rel="noreferrer">What changed</a></span>`, action: dismiss, link: { href: `${APP_BASE}/settings#about`, label: "How to update" } }));
+      items.push(banner({ tone: "progress", text: html`<span><b>Ownsend ${up.latest.version} is available.</b> You run ${s.settings.about.version}. <a href="${safeHref(up.latest.changelog_url)}" target="_blank" rel="noreferrer">What changed</a></span>`, action: dismiss,
+        // Made by the installer: straight to its update, this account preselected. Otherwise the steps in Settings › About.
+        link: s.settings.uninstall?.installer && s.settings.about.update_url ? { href: s.settings.about.update_url, label: "Update Ownsend", external: true } : { href: `${APP_BASE}/settings#about`, label: "How to update" } }));
     }
     // Not yet acknowledged first, then failures before warnings, then newest.
     const rank = (x) => (x.acknowledged_at ? 2 : 0) + (x.kind === "domain_failed" ? 0 : 1);

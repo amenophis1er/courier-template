@@ -145,7 +145,7 @@ export function banner({ tone, text, link, action, acked, ariaLabel }) {
   const side = html`<span class="banner-acts"></span>`;
   if (acked) side.append(html`<span class="meta text-2">${acked}</span>`);
   else if (action) side.append(action);
-  if (link) side.append(html`<a href="${safeHref(link.href)}">${link.label}</a>`);
+  if (link) side.append(link.external ? html`<a href="${safeHref(link.href)}" target="_blank" rel="noopener noreferrer">${link.label}</a>` : html`<a href="${safeHref(link.href)}">${link.label}</a>`);
   if (side.childNodes.length) el.append(side);
   return el;
 }

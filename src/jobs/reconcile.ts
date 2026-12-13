@@ -127,7 +127,7 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
         try { evs = await fetchEvents(creds, messageId, rows[0].attempt_created_at); } catch (e) { report.graphql_error = e instanceof Error ? e.message : String(e); break; }
         for (const r of rows) {
           report.checked++;
-          const mine = evs.filter((e) => e.to.toLowerCase() === r.address_norm).sort((x, y) => x.datetime.localeCompare(y.datetime));
+          const mine = evs.filter((e) => recipientOf(e) === r.address_norm).sort((x, y) => x.datetime.localeCompare(y.datetime));
           const cur: RecipientState = { status: r.status, terminal: !!r.terminal, rank: r.rank, last_event_at: r.last_event_at, stale: !!r.stale, reason: r.reason, next_check_at: r.next_check_at };
           let next: RecipientState | null = null;
           let last: { status: RecipientStatus; terminal: boolean; reason: string | null; at: string } | null = null;
@@ -178,7 +178,14 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
 
 interface DueRow { id: string; attempt_id: string; address: string; address_norm: string; status: RecipientStatus; terminal: number; rank: number; last_event_at: string | null; stale: number; reason: string | null; next_check_at: string | null; created_at: string; cf_message_id: string; rfc_message_id: string | null; app_id: string; from_addr: string; from_name: string | null; subject: string; attempt_created_at: string; webhook_url: string | null; webhook_state: string }
 
-export interface GraphEvent { datetime: string; status: string; to: string; errorCause: string | null; errorDetail: string | null; isLastEvent: number }
+export interface GraphEvent { datetime: string; status: string; to: string; envelopeTo?: string | null; errorCause: string | null; errorDetail: string | null; isLastEvent: number }
+
+/**
+ * Whose row it is: `envelopeTo`, the one recipient the row is about. `to` is the message's whole To list
+ * ("owner@x, suppressed-probe@d" for a domain probe, seen live 12 Dec 2026), so matching on it never resolved a send with
+ * several recipients. A row without `envelopeTo` falls back to a `to` naming a single address, as before.
+ */
+export const recipientOf = (e: GraphEvent) => (e.envelopeTo || e.to).trim().toLowerCase(); // a list never equals one address
 
 /** `emailSendingAdaptive` rows for one message id, from the attempt's day to today (31-day retention, at most). */
 export async function fetchEvents(creds: { token: string; accountId: string }, messageId: string, since: string): Promise<GraphEvent[]> {
@@ -186,7 +193,7 @@ export async function fetchEvents(creds: { token: string; accountId: string }, m
   const start = new Date(Math.max(Date.parse(since) - 86400_000, Date.now() - 30 * 86400_000)).toISOString();
   const end = new Date(Date.now() + 3600_000).toISOString();
   const query = `query ($accountTag: string!, $start: Time!, $end: Time!, $mid: string!) { viewer { accounts(filter: { accountTag: $accountTag }) {
-    emailSendingAdaptive(filter: { datetime_geq: $start, datetime_leq: $end, messageId: $mid }, limit: 2000, orderBy: [datetime_ASC]) { datetime status to errorCause errorDetail isLastEvent } } } }`;
+    emailSendingAdaptive(filter: { datetime_geq: $start, datetime_leq: $end, messageId: $mid }, limit: 2000, orderBy: [datetime_ASC]) { datetime status to envelopeTo errorCause errorDetail isLastEvent } } } }`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timing.graphqlTimeoutMs);
   try {

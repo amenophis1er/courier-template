@@ -404,6 +404,47 @@ describe("reconciliation §6.3", () => {
     expect(Date.parse(bob.next_check_at) - Date.now()).toBeGreaterThan(3600_000);
   });
 
+  it("(b) rows are matched on envelopeTo; `to` is the whole recipient list (Cloudflare's live shape)", async () => {
+    const gql = (rows: { status: string; to: string; envelopeTo?: string; errorCause?: string }[]) => onOther(async (_input, init) => {
+      expect(JSON.parse(String(init?.body)).query).toContain("envelopeTo");
+      return Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive:
+        rows.map((r, i) => ({ datetime: `2026-12-06T03:00:0${i}Z`, status: r.status, to: r.to, envelopeTo: r.envelopeTo, errorCause: r.errorCause ?? "", errorDetail: null, isLastEvent: 1 })) }] } } });
+    });
+    // Each case its own message id, and only the case under test due.
+    const due = async (id: string) => E.DB.batch([
+      E.DB.prepare("UPDATE recipients SET next_check_at = NULL WHERE attempt_id <> ?1").bind(id),
+      E.DB.prepare("UPDATE attempts SET cf_message_id = ?2 WHERE id = ?1").bind(id, `<${id}@example.org>`),
+      E.DB.prepare("UPDATE recipients SET next_check_at = ?2 WHERE attempt_id = ?1 AND terminal = 0").bind(id, ago(1000)),
+    ]);
+
+    // The domain probe: the owner and a suppressed address, as recorded on 12 Dec 2026.
+    const both = "owner@example.org, suppressed-probe@example.org";
+    const probe = await sent({ subject: "Probe case", to: ["owner@example.org", "suppressed-probe@example.org"] });
+    await E.DB.prepare("UPDATE recipients SET status = 'suppressed', terminal = 1, next_check_at = NULL WHERE attempt_id = ?1 AND address_norm = 'suppressed-probe@example.org'").bind(probe).run();
+    await due(probe);
+    gql([{ status: "rejected", errorCause: "suppressed", to: both, envelopeTo: "suppressed-probe@example.org" }, { status: "delivered", to: both, envelopeTo: "Owner@Example.org" }]);
+    expect(await reconcile(E)).toMatchObject({ checked: 1, applied: 1 });
+    expect(await recipient(probe, "owner@example.org")).toMatchObject({ status: "delivered", terminal: 1, next_check_at: null, last_event_at: "2026-12-06T03:00:01.000Z" });
+    expect(await recipient(probe, "suppressed-probe@example.org")).toMatchObject({ status: "suppressed" });
+
+    // Two real recipients, one delivered and one bounced: each gets its own row.
+    const two = await sent({ subject: "Two recipients case", to: ["ann@example.org", "bob@example.org"] });
+    await due(two);
+    const ab = "ann@example.org, bob@example.org";
+    gql([{ status: "delivered", to: ab, envelopeTo: "ann@example.org" }, { status: "deliveryFailed", to: ab, envelopeTo: "bob@example.org", errorCause: "bounce" }]);
+    expect(await reconcile(E)).toMatchObject({ checked: 2, applied: 2 });
+    expect(await recipient(two, "ann@example.org")).toMatchObject({ status: "delivered", terminal: 1 });
+    expect((await recipient(two, "bob@example.org")).status).not.toBe("delivered");
+
+    // No envelopeTo: a `to` naming one address still counts; one naming several is nobody's.
+    const old = await sent({ subject: "Fallback case", to: ["cy@example.org", "di@example.org"] });
+    await due(old);
+    gql([{ status: "delivered", to: "cy@example.org" }, { status: "delivered", to: "cy@example.org, di@example.org" }]);
+    expect(await reconcile(E)).toMatchObject({ checked: 2, applied: 1 });
+    expect(await recipient(old, "cy@example.org")).toMatchObject({ status: "delivered" });
+    expect(await recipient(old, "di@example.org")).toMatchObject({ status: "sent", terminal: 0 });
+  });
+
   it("(b) GraphQL failure: last_error set, next_check_at untouched; not connected → same", async () => {
     const id = await sent();
     const due = ago(1000);

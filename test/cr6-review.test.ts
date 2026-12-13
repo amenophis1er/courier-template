@@ -158,7 +158,7 @@ describe("webhooks.ts survivors", () => {
     await deliverWebhook(E, d.id);
     const [h] = hits;
     expect(h.init?.redirect).toBe("manual");
-    const parts = h.headers.get("Courier-Signature")!.split(",");
+    const parts = h.headers.get("Ownsend-Signature")!.split(",");
     const t = parts[0].slice(2);
     const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const mac = Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${t}.${h.body}`))), (b) => b.toString(16).padStart(2, "0")).join("");

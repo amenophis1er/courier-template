@@ -21,7 +21,7 @@ export const MAX_TAG_BYTES = 256;
 export const MAX_SCHEDULE_MS = 30 * 86_400_000;
 export const SCHEDULE_PAST_GRACE_MS = 60_000;
 
-/** Cloudflare's allowlist (Email headers reference, 30 Nov 2026) plus `X-*`; `X-Courier-*` is reserved (rule 6). */
+/** Cloudflare's allowlist (Email headers reference, 30 Nov 2026) plus `X-*`; `X-Ownsend-*` is reserved (rule 6). */
 export const HEADER_ALLOWLIST = new Set([
   "in-reply-to", "references", "thread-index", "thread-topic",
   "list-unsubscribe", "list-unsubscribe-post", "list-id", "list-archive", "list-help", "list-owner", "list-post", "list-subscribe", "precedence",
@@ -122,7 +122,7 @@ function parseHeaders(v: unknown): Record<string, string> {
     if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) throw bad(`headers.${name}`, "must not contain line breaks or control characters");
     if (!value.trim()) throw bad(`headers.${name}`, "must not be empty");
     if (bytes(value) > MAX_HEADER_VALUE_BYTES) throw bad(`headers.${name}`, `must be at most ${MAX_HEADER_VALUE_BYTES} bytes`);
-    if (lower.startsWith("x-courier-")) throw bad(`headers.${name}`, "is reserved: Ownsend sets X-Courier-* headers");
+    if (lower.startsWith("x-ownsend-")) throw bad(`headers.${name}`, "is reserved: Ownsend sets X-Ownsend-* headers");
     if (API_FIELD_HEADERS.has(lower)) throw bad(`headers.${name}`, "must be set with its own field, not a header");
     if (!lower.startsWith("x-")) {
       if (!HEADER_ALLOWLIST.has(lower)) throw bad(`headers.${name}`, "is not on Cloudflare's header allowlist");

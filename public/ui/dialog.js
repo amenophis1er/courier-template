@@ -229,7 +229,7 @@ export function keyReveal(opts) {
   if (opts.curl) {
     const c = opts.curl;
     const cmd = `curl ${c.origin}/api/emails \\\n  -H "Authorization: Bearer ${opts.secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"from": "${c.from}", "to": "${c.to}", "subject": "Ownsend test", "text": "It works."}'`;
-    body.push(html`<div class="lab"><span class="l">Try it</span>${codeBlock(cmd)}<span class="help">SDK setup is in the <a href="https://ownsend.dev/api" target="_blank" rel="noopener" data-ext>API reference</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
+    body.push(html`<div class="lab"><span class="l">Try it</span>${codeBlock(cmd)}<span class="help">There are SDKs for <a href="https://ownsend.dev/docs/sdks/typescript/" target="_blank" rel="noopener" data-ext>TypeScript</a> and <a href="https://ownsend.dev/docs/sdks/go/" target="_blank" rel="noopener" data-ext>Go</a>, and every field is in the <a href="https://ownsend.dev/docs/api/send/" target="_blank" rel="noopener" data-ext>API reference</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
   }
   const d = openDialog({ title: opts.title, width: "wide", body, footer: [done] });
   done.addEventListener("click", () => d.close(true));

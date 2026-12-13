@@ -1,5 +1,5 @@
 // Fetch wrapper for /app/api/*. JSON in and out; the Worker's error shape {statusCode, name, message} becomes an
-// ApiError with name, message, status and requestId (X-Courier-Request-Id). The browser sends the page's Origin on
+// ApiError with name, message, status and requestId (X-Ownsend-Request-Id). The browser sends the page's Origin on
 // mutations; the Worker refuses cross-origin writes with 403 bad_origin.
 //
 export class ApiError extends Error {
@@ -35,7 +35,7 @@ export async function request(method, path, body) {
   let res;
   try { res = await fetch(BASE + path, init); }
   catch (e) { throw new ApiError(0, "network", "Could not reach Ownsend. Check the connection and try again.", null); }
-  const requestId = res.headers.get("X-Courier-Request-Id");
+  const requestId = res.headers.get("X-Ownsend-Request-Id");
   let data = null;
   const text = res.type === "opaqueredirect" ? "" : await res.text();
   if (text) { try { data = JSON.parse(text); } catch { data = null; } }

@@ -33,7 +33,7 @@ describe("POST /api/emails: happy paths (spec §3.4, §3.5, §5.1)", () => {
     expect(sent.cc).toEqual([{ address: "bob@example.org", name: "Bob" }]);
     expect(sent.bcc).toEqual([{ address: "c@example.org" }]);
     expect(sent.reply_to).toBe("help@a.example.com");
-    expect(sent.headers).toEqual({ "X-Case": "7", "In-Reply-To": "<x@y>", "X-Courier-Id": r.body.id, "X-Courier-App": "shop" });
+    expect(sent.headers).toEqual({ "X-Case": "7", "In-Reply-To": "<x@y>", "X-Ownsend-Id": r.body.id, "X-Ownsend-App": "shop" });
     expect(sent.tags).toBeUndefined();
     const a = await attempt(r.body.id);
     expect(a).toMatchObject({ app_id: app.id, domain_id: "dom_a", state: "sent", recipient_count: 3, charged: 3, cf_message_id: MESSAGE_ID, rfc_message_id: MESSAGE_ID, response_status: 200, from_addr: "orders@a.example.com", from_name: "Shop", reply_to: "help@a.example.com", request_ip: IP, body_r2_key: null });
@@ -163,7 +163,7 @@ describe("POST /api/emails: refusals before admission write a rejection, not an 
     const cases: [Record<string, unknown>, RegExp][] = [
       [{ to: [] }, /^to /], [{ from: undefined }, /^from /], [{ subject: "" }, /^subject /], [{ subject: "a\r\nBcc: x" }, /^subject /],
       [{ text: undefined }, /html or text/], [{ reply_to: ["a@b.co", "c@d.co"] }, /^reply_to /], [{ scheduled_at: "2030-01-01" }, /^scheduled_at /],
-      [{ react: "<X/>" }, /^react /], [{ headers: { From: "x" } }, /headers.From .*own field/], [{ headers: { "X-Courier-Id": "x" } }, /reserved/],
+      [{ react: "<X/>" }, /^react /], [{ headers: { From: "x" } }, /headers.From .*own field/], [{ headers: { "X-Ownsend-Id": "x" } }, /reserved/],
       [{ headers: { "Message-ID": "<a@b>" } }, /allowlist/], [{ headers: { "X-A": "a\nb" } }, /line breaks/], [{ headers: { Subject: "x" } }, /own field/],
       [{ to: Array.from({ length: 51 }, (_, i) => `u${i}@example.org`) }, /at most 50/], [{ attachments: [{ filename: "a.txt" }] }, /exactly one of content/],
       [{ attachments: [{ filename: "a.txt", content: "not base64!!" }] }, /base64/], [{ attachments: [{ filename: "../x", content: "aGk=" }] }, /filename/],

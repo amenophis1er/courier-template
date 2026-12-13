@@ -38,7 +38,7 @@ export interface McpServerSpec<A> {
 }
 
 interface Rpc { jsonrpc: "2.0"; id?: unknown; method: string; params?: unknown }
-export const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, accept", "Access-Control-Expose-Headers": "X-Courier-Request-Id, WWW-Authenticate" };
+export const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, accept", "Access-Control-Expose-Headers": "X-Ownsend-Request-Id, WWW-Authenticate" };
 
 export function requireStr(args: Record<string, unknown>, k: string): string {
   const v = args[k];

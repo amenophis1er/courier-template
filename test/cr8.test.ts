@@ -389,7 +389,7 @@ describe("handler: drop, store, webhook", () => {
     for (let i = 0; i < 40; i++) h.append(`X-Pad-${i}`, '"'.repeat(1200));
     const rec = headersRecord(h);
     expect(JSON.stringify(rec).length).toBeLessThanOrEqual(HEADERS_CAP);
-    expect(JSON.parse(JSON.stringify(rec))["x-courier-headers-dropped"]).toMatch(/^\d+$/);
+    expect(JSON.parse(JSON.stringify(rec))["x-ownsend-headers-dropped"]).toMatch(/^\d+$/);
     await putRules([{ name: "keep", match: "exact", local_part: "sales", action: "store" }]);
     const big: Record<string, string> = {}; for (let i = 0; i < 12; i++) big[`X-Big-${i}`] = "y".repeat(8000);
     const m = mail(mime({ extraHeaders: big, attachments: [{ name: "报告.pdf", type: "text/plain\u0001; x", content: "pdf!" }] }));
@@ -471,7 +471,7 @@ describe("handler: drop, store, webhook", () => {
       await onJob(m, envWithHost);
       expect(m.acked).toBe(true);
       expect(hits).toHaveLength(1);
-      expect(hits[0].headers.get("Courier-Signature")).toBeTruthy();
+      expect(hits[0].headers.get("Ownsend-Signature")).toBeTruthy();
       const url = hits[0].body.data.inbound.attachments[0].url as string;
       expect(url).toMatch(new RegExp(`^https://courier\\.example\\.com/api/inbound/${row.id}/attachments/0\\?exp=\\d+&sig=[A-Za-z0-9_-]+$`));
       const exp = Number(new URL(url).searchParams.get("exp"));

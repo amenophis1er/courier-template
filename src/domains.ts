@@ -696,7 +696,7 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
     const res = await cfCall<SendResult>(env, "POST", "/accounts/{account_id}/email/sending/send", {
       from: { address: from, name: "Ownsend" }, to: [{ address: owner }, { address: probeTo }], subject,
       text: `Ownsend checked that ${r.name} drops suppressed recipients. Nothing to do: this message confirms the setting on your side. Probe ${tries} of ${PROBE_MAX_TRIES}.`,
-      headers: { "X-Courier-Id": aid, "X-Courier-App": sysName },
+      headers: { "X-Ownsend-Id": aid, "X-Ownsend-App": sysName },
     });
     result = res.result; responseJson = JSON.stringify(res.raw).slice(0, 16384);
     const ok = (result.queued ?? []).concat(result.delivered ?? []).map((x) => x.toLowerCase());

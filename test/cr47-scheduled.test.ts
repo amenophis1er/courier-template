@@ -94,7 +94,7 @@ describe("POST /api/emails with scheduled_at", () => {
     expect(await used()).toBe(1);
     const a = await row(id);
     expect(a).toMatchObject({ state: "accepted", queued_at: a.scheduled_at, dispatched_at: null });
-    expect((await get(id)).body).toMatchObject({ last_event: "scheduled", scheduled_at: a.scheduled_at, courier: { status: "accepted" } });
+    expect((await get(id)).body).toMatchObject({ last_event: "scheduled", scheduled_at: a.scheduled_at, ownsend: { status: "accepted" } });
     // A message that arrives before it is due sends nothing and claims nothing.
     expect(await dispatchQueued(E, id)).toBe("skipped");
     expect(await row(id)).toMatchObject({ dispatched_at: null });
@@ -109,7 +109,7 @@ describe("POST /api/emails with scheduled_at", () => {
     expect(await dispatchQueued(E, id)).toBe("sent");
     expect(calls).toHaveLength(1);
     expect(await job(id)).toBeNull();
-    expect((await get(id)).body).toMatchObject({ last_event: "sent", courier: { status: "sent" } });
+    expect((await get(id)).body).toMatchObject({ last_event: "sent", ownsend: { status: "sent" } });
   });
 
   it("due within the window: on the queue at once, delayed to its time; outside it, not", async () => {
@@ -341,7 +341,7 @@ describe("POST /api/emails/:id/cancel", () => {
     expect(await job(id)).toBeNull();
     expect(await E.R2.get(jobAttachmentsKey(id))).toBeNull();
     const g = (await get(id)).body;
-    expect(g).toMatchObject({ last_event: "canceled", courier: { status: "failed", reason: "canceled", recipients: [{ status: "failed", reason: "Canceled before it was sent." }] } });
+    expect(g).toMatchObject({ last_event: "canceled", ownsend: { status: "failed", reason: "canceled", recipients: [{ status: "failed", reason: "Canceled before it was sent." }] } });
     expect((await cancel(id)).body).toEqual({ object: "email", id });
     // The send retried with its key replays the id (canceled), it does not send again.
     expect((await send({ scheduled_at: "in 1 min", attachments: [{ filename: "a.txt", content: btoa("x") }] }, { "Idempotency-Key": "c-1" })).body.id).toBe(id);

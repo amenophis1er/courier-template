@@ -119,7 +119,7 @@ async function hmacHex(secret: string, data: string): Promise<string> {
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** `Courier-Signature: t=<unix>,v1=<hmac>[,v1=<hmac>]` over `<t>.<body>` for every live secret (active and retiring). */
+/** `Ownsend-Signature: t=<unix>,v1=<hmac>[,v1=<hmac>]` over `<t>.<body>` for every live secret (active and retiring). */
 export async function signPayload(secrets: string[], body: string, t = Math.floor(Date.now() / 1000)): Promise<string> {
   const parts = [`t=${t}`];
   for (const s of secrets) parts.push(`v1=${await hmacHex(s, `${t}.${body}`)}`);
@@ -160,7 +160,7 @@ export async function deliverWebhook(env: Env, deliveryId: string, ownHost?: str
   try {
     const res = await outbound.fetch(url, {
       method: "POST", redirect: "manual", signal: ctrl.signal, body,
-      headers: { "Content-Type": "application/json", "User-Agent": `Courier/${env.COURIER_VERSION ?? "dev"}`, "Courier-Signature": await signPayload(secrets, body), "Courier-Event-Id": row.event_id, "Courier-Delivery-Id": row.id },
+      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.COURIER_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload(secrets, body), "Ownsend-Event-Id": row.event_id, "Ownsend-Delivery-Id": row.id },
     });
     status = res.status;
     await readCapped(res, RESPONSE_READ_CAP);

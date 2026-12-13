@@ -21,7 +21,8 @@ describe("routes", () => {
     const r = await SELF.fetch("https://courier.test/api/emails", { method: "POST" });
     expect(r.status).toBe(401);
     expect(await r.json()).toEqual({ statusCode: 401, name: "missing_api_key", message: expect.any(String) });
-    expect(r.headers.get("X-Courier-Request-Id")).toMatch(/^req_[0-9A-Z]{26}$/);
+    expect(r.headers.get("X-Ownsend-Request-Id")).toMatch(/^req_[0-9A-Z]{26}$/);
+    expect(r.headers.get("X-Courier-Request-Id")).toBeNull(); // renamed in 0.1.36, no alias
     for (const t of ["keys", "grants"]) await env.DB.prepare(`DELETE FROM ${t}`).run();
     await env.DB.prepare("DELETE FROM apps WHERE id != 'app_system'").run();
   });
@@ -45,7 +46,7 @@ describe("routes", () => {
     r = await SELF.fetch("https://courier.test/api/anything", { headers: { Authorization: `Bearer ${key}` } });
     expect(r.status).toBe(404);
     expect(((await r.json()) as { name: string }).name).toBe("not_found");
-    expect(r.headers.get("X-Courier-Request-Id")).toMatch(/^req_[0-9A-Z]{26}$/);
+    expect(r.headers.get("X-Ownsend-Request-Id")).toMatch(/^req_[0-9A-Z]{26}$/);
     for (const t of ["keys", "grants"]) await env.DB.prepare(`DELETE FROM ${t}`).run();
     await env.DB.prepare("DELETE FROM apps WHERE id != 'app_system'").run();
   });
@@ -59,7 +60,7 @@ describe("routes", () => {
   it("/app/api/* without a token is 401 with a request id", async () => {
     const r = await SELF.fetch("https://courier.test/app/api/whoami");
     expect(r.status).toBe(401);
-    expect(r.headers.get("X-Courier-Request-Id")).toBeTruthy();
+    expect(r.headers.get("X-Ownsend-Request-Id")).toBeTruthy();
   });
 
   it("unknown paths are 404", async () => {

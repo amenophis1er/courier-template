@@ -40,7 +40,7 @@ beforeEach(async () => {
   hits = []; hookStatus = 200;
   onOther(async (input, init) => {
     const h = new Headers(init?.headers);
-    hits.push({ url: String(input), body: JSON.parse(String(init?.body)), sig: h.get("Courier-Signature"), event: h.get("Courier-Event-Id") });
+    hits.push({ url: String(input), body: JSON.parse(String(init?.body)), sig: h.get("Ownsend-Signature"), event: h.get("Ownsend-Event-Id") });
     return new Response("ok", { status: hookStatus });
   });
 });
@@ -108,7 +108,7 @@ describe("webhook notices", () => {
     expect(hits).toHaveLength(1);
     const h = hits[0];
     expect(h.url).toBe(HOOK);
-    expect(h.body).toMatchObject({ type: "alert.opened", text: expect.stringContaining("a.example.com"), content: expect.stringContaining("a.example.com"), data: { kind: "domain_failed", scope: "dom_a", state: "open", link: "https://courier.example.com/app/domains/dom_a" } });
+    expect(h.body).toMatchObject({ type: "alert.opened", text: expect.stringContaining("a.example.com"), content: expect.stringContaining("a.example.com"), data: { kind: "domain_failed", scope: "dom_a", state: "open", link: "https://courier.example.com/app/domains/dom_a", ownsend: "courier.example.com" } });
     const [t, v1] = h.sig!.split(",").map((p) => p.split("=")[1]);
     expect(v1).toBe(await hmacHex(secret, `${t}.${JSON.stringify(h.body)}`));
     expect(h.event).toMatch(/^alert_al_.+_opened$/);

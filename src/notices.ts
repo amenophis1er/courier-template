@@ -224,11 +224,11 @@ async function sendOne(env: Env, authed: Authed, report: NoticeReport, m: { from
 export function hookPayload(type: "alert.opened" | "alert.resolved" | "alert.test", a: AlertRow | null, host: string | undefined, now: string) {
   if (!a) {
     const text = "Ownsend: test alert. If you can read this, alerts reach this webhook.";
-    return { type, created_at: now, text, content: text, data: { courier: host ?? null } };
+    return { type, created_at: now, text, content: text, data: { ownsend: host ?? null } };
   }
   const n = noticeText(a, type === "alert.opened", host, now);
   const text = `${type === "alert.opened" ? "Ownsend alert" : "Ownsend, resolved"}: ${n.line}${n.link ? ` ${n.link}` : ""}`;
-  return { type, created_at: now, text, content: text.slice(0, 2000), data: { id: a.id, kind: a.kind, scope: a.scope, state: a.state, opened_at: a.opened_at, resolved_at: a.resolved_at, text: n.view.text, link: n.link, courier: host ?? null } };
+  return { type, created_at: now, text, content: text.slice(0, 2000), data: { id: a.id, kind: a.kind, scope: a.scope, state: a.state, opened_at: a.opened_at, resolved_at: a.resolved_at, text: n.view.text, link: n.link, ownsend: host ?? null } };
 }
 
 /** POST one signed alert payload. Never throws: { ok, status, error }. */
@@ -242,7 +242,7 @@ export async function postAlertHook(env: Env, s: Pick<Settings, "alert_webhook_u
   const timer = setTimeout(() => ctrl.abort(), WEBHOOK_TIMEOUT_MS);
   try {
     const res = await outbound.fetch(url, { method: "POST", redirect: "manual", signal: ctrl.signal, body,
-      headers: { "Content-Type": "application/json", "User-Agent": `Courier/${env.COURIER_VERSION ?? "dev"}`, "Courier-Signature": await signPayload([secret], body), "Courier-Event-Id": eventId } });
+      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.COURIER_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload([secret], body), "Ownsend-Event-Id": eventId } });
     await res.body?.cancel().catch(() => {});
     return res.status >= 200 && res.status < 300 ? { ok: true, status: res.status, error: null } : { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (e) {

@@ -143,7 +143,7 @@ async function run(env: Env, t: OwnerTokenRow, name: string, args: Record<string
     case "get_alert_settings": return { alerts: await alertSettingsView(env) };
     case "set_alert_settings": {
       const out = (await patchSettings(env, { alerts: args }, actor)) as { alert_webhook_secret?: string };
-      return { alerts: await alertSettingsView(env), ...(out.alert_webhook_secret ? { webhook_secret: out.alert_webhook_secret, note: "Shown once: keep it to verify Courier-Signature." } : {}) };
+      return { alerts: await alertSettingsView(env), ...(out.alert_webhook_secret ? { webhook_secret: out.alert_webhook_secret, note: "Shown once: keep it to verify Ownsend-Signature." } : {}) };
     }
     case "test_alerts": return testAlerts(env, ownHost, actor);
     case "list_templates": return templates.listTemplates(env, { limit: optInt(args, "limit", 1, 100, 100), after: optStr(args, "after") ?? null });

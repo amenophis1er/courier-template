@@ -46,7 +46,7 @@ describe("sending with a test key", () => {
   it("never calls Cloudflare: every recipient is recorded delivered, with a sandbox message id", async () => {
     const r = await call(test, msg({ to: ["ann@example.org", "bob@example.org"], cc: ["cc@example.org"] }));
     expect(r.status).toBe(200);
-    expect(r.body.message_id).toMatch(/^<em_[0-9a-z]{26}@sandbox\.courier\.invalid>$/);
+    expect(r.body.message_id).toMatch(/^<em_[0-9a-z]{26}@sandbox\.ownsend\.invalid>$/);
     expect(calls).toEqual([]);
     expect(await attempt(r.body.id)).toMatchObject({ state: "sent", sandbox: 1, charged: 0, budget_day: null });
     expect(await statuses(r.body.id)).toEqual(["ann@example.org:delivered", "bob@example.org:delivered", "cc@example.org:delivered"]);

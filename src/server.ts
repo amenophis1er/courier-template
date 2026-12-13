@@ -10,12 +10,12 @@ import { requestId } from "./ids";
 
 export const server = new Hono<{ Bindings: Env; Variables: { requestId: string } }>();
 
-// Every response under /api/* and /app/api/* carries X-Courier-Request-Id (spec A1).
+// Every response under /api/* and /app/api/* carries X-Ownsend-Request-Id (spec A1).
 server.use("*", async (c, next) => {
   const id = requestId();
   c.set("requestId", id);
   await next();
-  if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/app/api/") || c.req.path.startsWith("/mcp") || c.req.path.startsWith("/oauth/")) c.header("X-Courier-Request-Id", id);
+  if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/app/api/") || c.req.path.startsWith("/mcp") || c.req.path.startsWith("/oauth/")) c.header("X-Ownsend-Request-Id", id);
 });
 
 server.onError((e, c) => errorResponse(c, e));

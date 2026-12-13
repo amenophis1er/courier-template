@@ -222,7 +222,7 @@ export const jobBytes = (parsed: SendRequest, unique: Recipient[]) => new TextEn
 /** A sandbox send: made with a test key. Checked and recorded like any other; never sent, never charged to the budget. */
 export const isSandbox = (authed: Authed) => !authed.app.is_system && authed.key?.mode === "test";
 /** The message id a sandbox send is given: never a real one, so nothing can match it. */
-export const sandboxMessageId = (id: string) => `<${id.toLowerCase()}@sandbox.courier.invalid>`;
+export const sandboxMessageId = (id: string) => `<${id.toLowerCase()}@sandbox.ownsend.invalid>`;
 
 export async function admit(env: Env, authed: Authed, p: Prepared, ip: string, reject: Reject, opts: { queued?: boolean; held?: boolean } = {}): Promise<{ replay: SendOutcome } | { admission: Admission }> {
   const { app, key } = authed;
@@ -569,7 +569,9 @@ const restAddr = (a: Addr) => (a.name ? { address: a.address, name: a.name } : {
 /** REST payload; empty recipient fields are omitted (Cloudflare needs at least one of to/cc/bcc, not `to` specifically). */
 export function buildPayload(p: SendRequest, attachments: Attachment[], id: string, appName: string, recipients: Recipient[]) {
   const by = (f: Field) => recipients.filter((u) => u.field === f).map((u) => restAddr(u.a));
-  const headers: Record<string, string> = { ...p.headers, "X-Courier-Id": id, "X-Courier-App": appName.replace(/[^\x20-\x7e]/g, "?") };
+  // An email scheduled before 0.1.36 may carry an app's own x-ownsend-* header (the reserved prefix was x-courier- then): Ownsend's win.
+  const own = Object.fromEntries(Object.entries(p.headers ?? {}).filter(([k]) => !k.toLowerCase().startsWith("x-ownsend-")));
+  const headers: Record<string, string> = { ...own, "X-Ownsend-Id": id, "X-Ownsend-App": appName.replace(/[^\x20-\x7e]/g, "?") };
   const body: Record<string, unknown> = { from: restAddr(p.from), subject: p.subject, headers };
   for (const f of ["to", "cc", "bcc"] as const) { const l = by(f); if (l.length) body[f] = l; }
   if (p.reply_to) body.reply_to = p.reply_to.address;

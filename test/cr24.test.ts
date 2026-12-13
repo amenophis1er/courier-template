@@ -195,7 +195,7 @@ describe("Message-ID of outbound mail", () => {
     const d = await E.DB.prepare("SELECT payload_json FROM deliveries WHERE event_type = 'email.sent'").first<any>();
     expect(JSON.parse(d.payload_json).data.email).toMatchObject({ id: r.body.id, message_id: "<abc123@a.example.com>" });
     const g = await call(key, undefined, {}, "GET", `/api/emails/${r.body.id}`);
-    expect(g.body.courier.rfc_message_id).toBe("<abc123@a.example.com>");
+    expect(g.body.ownsend.rfc_message_id).toBe("<abc123@a.example.com>");
   });
   it("a later state change from Cloudflare's event stream carries the message id too (events.ts path)", async () => {
     cfPlan({ result: { message_id: "<ev1@a.example.com>", queued: ["ann@example.org"] } });

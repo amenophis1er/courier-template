@@ -22,7 +22,8 @@ import { updateView, setCheckEnabled, checkEnabled, checkForUpdate } from "./upd
  */
 
 export const RELEASES_URL = "https://github.com/ownsend-dev/ownsend/releases";
-export const CONTRACT_URL = "https://ownsend.dev/api";
+/** The API reference in the docs. ownsend.dev/api, where installs up to 0.1.35 point, forwards there. */
+export const CONTRACT_URL = "https://ownsend.dev/docs/api/";
 /** The OAuth installer's uninstall page: an installer-made Ownsend is removed there, with a fresh sign-in. */
 export const UNINSTALL_URL = "https://install.ownsend.dev/uninstall/";
 /** The installer's sign-in: for a Ownsend it made, it offers the update. */

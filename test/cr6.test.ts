@@ -191,16 +191,19 @@ describe("webhook outbox §3.7 / §6.2", () => {
     expect(await deliveries()).toHaveLength(0);
   });
 
-  it("delivers with Courier-Signature over t.body for every live secret; marks delivered", async () => {
+  it("delivers with Ownsend-Signature over t.body for every live secret; marks delivered", async () => {
     await sent();
     const [d] = await deliveries();
     const r = await deliverWebhook(E, d.id);
     expect(r).toMatchObject({ outcome: "delivered", status: 200 });
     expect(hits).toHaveLength(1);
-    const sig = hits[0].headers.get("Courier-Signature")!;
+    const sig = hits[0].headers.get("Ownsend-Signature")!;
     expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
-    expect(hits[0].headers.get("Courier-Event-Id")).toBe(d.event_id);
+    expect(hits[0].headers.get("Ownsend-Event-Id")).toBe(d.event_id);
     expect(hits[0].headers.get("Content-Type")).toBe("application/json");
+    // renamed outright in 0.1.36, the old names are not sent alongside.
+    expect(hits[0].headers.get("User-Agent")).toMatch(/^Ownsend\//);
+    expect([...hits[0].headers.keys()].filter((k) => k.includes("courier"))).toEqual([]);
     // Verify with the secret the dashboard showed at creation (rotate to get one in hand).
     const rot = await dash("POST", `/api/apps/${appId}/webhook/rotate`);
     expect(rot.status).toBe(200);
@@ -209,7 +212,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     const d2 = (await deliveries()).find((x) => x.id !== d.id)!;
     await deliverWebhook(E, d2.id);
     const h = hits[1];
-    const parts = h.headers.get("Courier-Signature")!.split(",");
+    const parts = h.headers.get("Ownsend-Signature")!.split(",");
     const t = Number(parts[0].slice(2));
     const expected = await signPayload([secret], h.body, t);
     // Two live secrets (old retiring + new active): the new one's v1 must be among them.
@@ -295,7 +298,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     // Replaying the same event (different event id, same outcome) → no second email.delivered.
     await handleEvent(E, event({}, { eventId: "evt-dup-delivered" }));
     expect(await deliveries()).toHaveLength(2);
-    // The payload's id is the delivery's event id (what the Courier-Event-Id header carries).
+    // The payload's id is the delivery's event id (what the Ownsend-Event-Id header carries).
     for (const x of d) expect(JSON.parse(x.payload_json).id).toBe(x.event_id);
     expect(d[1].event_id).toBe(`evt_${id}_${(await recipient(id)).id}_delivered`);
   });
@@ -639,10 +642,10 @@ describe("send log and detail", () => {
     const id = await sent({ to: ["ann@example.org"], cc: ["bob@example.org"], reply_to: "help@a.example.com", html: "<b>x</b>" });
     const r = await call(key, undefined, {}, "GET", `/api/emails/${id}`);
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ object: "email", id, from: "Shop <orders@a.example.com>", to: ["ann@example.org"], cc: ["bob@example.org"], bcc: [], reply_to: ["help@a.example.com"], subject: "Order 1", html: null, text: null, last_event: "sent", scheduled_at: null, courier: { status: "sent", cf_message_id: MESSAGE_ID } });
-    expect(r.body.courier.recipients).toHaveLength(2);
-    expect(r.body.courier.recipients[0]).toMatchObject({ address: "ann@example.org", field: "to", status: "sent", terminal: false });
-    expect(r.body).not.toHaveProperty("courier.recipients.0.id");
+    expect(r.body).toMatchObject({ object: "email", id, from: "Shop <orders@a.example.com>", to: ["ann@example.org"], cc: ["bob@example.org"], bcc: [], reply_to: ["help@a.example.com"], subject: "Order 1", html: null, text: null, last_event: "sent", scheduled_at: null, ownsend: { status: "sent", cf_message_id: MESSAGE_ID } });
+    expect(r.body.ownsend.recipients).toHaveLength(2);
+    expect(r.body.ownsend.recipients[0]).toMatchObject({ address: "ann@example.org", field: "to", status: "sent", terminal: false });
+    expect(r.body).not.toHaveProperty("ownsend.recipients.0.id");
     await handleEvent(E, deferred("bob@example.org", "d1"));
     expect((await call(key, undefined, {}, "GET", `/api/emails/${id}`)).body.last_event).toBe("delivery_delayed");
     await handleEvent(E, event({}, { eventId: "d2" }));
@@ -703,7 +706,7 @@ describe("review round 1: fixes pinned", () => {
     await E.DB.prepare("UPDATE deliveries SET lease_until = ?2, updated_at = ?2 WHERE id = ?1").bind(d.id, ago(6 * 60_000)).run();
     expect(await outboxRun(E)).toBe(1);
     expect((await deliverWebhook(E, d.id)).outcome).toBe("delivered");
-    expect(hits[0].headers.get("Courier-Event-Id")).toBe(d.event_id);
+    expect(hits[0].headers.get("Ownsend-Event-Id")).toBe(d.event_id);
   });
 
   it("no live signing secret → the delivery dies unsigned-nothing-sent", async () => {
@@ -863,11 +866,11 @@ describe("review round 1: fixes pinned", () => {
     expect((await recipient(id)).status).toBe("bounced_soft");
   });
 
-  it("GET /api/emails/{id} carries courier.reason and no owner-only fields", async () => {
+  it("GET /api/emails/{id} carries ownsend.reason and no owner-only fields", async () => {
     const id = await sent();
     const r = (await call(key, undefined, {}, "GET", `/api/emails/${id}`)).body;
-    expect(Object.keys(r).sort()).toEqual(["bcc", "cc", "courier", "created_at", "from", "html", "id", "last_event", "object", "reply_to", "scheduled_at", "subject", "text", "to"]);
-    expect(Object.keys(r.courier).sort()).toEqual(["cf_message_id", "reason", "recipients", "rfc_message_id", "status"]);
+    expect(Object.keys(r).sort()).toEqual(["bcc", "cc", "created_at", "from", "html", "id", "last_event", "object", "ownsend", "reply_to", "scheduled_at", "subject", "text", "to"]);
+    expect(Object.keys(r.ownsend).sort()).toEqual(["cf_message_id", "reason", "recipients", "rfc_message_id", "status"]);
   });
 });
 

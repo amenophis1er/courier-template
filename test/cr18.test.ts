@@ -40,7 +40,7 @@ beforeEach(async () => {
 describe("MCP transport", () => {
   it("needs the app key before anything else; GET and DELETE are 405; every answer carries the request id", async () => {
     const r = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, null);
-    expect(r.status).toBe(401); expect(r.body.name).toBe("missing_api_key"); expect(r.headers.get("X-Courier-Request-Id")).toMatch(/^req_/);
+    expect(r.status).toBe(401); expect(r.body.name).toBe("missing_api_key"); expect(r.headers.get("X-Ownsend-Request-Id")).toMatch(/^req_/);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "ck_notakey")).status).toBe(401);
     // Authentication comes before the body is even looked at: a malformed body without a key is still 401, not 400.
     expect((await rpc("{not json", null)).status).toBe(401);
@@ -53,7 +53,7 @@ describe("MCP transport", () => {
     expect(g.status).toBe(405); expect(g.headers.get("Allow")).toBe("POST, OPTIONS");
     expect((await server.request("https://courier.example.com/mcp", { method: "DELETE", headers: { Authorization: `Bearer ${key}` } }, E)).status).toBe(405);
     const ok = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" });
-    expect(ok.status).toBe(200); expect(ok.body).toEqual({ jsonrpc: "2.0", id: 1, result: {} }); expect(ok.headers.get("X-Courier-Request-Id")).toMatch(/^req_/);
+    expect(ok.status).toBe(200); expect(ok.body).toEqual({ jsonrpc: "2.0", id: 1, result: {} }); expect(ok.headers.get("X-Ownsend-Request-Id")).toMatch(/^req_/);
   });
 
   it("initialize negotiates a known protocol version, names the app, and lists only tools; notifications are 202; bad JSON-RPC is refused", async () => {
@@ -90,7 +90,7 @@ describe("MCP tools", () => {
     expect(r.body.result.structuredContent).toEqual({ id: expect.stringMatching(/^em_/), message_id: expect.any(String) });
     expect(JSON.parse(r.body.result.content[0].text)).toEqual(r.body.result.structuredContent);
     expect(calls).toHaveLength(1);
-    expect(calls[0].body.headers).toMatchObject({ "X-Courier-App": "shop", "X-Courier-Id": r.body.result.structuredContent.id });
+    expect(calls[0].body.headers).toMatchObject({ "X-Ownsend-App": "shop", "X-Ownsend-Id": r.body.result.structuredContent.id });
     const again = await call("send_email", { ...msg(), idempotency_key: "k-1" });
     expect(again.body.result.structuredContent).toEqual({ ...r.body.result.structuredContent, replayed: true });
     expect(calls).toHaveLength(1);
@@ -126,7 +126,7 @@ describe("MCP tools", () => {
     expect(res.status).toBe(200);
     const fault = await res.json() as any;
     expect(fault).toMatchObject({ jsonrpc: "2.0", id: 42, error: { code: -32603 } });
-    expect(fault.error.message).toContain(res.headers.get("X-Courier-Request-Id"));
+    expect(fault.error.message).toContain(res.headers.get("X-Ownsend-Request-Id"));
     expect(fault.error.message).not.toContain("d1 down");
   });
 
@@ -148,7 +148,7 @@ describe("MCP tools", () => {
     for (let i = 0; i < 3; i++) { ids.push((await call("send_email", msg({ subject: `S${i}` }))).body.result.structuredContent.id); await new Promise((r) => setTimeout(r, 3)); }
     const g = await call("get_email", { id: ids[0] });
     expect(g.body.result.isError).toBe(false);
-    expect(g.body.result.structuredContent).toMatchObject({ object: "email", id: ids[0], subject: "S0", courier: { status: "sent" } });
+    expect(g.body.result.structuredContent).toMatchObject({ object: "email", id: ids[0], subject: "S0", ownsend: { status: "sent" } });
     expect((await call("get_email", { id: ids[0] }, otherKey)).body.result).toMatchObject({ isError: true, structuredContent: { error: { statusCode: 404 } } });
     expect((await call("get_email", {})).body.result).toMatchObject({ isError: true, structuredContent: { error: { statusCode: 400 } } });
     let l = await call("list_emails", { limit: 2 });

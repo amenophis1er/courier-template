@@ -76,7 +76,7 @@ describe("supported: emails.get", () => {
     expect(data).toMatchObject({ object: "email", id: sent.data!.id, from: FROM, to: ["ann@example.org"], cc: ["cc@example.org"], subject: "Hi", last_event: "sent", scheduled_at: null });
     expect(typeof data!.created_at).toBe("string");
     // Ownsend's addition: each recipient's own status.
-    expect((data as unknown as { courier: { recipients: { address: string; status: string }[] } }).courier.recipients)
+    expect((data as unknown as { ownsend: { recipients: { address: string; status: string }[] } }).ownsend.recipients)
       .toEqual(expect.arrayContaining([expect.objectContaining({ address: "ann@example.org", status: "sent" }), expect.objectContaining({ address: "cc@example.org", status: "sent" })]));
   });
 });

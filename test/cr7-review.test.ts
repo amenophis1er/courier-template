@@ -274,7 +274,7 @@ describe("stages", () => {
     await E.DB.prepare("UPDATE apps SET name = 'courier' WHERE id = 'app_system'").run(); // the header is the system app's current name
     const r = await stage(id);
     await E.DB.prepare("UPDATE apps SET name = 'ownsend' WHERE id = 'app_system'").run();
-    expect(headers["X-Courier-App"]).toBe("courier");
+    expect(headers["X-Ownsend-App"]).toBe("courier");
     expect(r.body.failed).toBeNull();
     expect(r.body.domain).toMatchObject({ stage: "drop_set", drop_suppressed_confirmed_at: null, sendable: false, probe: { tries: 1, last: "owner not queued, probe suppressed" } });
     const a = await E.DB.prepare("SELECT * FROM attempts").first<any>();

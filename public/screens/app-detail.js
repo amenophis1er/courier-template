@@ -298,13 +298,13 @@ async function webhookTab(d, ctx, reload) {
   const cfg = panel({ title: "Endpoint", body: html`<div class="stack">
     <div class="row-between"><div class="col"><span class="meta">URL</span>${wh.url ? html`<span class="mono wrap" style="font-size: 12px">${wh.url}</span>` : html`<span class="meta">Not set. Events are not posted anywhere.</span>`}</div><span class="row">${chip("webhook", wh.state)}${editBtn}${removeBtn}</span></div>
     <div class="row-between" style="border-top: 1px solid var(--c-border); padding-top: 12px"><div class="col"><span>Signing secret</span><span class="meta">${activeSecret ? `active since ${absUtc(activeSecret.created_at, { seconds: false })} · shown only when created` : "created with the first URL"}</span>${retiring ? html`<span class="row">${chip("key", "grace", { label: "Retiring", noGlossary: true })}<span class="meta">previous secret retires ${absUtc(retiring.retire_at, { seconds: false })}</span></span>` : ""}</div>${rotateBtn}</div>
-    <span class="help">Ownsend signs each delivery with <span class="mono">X-Courier-Signature</span> (HMAC-SHA256 over timestamp.body). Verify against both secrets while one is retiring.</span>
+    <span class="help">Ownsend signs each delivery with <span class="mono">Ownsend-Signature</span> (HMAC-SHA256 over timestamp.body). Verify against both secrets while one is retiring.</span>
   </div>` });
   editBtn.addEventListener("click", async () => {
-    const urlF = field({ label: "Webhook URL", control: input({ value: wh.url ?? "", placeholder: "https://billing.example.com/hooks/courier", mono: true }), help: "https only, no credentials in the URL, no private addresses. Empty turns the webhook off." });
+    const urlF = field({ label: "Webhook URL", control: input({ value: wh.url ?? "", placeholder: "https://billing.example.com/hooks/ownsend", mono: true }), help: "https only, no credentials in the URL, no private addresses. Empty turns the webhook off." });
     const { done } = formDialog({ title: wh.url ? "Edit webhook URL" : "Set webhook URL", submitLabel: "Save", fields: [urlF.el], onSubmit: async () => {
       const v = urlF.control.value.trim();
-      if (v && !isHttpsUrl(v)) { urlF.setError("Use an https URL without credentials, such as https://billing.example.com/hooks/courier."); throw new Error("Fix the URL."); }
+      if (v && !isHttpsUrl(v)) { urlF.setError("Use an https URL without credentials, such as https://billing.example.com/hooks/ownsend."); throw new Error("Fix the URL."); }
       const { data } = await patch(`/api/apps/${a.id}`, { webhook_url: v || null });
       return data;
     } });

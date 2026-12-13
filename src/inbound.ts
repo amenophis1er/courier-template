@@ -293,7 +293,7 @@ export function headersRecord(h: Headers): Record<string, string> {
     if (size + entry.length + 40 > HEADERS_CAP) { dropped++; return; }
     size += entry.length; out[k] = v.slice(0, 8192);
   });
-  if (dropped) out["x-courier-headers-dropped"] = String(dropped);
+  if (dropped) out["x-ownsend-headers-dropped"] = String(dropped);
   return out;
 }
 function decodeHeader(v: string | null): string | null {

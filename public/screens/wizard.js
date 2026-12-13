@@ -33,7 +33,7 @@ export async function render(ctx) {
       <section class="fr-body" tabindex="-1"></section>
       <div class="fr-foot"></div>
     </div></main>
-    <footer class="fr-bottom"><span>Ownsend <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://ownsend.dev/api/" target="_blank" rel="noopener noreferrer">API reference</a></footer>
+    <footer class="fr-bottom"><span>Ownsend <span class="mono">v${ctx.whoami?.version ?? ""}</span></span><span aria-hidden="true">·</span><a href="https://ownsend.dev/docs/" target="_blank" rel="noopener noreferrer">Documentation</a></footer>
   </div>`;
   const views = { 1: stepClaim, 2: stepToken, 3: stepDomain, 4: stepApp, 5: stepTest };
   const { body, foot } = await (views[step] ?? stepClaim)(setup, ctx);

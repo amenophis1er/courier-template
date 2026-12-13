@@ -236,7 +236,7 @@ export async function publicEmail(env: Env, id: string, appId: string) {
   return {
     object: "email", id: a.id, from: a.from_name ? `${a.from_name} <${a.from_addr}>` : a.from_addr, to: field("to"), cc: field("cc"), bcc: field("bcc"), reply_to: a.reply_to ? [a.reply_to] : null,
     subject: a.subject, html: body.html, text: body.text, created_at: a.created_at, last_event: scheduledEvent(a) ?? lastEvent(recipients), scheduled_at: a.scheduled_at ?? null, ...(a.sandbox ? { sandbox: true } : {}),
-    courier: { status: a.state, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, reason: a.reason, recipients: recipients.map((r) => ({ address: r.address, field: r.field, status: r.status, terminal: !!r.terminal, stale: !!r.stale, reason: r.reason, last_event_at: r.last_event_at })) },
+    ownsend: { status: a.state, cf_message_id: a.cf_message_id, rfc_message_id: a.rfc_message_id, reason: a.reason, recipients: recipients.map((r) => ({ address: r.address, field: r.field, status: r.status, terminal: !!r.terminal, stale: !!r.stale, reason: r.reason, last_event_at: r.last_event_at })) },
   };
 }
 

@@ -164,7 +164,7 @@ export async function render(ctx) {
     const testBtn = html`<button type="button" class="btn">Send a test alert</button>`;
     const rotateBtn = html`<button type="button" class="btn btn-ghost btn-sm${a.webhook_secret_set ? "" : " hidden"}">New signing secret</button>`;
     const alStatus = html`<span class="meta" role="status"></span>`;
-    const revealSecret = (secret) => keyReveal({ title: "Alert webhook signing secret", label: "Signing secret", secret, warning: "Shown once. Check each alert's Courier-Signature header with it, as for app webhooks. Slack and Discord ignore the header." });
+    const revealSecret = (secret) => keyReveal({ title: "Alert webhook signing secret", label: "Signing secret", secret, warning: "Shown once. Check each alert's Ownsend-Signature header with it, as for app webhooks. Slack and Discord ignore the header." });
     const body = () => ({
       bounce_rate_pct: Number(br.control.value), complaint_rate_pct: Number(cr.control.value), min_recipients_per_hour: Number(minR.control.value),
       cooldown_hours: Number(cool.control.value), quota_pct: Number(quota.control.value), send_to: to.value.trim(), webhook_url: hook.value.trim(),
@@ -184,7 +184,7 @@ export async function render(ctx) {
     };
     saveAl.addEventListener("click", () => save());
     rotateBtn.addEventListener("click", async () => {
-      if (await confirm({ title: "Issue a new signing secret?", verb: "Issue new secret", consequences: ["The current secret stops working at once.", "Update whatever checks the Courier-Signature header."] })) await save({ rotate_webhook_secret: true });
+      if (await confirm({ title: "Issue a new signing secret?", verb: "Issue new secret", consequences: ["The current secret stops working at once.", "Update whatever checks the Ownsend-Signature header."] })) await save({ rotate_webhook_secret: true });
     });
     testBtn.addEventListener("click", async () => {
       testBtn.disabled = true; alStatus.textContent = "Sending a test…";

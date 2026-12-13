@@ -7,7 +7,7 @@ import type { FetchLike } from "../src/outbound";
  * fail once; `dnsStatus` decides what dns/status answers.
  */
 export interface FakeSuppression { id: string; email: string; scope: { type: string; value?: string }; note?: string | null; reason?: string; read_only?: boolean; expires_at?: string | null; created_at?: string }
-export interface Rec { id: string; type: string; name: string; content: string; priority?: number }
+export interface Rec { id: string; type: string; name: string; content: string; priority?: number; locked?: boolean }
 export interface Sub { id: string; name: string; enabled: boolean; events: string[]; source: { type: string; zone_id?: string; domain?: string }; destination: { type: string; queue_id: string } }
 
 export class FakeCloudflare {
@@ -121,7 +121,7 @@ export class FakeCloudflare {
       return this.ok(this.statusFor(sub.tag, sub.name));
     }
     if ((m = path.match(/^\/zones\/([^/]+)\/dns_records(\/([^/]+))?$/))) {
-      if (m[3] && method === "DELETE") { const i = this.records.findIndex((r) => r.id === m![3]); if (i < 0) return this.err(404, 81044, "Record does not exist."); this.records.splice(i, 1); return this.ok({ id: m[3] }); }
+      if (m[3] && method === "DELETE") { const i = this.records.findIndex((r) => r.id === m![3]); if (i < 0) return this.err(404, 81044, "Record does not exist."); if (this.records[i].locked) return this.err(400, 1046, "This record is managed by Email Routing. Disable Email Routing to modify/remove this record."); this.records.splice(i, 1); return this.ok({ id: m[3] }); }
       // The real API returns TXT content quoted (and chunked past 255 bytes); the fake quotes on the way out.
       if (method === "GET") { const name = url.searchParams.get("name"); const type = url.searchParams.get("type"); return this.ok(this.records.filter((r) => (!name || r.name === name) && (!type || r.type === type)).map((r) => (r.type === "TXT" && !r.content.startsWith("\"") ? { ...r, content: `"${r.content}"` } : r))); }
       if (method === "POST") { const r = { id: this.id("rec"), type: body.type, name: body.name, content: body.content, priority: body.priority }; this.records.push(r); return this.ok(r); }
@@ -191,10 +191,12 @@ export class FakeCloudflare {
         if (method === "POST") {
           if (!body?.name || body.name === this.zones.find((x) => x.id === z)?.name) return this.err(400, 2002, "must be a subdomain");
           for (const r of [{ type: "MX", content: "route1.mx.cloudflare.net", priority: 24 }, { type: "MX", content: "route2.mx.cloudflare.net", priority: 7 }, { type: "MX", content: "route3.mx.cloudflare.net", priority: 61 }, { type: "TXT", content: "v=spf1 include:_spf.mx.cloudflare.net ~all" }]) {
-            if (!this.records.some((e) => e.type === r.type && e.name === body.name && e.content === r.content)) this.records.push({ id: this.id("rec"), name: body.name, ...r });
+            if (!this.records.some((e) => e.type === r.type && e.name === body.name && e.content === r.content)) this.records.push({ id: this.id("rec"), name: body.name, ...r, locked: true });
           }
           return this.ok({ enabled: true, status: "ready", name: body.name });
         }
+        // PATCH {name}: unlocks the records Email Routing locked for that name (they can then be deleted like any other).
+        if (method === "PATCH") { for (const x of this.records) if (x.name === body?.name) x.locked = false; return this.ok({ name: body?.name }); }
         if (method === "DELETE") { this.routing.set(z, { enabled: false, status: "unconfigured" }); this.records = this.records.filter((r) => !(r.type === "MX" && r.name === this.zones.find((x) => x.id === z)?.name)); return this.ok({ enabled: false, status: "unconfigured" }); }
         return this.ok({ enabled: true, status: "ready" });
       }

@@ -1000,7 +1000,10 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
     if (await attempt("routing", () => cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/disable`))) { own.routing_zone_by_us = false; if (!own.routing_records.length) own.routing_enabled_by_us = false; }
   }
   if (own.routing_records.length) {
-    // Subdomain routing: delete the records Cloudflare added for us, by id. Never the zone-wide disable call.
+    // Subdomain routing: delete the records Cloudflare added for us, by id. Never the zone-wide disable call. Email Routing
+    // locks them (DNS answers 1046 "managed by Email Routing"), so they are unlocked first, for this name only. A failed
+    // unlock is not reported by itself: the deletes then fail and say why.
+    await cfCall(env, "PATCH", `/zones/${r.zone_id}/email/routing/dns`, { name: r.name }).catch(() => undefined);
     const left: string[] = [];
     for (const recId of own.routing_records) if (!(await attempt(`routing record ${recId}`, () => cfCall(env, "DELETE", `/zones/${r.zone_id}/dns_records/${recId}`)))) left.push(recId);
     own.routing_records = left;

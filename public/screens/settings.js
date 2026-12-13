@@ -258,7 +258,7 @@ export async function render(ctx) {
       const how = installer
         // One root: html() keeps only the first element, which hid the button below until .
         ? html`<div class="stack-sm"><p class="help">The installer made this Ownsend, and updates it the same way: sign in with Cloudflare once, check the account, then Update now. It uploads the latest release and applies its database changes; data, passkeys, secrets and Ownsend's token are kept.</p><div class="row"><a class="btn ${u.available ? "btn-primary" : ""}" href="${safeHref(s.about.update_url)}" target="_blank" rel="noopener noreferrer">Update Ownsend</a></div></div>`
-        : html`<p class="help">Made with the deploy button, Ownsend updates when its GitHub copy changes: pull the release tag from courier-template into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
+        : html`<p class="help">Made with the deploy button, Ownsend updates when its GitHub copy changes: pull the release tag from the Ownsend template (github.com/ownsend-dev/ownsend) into your copy and push, and Workers Builds deploys it. From a clone, pull the tag and run <span class="mono">npm run deploy</span>.</p>`;
       const sw = toggle({ label: "Check for new releases", checked: u.check,
         help: "Once a day Ownsend fetches ownsend.dev/version.json, a public file holding the latest version number. Nothing about this Ownsend is sent. Off: Ownsend stops asking within a minute.",
         onChange: (next) => { save(next); return false; } });
@@ -338,10 +338,10 @@ export async function render(ctx) {
         <li>If you signed in through Cloudflare Access: in Zero Trust, delete the Access application for ${mono(u.host ?? location.host)}.</li>
         <li>Revoke the API tokens: the one Ownsend used${u.token_fingerprint ? html`<span> (fingerprint ${mono(u.token_fingerprint)})</span>` : ""}, and, made with the deploy button, ${mono(`${u.worker_name} build token`)}, which Workers Builds made for deploys. Cloudflare profile › API Tokens.</li>
         <li>Delete the Worker ${mono(u.worker_name)}, the D1 database ${mono(u.d1)}, the KV namespace ${mono(u.kv)}, the R2 bucket ${mono(u.r2)} and the queues ${queues}.</li>
-        <li>Made with the deploy button: on GitHub, delete your copy of <span class="mono">courier-template</span> that it created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
+        <li>Made with the deploy button: on GitHub, delete your copy of the Ownsend template that it created (usually ${mono(`github.com/<you>/${u.worker_name}`)}): Settings › Danger Zone › Delete this repository. It holds no secrets, but nothing deploys it any more.</li>
       </ol>
       <span class="help">The names are the template's; if you renamed resources in the deploy form, use your names. Verified destination addresses stay and are harmless.</span></details>`;
-    const after = u.installer ? "" : html`<p class="help">Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Ownsend's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} in Cloudflare profile › API Tokens. Made with the deploy button, also ${mono(`${u.worker_name} build token`)} and your GitHub copy of <span class="mono">courier-template</span>.</p>`;
+    const after = u.installer ? "" : html`<p class="help">Afterwards, by hand: the API tokens${u.token_fingerprint ? html`<span> (Ownsend's has fingerprint ${mono(u.token_fingerprint)})</span>` : ""} in Cloudflare profile › API Tokens. Made with the deploy button, also ${mono(`${u.worker_name} build token`)} and your GitHub copy of the Ownsend template.</p>`;
     const uninstall = panel({ title: "Uninstall", id: "uninstall", body: html`<div class="stack-sm">
       <p class="text-2">Uninstall archives the apps and removes the domains here, so Ownsend deletes exactly what it created at Cloudflare, then opens Ownsend’s uninstall page to delete the Worker and its storage after one sign-in with Cloudflare. It asks before doing anything. Ownsend’s own token cannot delete its Worker or database, by design.</p>
       ${after}

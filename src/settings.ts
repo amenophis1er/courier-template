@@ -21,7 +21,7 @@ import { updateView, setCheckEnabled, checkEnabled, checkForUpdate } from "./upd
  * diagnostics views (jobs, queue counts, dead letters, the JSON download). Every write audits once with what changed.
  */
 
-export const RELEASES_URL = "https://github.com/amenophis1er/courier-template/releases";
+export const RELEASES_URL = "https://github.com/ownsend-dev/ownsend/releases";
 export const CONTRACT_URL = "https://ownsend.dev/api";
 /** The OAuth installer's uninstall page: an installer-made Ownsend is removed there, with a fresh sign-in. */
 export const UNINSTALL_URL = "https://install.ownsend.dev/uninstall/";

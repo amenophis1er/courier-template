@@ -4,7 +4,7 @@ Transactional email for your own apps, on your own Cloudflare account. One Worke
 
 Single-tenant by design: you run your copy, nobody else's mail passes through it.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/amenophis1er/courier-template)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ownsend-dev/ownsend)
 
 Site and install guide: [ownsend.dev](https://ownsend.dev).
 
@@ -49,10 +49,10 @@ No deploy button, no installer: wrangler in a terminal. About ten minutes.
 
 **1. Get the code and sign in**
 
-`git clone https://github.com/amenophis1er/courier-template`, then from inside it:
+`git clone https://github.com/ownsend-dev/ownsend`, then from inside it:
 
 ```sh
-cd courier-template
+cd ownsend
 npm install
 npx wrangler login        # opens the browser; allow it
 ```

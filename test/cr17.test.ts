@@ -235,7 +235,7 @@ describe("Settings", () => {
     expect(s.retention).toEqual({ metadata_days: 90, bodies_days: 7, inbound_days: 30, inbound_size_cap_mb: 25, db_size_bytes: null });
     expect(s.alerts).toMatchObject({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, send_to: "", complaint_rate_pct: 0.3, webhook_url: "", webhook_secret_set: false, quiet_hours: null });
     expect(s.alerts.kinds.every((k: { on: boolean }) => k.on)).toBe(true);
-    expect(s.about).toMatchObject({ releases_url: expect.stringContaining("courier-template/releases"), contract_url: "https://ownsend.dev/api" });
+    expect(s.about).toMatchObject({ releases_url: expect.stringContaining("ownsend-dev/ownsend/releases"), contract_url: "https://ownsend.dev/api" });
     expect(s.uninstall).toMatchObject({ d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"], domains_left: 1, token_fingerprint: null });
     expect(typeof s.uninstall.worker_name).toBe("string");
     // A deploy-button install: the checklist. One the OAuth installer made (bootstrap marker in KV): the installer's page.

@@ -2,7 +2,7 @@
 // role=dialog, aria-modal, labelled by its heading, focus trapped, Escape closes, focus restored on close.
 import { html, q, mount, append } from "./html.js";
 import { icon } from "./icons.js";
-import { copyText, copyWithFeedback } from "./copy.js";
+import { copyText, copyWithFeedback, codeBlock } from "./copy.js";
 import { chip } from "./chip.js";
 import { absUtc } from "./format.js";
 import { ApiError } from "../api.js";
@@ -224,12 +224,12 @@ export function keyReveal(opts) {
   body.push(check);
   if (opts.mcp) {
     const cmd = `claude mcp add --transport http ownsend-owner ${opts.mcp.origin}/mcp/owner \\\n  --header "Authorization: Bearer ${opts.secret}"`;
-    body.push(html`<div class="lab"><span class="l">Connect Claude Code</span><pre class="code">${cmd}</pre><span class="help">Any MCP client that sends a bearer header works the same way.</span></div>`);
+    body.push(html`<div class="lab"><span class="l">Connect Claude Code</span>${codeBlock(cmd)}<span class="help">Any MCP client that sends a bearer header works the same way.</span></div>`);
   }
   if (opts.curl) {
     const c = opts.curl;
     const cmd = `curl ${c.origin}/api/emails \\\n  -H "Authorization: Bearer ${opts.secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"from": "${c.from}", "to": "${c.to}", "subject": "Ownsend test", "text": "It works."}'`;
-    body.push(html`<div class="lab"><span class="l">Try it</span><pre class="code">${cmd}</pre><span class="help">SDK setup is in the <a href="https://ownsend.dev/api" target="_blank" rel="noopener" data-ext>API reference</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
+    body.push(html`<div class="lab"><span class="l">Try it</span>${codeBlock(cmd)}<span class="help">SDK setup is in the <a href="https://ownsend.dev/api" target="_blank" rel="noopener" data-ext>API reference</a>. Lost a key? Create a new one; this one cannot be recovered.</span></div>`);
   }
   const d = openDialog({ title: opts.title, width: "wide", body, footer: [done] });
   done.addEventListener("click", () => d.close(true));

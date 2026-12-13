@@ -22,7 +22,8 @@ export const CODE_TTL_MS = 10 * 60_000;
 export const ACCESS_TTL_MS = 60 * 60_000;
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
 export const REFRESH_GRACE_MS = 30_000;
-export const REFRESH_PREFIX = "cr_or_";
+// Refresh tokens are looked up by hash alone, so ones issued as cr_or_ before the rename keep working.
+export const REFRESH_PREFIX = "os_or_";
 export const MAX_PENDING_CLIENTS = 500;
 const REGISTER_PER_IP = { max: 10, windowS: 60 };
 

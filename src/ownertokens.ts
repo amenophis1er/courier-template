@@ -17,8 +17,11 @@ export interface OwnerTokenRow { id: string; kind: "manual" | "oauth"; name: str
 export interface OwnerTokenView { id: string; kind: "manual" | "oauth"; name: string; prefix: string | null; scope: OwnerScope; state: "active" | "revoked"; created_at: string; last_used_at: string | null; revoked_at: string | null }
 
 export const MAX_ACTIVE = 50;
-export const MANUAL_PREFIX = "cr_owner_";
-export const ACCESS_PREFIX = "cr_oa_";
+export const MANUAL_PREFIX = "os_owner_";
+export const ACCESS_PREFIX = "os_oa_";
+/** Tokens issued before the rename keep working: cr_owner_ manual tokens and cr_oa_ access tokens. */
+const OLD_MANUAL_PREFIX = "cr_owner_";
+const OLD_ACCESS_PREFIX = "cr_oa_";
 /** A connection unused this long ends: a forgotten one does not live forever. */
 export const IDLE_MS = 90 * 24 * 60 * 60_000;
 const LAST_USED_WRITE_MS = 5 * 60_000;
@@ -89,12 +92,12 @@ export async function authenticateOwnerToken(env: Env, authHeader: string | unde
   const presented = m?.[1] ?? "";
   const nowMs = Date.now(); const now = new Date(nowMs).toISOString();
   let row: OwnerTokenRow | null = null;
-  if (presented.startsWith(MANUAL_PREFIX)) {
+  if (presented.startsWith(MANUAL_PREFIX) || presented.startsWith(OLD_MANUAL_PREFIX)) {
     row = await env.DB.prepare("SELECT * FROM owner_tokens WHERE hash = ?1 AND kind = 'manual'").bind(await sha256Hex(presented)).first<OwnerTokenRow>();
-  } else if (presented.startsWith(ACCESS_PREFIX)) {
+  } else if (presented.startsWith(ACCESS_PREFIX) || presented.startsWith(OLD_ACCESS_PREFIX)) {
     row = await env.DB.prepare("SELECT c.* FROM oauth_tokens o JOIN owner_tokens c ON c.id = o.connection_id WHERE o.token_hash = ?1 AND o.kind = 'access' AND o.expires_at > ?2").bind(await sha256Hex(presented), now).first<OwnerTokenRow>();
   } else {
-    throw new HttpError(401, "invalid_api_key", "This endpoint takes an owner token (cr_owner_…) or an OAuth access token, not an app key.");
+    throw new HttpError(401, "invalid_api_key", "This endpoint takes an owner token (os_owner_…) or an OAuth access token, not an app key.");
   }
   if (!row || row.state !== "active") throw new HttpError(401, "invalid_api_key", "The token is not valid, expired or revoked.");
   if (nowMs - Date.parse(row.last_used_at ?? row.created_at) > IDLE_MS) throw new HttpError(401, "invalid_api_key", "This connection was unused for 90 days and has ended.");

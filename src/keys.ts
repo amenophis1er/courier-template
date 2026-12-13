@@ -6,17 +6,18 @@ import { recordRejection } from "./rejections";
 import { audit } from "./access";
 
 /**
- * `cr_live_` + 8 hex (the prefix, shown in the dashboard) + `_` + 43 base64url
- * chars (32 random bytes). Both forms have the same length, so the prefix is the first PREFIX_LEN characters of either.
+ * `os_live_` + 8 hex (the prefix, shown in the dashboard) + `_` + 43 base64url
+ * chars (32 random bytes). Keys minted before the rename start `cr_live_`/`cr_test_` and keep working: same
+ * length, so the prefix is the first PREFIX_LEN characters of every form, and the stored prefix is the key's own.
  */
-export const KEY_RE = /^cr_(live|test)_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
-export const PREFIX_LEN = "cr_live_".length + 8;
+export const KEY_RE = /^(os|cr)_(live|test)_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
+export const PREFIX_LEN = "os_live_".length + 8;
 export type KeyMode = "live" | "test";
 
 export interface MintedKey { full: string; prefix: string; hash: string; mode: KeyMode }
 
 export async function mintKey(mode: KeyMode = "live"): Promise<MintedKey> {
-  const prefix = `cr_${mode}_${toHex(randomBytes(4))}`;
+  const prefix = `os_${mode}_${toHex(randomBytes(4))}`;
   const full = `${prefix}_${toBase64Url(randomBytes(32))}`;
   return { full, prefix, hash: await sha256Hex(full), mode };
 }

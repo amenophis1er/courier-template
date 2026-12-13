@@ -96,7 +96,7 @@ describe("POST /api/emails: refusals before admission write a rejection, not an 
     const rj = await rejections();
     expect(rj).toHaveLength(1);
     expect(rj[0]).toMatchObject({ reason, request_ip: IP });
-    expect(rj[0].key_prefix).toMatch(/^cr_live_/);
+    expect(rj[0].key_prefix).toMatch(/^os_live_/);
     expect((await E.DB.prepare("SELECT count(*) AS n FROM attempts").first<any>()).n).toBe(0);
     expect(calls).toHaveLength(0);
   };

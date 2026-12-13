@@ -66,7 +66,7 @@ describe("domains through the owner server", () => {
     confirmSend(); for (let i = 0; i < 7; i++) { const o = await ok("run_domain_stage", { id }); if (o.domain.stage === "done") break; }
     await ok("set_domain_receiving", { id, enabled: true });
     const app = await ok("create_app", { name: "desk", grants: [id] });
-    expect(app.key.startsWith("cr_live_")).toBe(true); expect(app.shown_once).toBe(true);
+    expect(app.key.startsWith("os_live_")).toBe(true); expect(app.shown_once).toBe(true);
     // An app rule needs an active app.
     expect((await err("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target: "nosuch" }] })).name).toBe("app_no_webhook");
     expect((await ok("put_domain_rules", { id, rules: [{ name: "Help", match: "exact", local_part: "help", action: "webhook", target_id: app.app.id }] })).rules[0]).toMatchObject({ target_id: app.app.id });
@@ -100,7 +100,7 @@ describe("apps through the owner server", () => {
     expect((await err("create_app", { name: "shop", grants: [] })).name).toBe("validation_error");
     expect((await err("create_app", { name: "shop" })).name).toBe("validation_error");
     const made = await ok("create_app", { name: "shop", grants: [id], description: "The shop", default_from: "Shop <no-reply@mail.example.com>" });
-    const appId = made.app.id as string; expect(made.key.startsWith("cr_live_")).toBe(true);
+    const appId = made.app.id as string; expect(made.key.startsWith("os_live_")).toBe(true);
     expect(JSON.stringify(await E.DB.prepare("SELECT * FROM keys WHERE app_id = ?1").bind(appId).all())).not.toContain(made.key.slice(-20));
     const up = await ok("update_app", { id: appId, webhook_url: "https://hooks.example.net/courier", daily_budget_recipients: 500, description: null });
     expect(up.webhook_secret).toMatch(/^whsec_/); expect(up.shown_once).toBe(true); expect(up.app.daily_budget_recipients).toBe(500); expect(up.app.description ?? "").toBe("");
@@ -108,7 +108,7 @@ describe("apps through the owner server", () => {
     expect((await err("update_app", { id: appId, daily_budget_recipients: 0 })).name).toBe("validation_error");
     expect((await err("update_app", { id: appId, webhook_url: "ftp://x" })).name).toBe("validation_error");
     // Keys
-    const k2 = await ok("create_key", { id: appId }); expect(k2.key.startsWith("cr_live_")).toBe(true);
+    const k2 = await ok("create_key", { id: appId }); expect(k2.key.startsWith("os_live_")).toBe(true);
     const rot = await ok("rotate_key", { id: appId, key_id: k2.row.id, grace_hours: 1 }); expect(rot.key).not.toBe(k2.key); expect(rot.old.id).toBe(k2.row.id);
     const oldRow = await E.DB.prepare("SELECT state, grace_until FROM keys WHERE id = ?1").bind(k2.row.id).first<any>();
     expect(oldRow.state).toBe("grace"); expect(Date.parse(oldRow.grace_until) - Date.now()).toBeGreaterThan(50 * 60_000);

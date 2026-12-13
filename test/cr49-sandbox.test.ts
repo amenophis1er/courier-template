@@ -6,7 +6,7 @@ import { silentSince } from "../src/domains";
 import { dispatchQueued } from "../src/send/queued";
 import { retention } from "../src/jobs/retention";
 
-/** sandbox keys (cr_test_…). Checked and recorded like any send; never sent to Cloudflare, never charged. */
+/** sandbox keys (os_test_…). Checked and recorded like any send; never sent to Cloudflare, never charged. */
 let live: string; let test: string; let appId: string;
 const realSendBatch = E.JOBS.sendBatch.bind(E.JOBS);
 const used = async () => (await E.DB.prepare("SELECT used FROM budgets WHERE app_id = ?1").bind(appId).first<number>("used")) ?? 0;
@@ -27,9 +27,9 @@ beforeEach(async () => {
 });
 
 describe("test keys", () => {
-  it("are minted as cr_test_…, say so on the Keys list and in the audit log, and keep their mode when rotated", async () => {
-    expect(test).toMatch(/^cr_test_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
-    expect(live).toMatch(/^cr_live_/);
+  it("are minted as os_test_…, say so on the Keys list and in the audit log, and keep their mode when rotated", async () => {
+    expect(test).toMatch(/^os_test_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
+    expect(live).toMatch(/^os_live_/);
     const keys = (await dash("GET", `/api/apps/${appId}`)).body.keys;
     const k = keys.find((x: any) => x.name === "CI");
     expect(k).toMatchObject({ mode: "test", prefix: test.slice(0, 16) });
@@ -37,7 +37,7 @@ describe("test keys", () => {
     const au = await E.DB.prepare("SELECT detail_json FROM audit WHERE action = 'key.create' ORDER BY created_at DESC LIMIT 1").first<string>("detail_json");
     expect(JSON.parse(au!)).toMatchObject({ mode: "test", name: "CI" });
     const rot = await dash("POST", `/api/apps/${appId}/keys/${k.id}/rotate`, { grace_hours: 0 });
-    expect(rot.body.key).toMatch(/^cr_test_/); expect(rot.body.row.mode).toBe("test");
+    expect(rot.body.key).toMatch(/^os_test_/); expect(rot.body.row.mode).toBe("test");
     expect((await dash("POST", `/api/apps/${appId}/keys`, { mode: "staging" })).status).toBe(422);
   });
 });

@@ -597,7 +597,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     expect((await dash("POST", "/api/setup/app", { name: "courier" })).status).toBe(422);
     r = await dash("POST", "/api/setup/app", { name: "Billing" });
     expect(r.status).toBe(200);
-    expect(r.body.key).toMatch(/^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
+    expect(r.body.key).toMatch(/^os_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
     const secret = r.body.key as string;
     expect(r.body.app).toEqual({ id: r.body.setup.app.id, name: "Billing" }); expect(r.body.warning).toBeNull();
     const app = r.body.setup.app;

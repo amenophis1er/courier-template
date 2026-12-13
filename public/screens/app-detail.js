@@ -176,7 +176,7 @@ async function sendingTab(d, ctx, reload) {
 /* ---------- Keys ---------- */
 /** test keys and their emails carry the same tag. */
 const sandboxTag = () => html`<span class="tag" title="Sandbox: checked and logged, never sent">Sandbox</span>`;
-/** A key as a sentence names it: "Production (cr_live_ab12cd34…)", or the prefix alone when it has no name. */
+/** A key as a sentence names it: "Production (os_live_ab12cd34…)", or the prefix alone when it has no name. */
 const keyLabel = (k) => (k.name ? `${k.name} (${k.prefix}…)` : `${k.prefix}…`);
 async function keysTab(d, ctx, reload) {
   const a = d.app;
@@ -221,7 +221,7 @@ async function keysTab(d, ctx, reload) {
     try {
       const f = nameField();
       const mode = segmented({ ariaLabel: "Key type", value: "live", options: [{ value: "live", label: "Live" }, { value: "test", label: "Sandbox" }], onChange: (v) => { mode.value = v; } });
-      const modeField = field({ label: "Type", control: mode, help: "A sandbox key (cr_test_…) is for staging and CI: its emails are checked and logged like any others, but never sent and not charged to the daily budget." });
+      const modeField = field({ label: "Type", control: mode, help: "A sandbox key (os_test_…) is for staging and CI: its emails are checked and logged like any others, but never sent and not charged to the daily budget." });
       let created = null;
       const { done } = formDialog({ title: `Create a key for ${a.name}`, submitLabel: "Create key", fields: [f.el ?? f, modeField.el ?? modeField], hint: "The key is shown once, on the next screen.", onSubmit: async (form) => {
         created = (await post(`/api/apps/${a.id}/keys`, { name: q(form, "input").value, mode: mode.value })).data;

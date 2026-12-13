@@ -59,7 +59,7 @@ beforeEach(async () => {
 describe("owner tokens (Settings)", () => {
   it("mints a token shown once, lists it by prefix only, revokes it, and refuses an app key or garbage on /mcp/owner", async () => {
     const { token, secret } = await mint("read", "laptop");
-    expect(secret.startsWith("cr_owner_")).toBe(true);
+    expect(secret.startsWith("os_owner_")).toBe(true);
     expect(token).toMatchObject({ name: "laptop", scope: "read", kind: "manual", state: "active" });
     expect(secret.startsWith(`${token.prefix}_`)).toBe(true);
     const list = await dash("GET", "/api/settings/owner-tokens");
@@ -83,7 +83,7 @@ describe("owner tokens (Settings)", () => {
     // An app key is not an owner token; neither is a random string; no token says where to get one.
     const { key } = await appWithKey({ name: "other" });
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key)).status).toBe(401);
-    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, "cr_owner_deadbeef_nope")).status).toBe(401);
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, "os_owner_deadbeef_nope")).status).toBe(401);
     const none = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, null);
     expect(none.status).toBe(401); expect(none.headers.get("WWW-Authenticate")).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp/owner"`);
     // Origin: another site is refused on every method, before auth; our own and loopback pass.
@@ -248,6 +248,27 @@ describe("OAuth for MCP clients", () => {
     expect(again.body.error).toBe("invalid_grant"); // a code is used once, even when the first use was wrong
   });
 
+  it("tokens issued before the rename keep working: a cr_owner_ token, a cr_oa_ access token and a cr_or_ refresh token", async () => {
+    const hex = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const manual = `cr_owner_0badc0de_${"Q".repeat(43)}`;
+    await E.DB.prepare("INSERT INTO owner_tokens (id, kind, name, prefix, hash, scope, state, created_by, created_at) VALUES ('ot_old', 'manual', 'old', 'cr_owner_0badc0de', ?1, 'read', 'active', ?2, ?3)").bind(await hex(manual), OWNER.sub, new Date().toISOString()).run();
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, manual)).status).toBe(200);
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, `os${manual.slice(2)}`)).status).toBe(401); // another token, not the same one
+    // An OAuth connection whose tokens were issued as cr_oa_ / cr_or_.
+    const c = await oauthConnect({ scope: "courier.read" });
+    const t = await exchange(c.client_id, c.redirect, c.to.searchParams.get("code")!);
+    const conn = (await E.DB.prepare("SELECT id FROM owner_tokens WHERE kind = 'oauth'").first<{ id: string }>())!.id;
+    const [access, refresh] = [`cr_oa_${"A".repeat(43)}`, `cr_or_${"R".repeat(43)}`]; const now = Date.now();
+    await E.DB.batch([
+      E.DB.prepare("INSERT INTO oauth_tokens (token_hash, kind, connection_id, expires_at, created_at) VALUES (?1, 'access', ?2, ?3, ?4)").bind(await hex(access), conn, new Date(now + 3600_000).toISOString(), new Date(now).toISOString()),
+      E.DB.prepare("INSERT INTO oauth_tokens (token_hash, kind, connection_id, expires_at, created_at) VALUES (?1, 'refresh', ?2, ?3, ?4)").bind(await hex(refresh), conn, new Date(now + 86400_000).toISOString(), new Date(now).toISOString()),
+    ]);
+    expect(t.status).toBe(200);
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, access)).status).toBe(200);
+    const r = await raw("/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: c.client_id }).toString() });
+    expect(r.status).toBe(200); expect(r.body.access_token.startsWith("os_oa_")).toBe(true);
+  });
+
   it("the token exchange opens a connection; access tokens work on /mcp/owner with the granted scope; refresh rotates and reuse ends the connection", async () => {
     const { client_id, redirect, to } = await oauthConnect({ scope: "courier.read courier.operate" });
     const code = to.searchParams.get("code")!;
@@ -258,7 +279,7 @@ describe("OAuth for MCP clients", () => {
     const t = await exchange(second.client_id, second.redirect, second.to.searchParams.get("code")!);
     expect(t.status).toBe(200); expect(t.headers.get("Cache-Control")).toBe("no-store");
     expect(t.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "courier.read courier.operate" });
-    expect(t.body.access_token.startsWith("cr_oa_")).toBe(true); expect(t.body.refresh_token.startsWith("cr_or_")).toBe(true);
+    expect(t.body.access_token.startsWith("os_oa_")).toBe(true); expect(t.body.refresh_token.startsWith("os_or_")).toBe(true);
     const conn = await E.DB.prepare("SELECT * FROM owner_tokens WHERE kind = 'oauth'").first<any>();
     expect(conn).toMatchObject({ name: "Claude Code (courier)", scope: "operate", state: "active", oauth_client_id: second.client_id, created_by: OWNER.sub, hash: null });
     const list = await dash("GET", "/api/settings/owner-tokens"); expect(list.body.tokens.find((x: any) => x.kind === "oauth")).toBeTruthy();

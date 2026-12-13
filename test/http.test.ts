@@ -33,7 +33,7 @@ describe("routes", () => {
   });
 
   it("/api with a well-formed unknown key is 401; a live key on an unknown route is 404 not_found", async () => {
-    const unknown = "cr_live_7f3a9c2e_" + "a".repeat(43);
+    const unknown = "os_live_7f3a9c2e_" + "a".repeat(43);
     let r = await SELF.fetch("https://courier.test/api/anything", { headers: { Authorization: `Bearer ${unknown}` } });
     expect(r.status).toBe(401);
     expect(((await r.json()) as { name: string }).name).toBe("invalid_api_key");

@@ -19,7 +19,7 @@ async function makeApp(name = "shop", grants = ["dom_a"], extra: Record<string, 
 describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
   it("creates an app with grants and reveals its first key once", async () => {
     const { app, key } = await makeApp("shop", ["dom_a"], { default_from: "Shop <no-reply@a.example.com>", description: "The shop" });
-    expect(key).toMatch(/^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
+    expect(key).toMatch(/^os_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
     const d = await dash("GET", `/api/apps/${app.id}`);
     expect(d.status).toBe(200);
     expect(d.body.app).toMatchObject({ name: "shop", state: "active", default_from: "Shop <no-reply@a.example.com>", grants: 1, active_keys: 1, body_retention: 1 });
@@ -145,7 +145,7 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     let r = await dash("POST", `/api/apps/${app.id}/pause`, { reason: "Investigating bounces" });
     expect(r.body.app).toMatchObject({ state: "paused", paused_reason: "Investigating bounces" });
     const plan = await dash("GET", `/api/apps/${app.id}/archive`);
-    expect(plan.body).toEqual({ keys: [expect.stringMatching(/^cr_live_/)], grants: ["a.example.com"], rules: [{ id: "rule_1", name: "orders" }] });
+    expect(plan.body).toEqual({ keys: [expect.stringMatching(/^os_live_/)], grants: ["a.example.com"], rules: [{ id: "rule_1", name: "orders" }] });
     r = await dash("POST", `/api/apps/${app.id}/archive`);
     expect(r.status).toBe(200);
     expect(r.body.app.archived_at).toBeTruthy();

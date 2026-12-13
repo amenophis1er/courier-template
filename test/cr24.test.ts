@@ -136,7 +136,7 @@ describe("keyed read of an inbound message", () => {
     expect(raw.status).toBe(200); expect(raw.headers.get("Content-Type")).toBe("message/rfc822"); expect(await raw.text()).toMatch(/In-Reply-To: <prev@sender.example>/);
     expect((await get(`/api/inbound/${row.id}`, null)).status).toBe(401);
     expect((await get(`/api/inbound/${row.id}/attachments/0`, null)).status).toBe(401);
-    expect((await get(`/api/inbound/${row.id}/raw`, "cr_live_00000000_bad")).status).toBe(401);
+    expect((await get(`/api/inbound/${row.id}/raw`, "os_live_00000000_bad")).status).toBe(401);
     const other = await dash("POST", "/api/apps", { name: "other", grants: ["dom_a"] });
     for (const path of [`/api/inbound/${row.id}`, `/api/inbound/${row.id}/raw`, `/api/inbound/${row.id}/attachments/0`]) {
       const r = await get(path, other.body.key);

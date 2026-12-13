@@ -1,3 +1,4 @@
+import { sha256Hex } from "../src/crypto";
 import { env } from "cloudflare:workers";
 import { describe, it, expect, beforeEach } from "vitest";
 import { dash, resetDb, seedDomain } from "./dash";
@@ -22,7 +23,7 @@ async function appWithKey() {
 describe("keys (spec §3.3, §8; screen 4.3 Keys tab)", () => {
   it("mints keys in the documented format with a hash that is not the key", async () => {
     const k = await mintKey();
-    expect(k.full).toMatch(/^cr_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
+    expect(k.full).toMatch(/^os_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
     expect(k.prefix).toBe(k.full.slice(0, 16));
     expect(k.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(k.full).not.toContain(k.hash.slice(0, 12));
@@ -58,12 +59,29 @@ describe("keys (spec §3.3, §8; screen 4.3 Keys tab)", () => {
     await expect(authenticateKey(E, `Basic ${key}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
     const wrongSecret = key.slice(0, 17) + (key[17] === "A" ? "B" : "A") + key.slice(18);
     await expect(authenticateKey(E, `Bearer ${wrongSecret}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
-    const unknownPrefix = "cr_live_00000000" + key.slice(16);
+    const unknownPrefix = "os_live_00000000" + key.slice(16);
     await expect(authenticateKey(E, `Bearer ${unknownPrefix}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
     const rej = await env.DB.prepare("SELECT reason, key_prefix, detail FROM rejections ORDER BY rowid").all<{ reason: string; key_prefix: string | null; detail: string }>();
     expect(rej.results.map((r) => r.reason)).toEqual(["missing_api_key", "invalid_api_key", "invalid_api_key", "invalid_api_key", "invalid_api_key"]);
     expect(rej.results[3]).toMatchObject({ key_prefix: key.slice(0, 16), detail: "unknown key" });
-    expect(rej.results[4]).toMatchObject({ key_prefix: "cr_live_00000000" });
+    expect(rej.results[4]).toMatchObject({ key_prefix: "os_live_00000000" });
+  });
+
+  it("a key minted before the rename (cr_live_/cr_test_) still authenticates; the other prefix of the same secret does not", async () => {
+    const { key } = await appWithKey();
+    const appId = (await env.DB.prepare("SELECT app_id FROM keys WHERE prefix = ?1").bind(key.slice(0, 16)).first<{ app_id: string }>())!.app_id;
+    for (const mode of ["live", "test"]) {
+      const old = `cr_${mode}_0badc0de_${"Q".repeat(43)}`;
+      await env.DB.prepare("INSERT INTO keys (id, app_id, prefix, hash, state, created_at, updated_at, mode) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?6)")
+        .bind(`key_old_${mode}`, appId, old.slice(0, 16), await sha256Hex(old), new Date().toISOString(), mode).run();
+      expect((await authenticateKey(E, `Bearer ${old}`, IP)).key.id).toBe(`key_old_${mode}`);
+      await expect(authenticateKey(E, `Bearer os${old.slice(2)}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
+    }
+    await expect(authenticateKey(E, `Bearer cr${key.slice(2)}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
+    await expect(authenticateKey(E, `Bearer xx${key.slice(2)}`, IP)).rejects.toMatchObject({ name: "invalid_api_key" });
+    // Only os_ and cr_ are key shapes: any other is malformed, not looked up.
+    const last = await env.DB.prepare("SELECT detail FROM rejections ORDER BY rowid DESC LIMIT 1").first<{ detail: string }>();
+    expect(last?.detail).toBe("malformed");
   });
 
   it("rejections are bounded per IP per sliding minute, also under concurrency; the request is still refused", async () => {

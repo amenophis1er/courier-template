@@ -614,7 +614,7 @@ describe("send log and detail", () => {
     const r = await dash("GET", `/api/emails/${id}`);
     expect(r.status).toBe(200);
     expect(r.body.email).toMatchObject({ id, app: { id: appId, name: "shop" }, subject: "Order 1", from: "Shop <orders@a.example.com>", tags: { k: "v" }, idempotency_key: "idem-1", cf_message_id: MESSAGE_ID, rfc_message_id: MESSAGE_ID, headers: { "X-Thing": "1" } });
-    expect(r.body.email.key_prefix).toMatch(/^cr_live_/);
+    expect(r.body.email.key_prefix).toMatch(/^os_live_/);
     expect(r.body.attempt).toMatchObject({ state: "sent", cf_status: 200 });
     const bob = r.body.recipients.find((x: any) => x.address === "bob@example.org");
     expect(bob).toMatchObject({ status: "bounced_hard", terminal: true, submitted: true, reason: "550 5.1.1 User unknown" });
@@ -812,7 +812,7 @@ describe("review round 1: fixes pinned", () => {
     await E.DB.prepare("UPDATE recipients SET terminal = 1, stale = 0 WHERE attempt_id = ?1").bind(id).run();
     expect((await dash("GET", "/api/log?recipient_outcome=awaiting,stale")).body.rows).toHaveLength(0);
     expect((await dash("GET", "/api/log?recipient_outcome=delivered")).body.rows).toHaveLength(1);
-    await call("cr_live_nope_000000000000000000000000", msg());
+    await call("os_live_nope_000000000000000000000000", msg());
     await call(key, msg({ to: [] }));
     expect((await dash("GET", "/api/log?app=none")).body.rows.map((x: any) => x.kind)).toEqual(["rejection"]);
     expect((await dash("GET", "/api/log?app=none")).body.rows[0].app).toBeNull();

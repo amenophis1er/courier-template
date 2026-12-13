@@ -137,6 +137,8 @@ export async function reconcile(env: Env, lease?: Lease): Promise<ReconcileRepor
             const n = apply(next ?? cur, ev);
             if (n) { next = n; last = ev; }
           }
+          // The same row read again (an open soft bounce or delay, every pass) is nothing new: no write, no trail row.
+          if (next && next.status === cur.status && next.terminal === cur.terminal && next.last_event_at === cur.last_event_at && next.reason === cur.reason) { next = null; last = null; }
           const checkAt = plusMs(now, RECHECK_MS);
           const stale = !next && Date.parse(r.created_at) < Date.now() - STALE_AFTER_MS ? 1 : r.stale;
           if (next && last) {
@@ -210,12 +212,25 @@ export async function fetchEvents(creds: { token: string; accountId: string }, m
 /** Analytics status → recipient evidence (source reconciliation). Unknown statuses are ignored, never guessed. */
 const GRAPH_STATUS: Record<string, RecipientStatus> = {
   delivered: "delivered", queued: "sent", sent: "sent", deferred: "deferred", delivery_delayed: "deferred", deliveryDelayed: "deferred",
-  bounced: "bounced_hard", bounce: "bounced_hard", deliveryFailed: "failed", failed: "failed", rejected: "rejected", suppressed: "suppressed", complained: "complained", complaint: "complained",
+  bounced: "bounced_hard", bounce: "bounced_hard", failed: "failed", rejected: "rejected", suppressed: "suppressed", complained: "complained", complaint: "complained",
 };
+/** deliveryFailed is "bounced (hard or soft)" (Email Service docs, Activity log). While Cloudflare may still retry
+ *  (isLastEvent 0) it is a soft bounce, open, whatever the reply says ("552 mailbox full" is retried). On the last
+ *  event the remote server's reply says which: permanent / 5xx → hard; temporary / 4xx → soft; neither → hard. */
+const BOUNCE_WORD = /(?<![a-z])(?:permanent|temporar|transient)|(?<![\w.-])[45](?:\d\d|\.\d{1,3}\.\d{1,3})(?!\w|\.\d)/i;
+export function bounceKind(e: Pick<GraphEvent, "errorCause" | "errorDetail" | "isLastEvent">): "bounced_hard" | "bounced_soft" {
+  // The first word or reply code decides: a diagnostic id further on ("…dsi534228585a.550 - gsmtp") must not.
+  // A code stands alone: not glued to letters, digits, dots or a preceding hyphen.
+  if (!e.isLastEvent) return "bounced_soft";
+  const m = BOUNCE_WORD.exec(`${e.errorDetail ?? ""} ${e.errorCause ?? ""}`);
+  return !m || /^(?:permanent|5)/i.test(m[0]) ? "bounced_hard" : "bounced_soft";
+}
+
 export function graphEvidence(e: GraphEvent): { status: RecipientStatus; terminal: boolean; at: string; reason: string | null; source: "reconciliation" } | null {
-  const status = GRAPH_STATUS[e.status];
+  const status = e.status === "deliveryFailed" ? bounceKind(e) : GRAPH_STATUS[e.status];
   if (!status) return null;
-  const terminal = status === "delivered" || status === "bounced_hard" || status === "failed" || status === "rejected" || status === "suppressed" || status === "complained";
+  // A soft bounce stays open (Cloudflare may retry) until Cloudflare marks it the last event, as the event feed's terminal flag does.
+  const terminal = status === "bounced_soft" ? !!e.isLastEvent : status === "delivered" || status === "bounced_hard" || status === "failed" || status === "rejected" || status === "suppressed" || status === "complained";
   const at = Number.isNaN(Date.parse(e.datetime)) ? nowIso() : new Date(e.datetime).toISOString();
   const reason = e.errorDetail || e.errorCause || null;
   return { status, terminal, at, reason: reason ? String(reason).slice(0, 512) : null, source: "reconciliation" };

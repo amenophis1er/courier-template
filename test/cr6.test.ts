@@ -472,8 +472,68 @@ describe("reconciliation §6.3", () => {
     expect(r.checked).toBe(0);
   });
 
+  it("deliveryFailed is a hard or a soft bounce, from the remote server's reply", () => {
+    const ev = (errorDetail: string | null, isLastEvent: number, errorCause: string | null = null) => graphEvidence({ datetime: "2026-12-06T03:00:00Z", status: "deliveryFailed", to: "a@example.org", errorCause, errorDetail, isLastEvent });
+    // As recorded on 6 Dec 2026 (Gmail, unknown mailbox).
+    expect(ev("Permanent Unknown error: permanent error (550): 5.1.1 The email account that you tried to reach does not exist.", 1, "mailbox_gmail_unknown")).toMatchObject({ status: "bounced_hard", terminal: true });
+    // On the last event the reply decides.
+    expect(ev("550 5.7.1 rejected", 1)).toMatchObject({ status: "bounced_hard", terminal: true });
+    expect(ev(null, 1, "5.2.2")).toMatchObject({ status: "bounced_hard", terminal: true });
+    expect(ev("Permanent failure", 1)).toMatchObject({ status: "bounced_hard", terminal: true });
+    expect(ev(null, 1, "PermanentFailure")).toMatchObject({ status: "bounced_hard", terminal: true });
+    expect(ev("Remote server returned 550.", 1, "temporary")).toMatchObject({ status: "bounced_hard", terminal: true });
+    expect(ev("452 4.2.2 mailbox full", 1)).toMatchObject({ status: "bounced_soft", terminal: true });
+    expect(ev("temporary failure", 1)).toMatchObject({ status: "bounced_soft", terminal: true });
+    expect(ev("TRANSIENT failure", 1)).toMatchObject({ status: "bounced_soft", terminal: true });
+    expect(ev("Temporary error (421)", 1, "550")).toMatchObject({ status: "bounced_soft", terminal: true });
+    expect(ev("bounce", 1)).toMatchObject({ status: "bounced_hard", terminal: true });
+    // While Cloudflare may retry, every bounce is soft and open, 5xx included ("552 mailbox full" is retried).
+    expect(ev("552 5.2.2 over quota", 0)).toMatchObject({ status: "bounced_soft", terminal: false });
+    expect(ev("Temporary error (421): 4.7.0 try again later", 0)).toMatchObject({ status: "bounced_soft", terminal: false });
+    expect(ev("bounce", 0)).toMatchObject({ status: "bounced_soft", terminal: false });
+    // The first standalone word or code decides; numbers glued to ids, addresses or units do not count.
+    expect(ev("Temporary error (421): 4.7.0 try again later af79cd13be357-94a7f5cc47dsi534228585a.550 - gsmtp", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev("451 4.7.500 Server busy. Please try again later", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev("host 10.0.0.550 down; 421 later", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev("took 5000 ms; 421 later", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev("id 1550 x-550 at 2026-12-06; 421 later", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev("550-5.1.1 no such user", 1)).toMatchObject({ status: "bounced_hard" });
+    expect(ev("impermanent routing issue; 421 retry later", 1)).toMatchObject({ status: "bounced_soft" });
+    expect(ev(null, 1, "mailbox_permanent")).toMatchObject({ status: "bounced_hard" });
+  });
+
+  it("(b) a soft bounce keeps the recipient open, and a later delivery still lands", async () => {
+    const id = await sent({ subject: "Soft then delivered" });
+    const due = async () => E.DB.batch([
+      E.DB.prepare("UPDATE recipients SET next_check_at = NULL WHERE attempt_id <> ?1").bind(id),
+      E.DB.prepare("UPDATE attempts SET cf_message_id = ?2 WHERE id = ?1").bind(id, `<${id}@example.org>`),
+      E.DB.prepare("UPDATE recipients SET next_check_at = ?2 WHERE attempt_id = ?1 AND terminal = 0").bind(id, ago(1000)),
+    ]);
+    await due();
+    // After the send (older non-terminal evidence never overrides newer).
+    const t1 = new Date(Date.now() + 60_000).toISOString(), t2 = new Date(Date.now() + 120_000).toISOString();
+    const rows = (soft: boolean) => [{ datetime: t1, status: "deliveryFailed", to: "a@example.org", envelopeTo: null, errorCause: null, errorDetail: "Temporary error (421): 4.7.0 try again later", isLastEvent: 0 },
+      ...(soft ? [] : [{ datetime: t2, status: "delivered", to: "a@example.org", envelopeTo: null, errorCause: null, errorDetail: null, isLastEvent: 1 }])];
+    const addr = (await E.DB.prepare("SELECT address_norm FROM recipients WHERE attempt_id = ?1").bind(id).first<{ address_norm: string }>())!.address_norm;
+    const fix = (rs: ReturnType<typeof rows>) => rs.map((r) => ({ ...r, to: addr }));
+    onOther(async () => Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive: fix(rows(true)) }] } } }));
+    await reconcile(E);
+    const after = await E.DB.prepare("SELECT status, terminal, next_check_at FROM recipients WHERE attempt_id = ?1").bind(id).first<{ status: string; terminal: number; next_check_at: string | null }>();
+    expect(after).toMatchObject({ status: "bounced_soft", terminal: 0 });
+    expect(after!.next_check_at).not.toBeNull();
+    // The same row on the next pass is nothing new: no write, one trail row.
+    await due();
+    expect(await reconcile(E)).toMatchObject({ applied: 0 });
+    expect((await E.DB.prepare("SELECT count(*) AS n FROM events WHERE attempt_id = ?1 AND type LIKE 'reconciliation.%'").bind(id).first<{ n: number }>())!.n).toBe(1);
+    await due();
+    onOther(async () => Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive: fix(rows(false)) }] } } }));
+    await reconcile(E);
+    expect(await E.DB.prepare("SELECT status, terminal FROM recipients WHERE attempt_id = ?1").bind(id).first()).toMatchObject({ status: "delivered", terminal: 1 });
+  });
+
   it("graph evidence mapping and lag metric", async () => {
-    expect(graphEvidence({ datetime: "2026-12-06T03:00:00Z", status: "deliveryFailed", to: "a@b", errorCause: "550", errorDetail: "no such user", isLastEvent: 1 })).toMatchObject({ status: "failed", terminal: true, reason: "no such user", source: "reconciliation" });
+    expect(graphEvidence({ datetime: "2026-12-06T03:00:00Z", status: "deliveryFailed", to: "a@b", errorCause: "550", errorDetail: "no such user", isLastEvent: 1 })).toMatchObject({ status: "bounced_hard", terminal: true, reason: "no such user", source: "reconciliation" });
+    expect(graphEvidence({ datetime: "x", status: "failed", to: "a@b", errorCause: "auth", errorDetail: null, isLastEvent: 1 })).toMatchObject({ status: "failed", terminal: true });
     expect(graphEvidence({ datetime: "x", status: "nonsense", to: "a@b", errorCause: null, errorDetail: null, isLastEvent: 0 })).toBeNull();
     const id = await sent();
     await E.DB.prepare("UPDATE recipients SET created_at = ?2 WHERE attempt_id = ?1").bind(id, ago(60_000)).run();

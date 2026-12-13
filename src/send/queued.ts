@@ -3,7 +3,7 @@ import { HttpError } from "../http";
 import { nowIso, plusMs } from "../ids";
 import type { AppRow } from "../keys";
 import { enqueueDeliveries, notifyRecipient } from "../webhooks";
-import { deliver, HELD, HELD_UNDO, jobAttachmentsKey, type Recipient, type SendDeps, type Settings } from "./send";
+import { allowed, deliver, HELD, HELD_UNDO, jobAttachmentsKey, type Recipient, type SendDeps, type Settings } from "./send";
 import { scheduledAt, type SendRequest, type Attachment } from "./request";
 
 /**
@@ -64,8 +64,8 @@ export async function enqueueDue(env: Env, items: { id: string; due: string | nu
 
 export async function dispatchQueued(env: Env, attemptId: string, deps: SendDeps = {}): Promise<Result> {
   const row = await env.DB.prepare(
-    `SELECT a.app_id, a.domain_id, a.state, a.queued_at, a.dispatched_at, a.created_at, a.sandbox, j.payload_json FROM attempts a LEFT JOIN send_jobs j ON j.attempt_id = a.id WHERE a.id = ?1`,
-  ).bind(attemptId).first<{ app_id: string; domain_id: string; state: string; queued_at: string | null; dispatched_at: string | null; created_at: string; sandbox: number; payload_json: string | null }>();
+    `SELECT a.app_id, a.key_id, a.domain_id, a.state, a.queued_at, a.dispatched_at, a.created_at, a.sandbox, j.payload_json FROM attempts a LEFT JOIN send_jobs j ON j.attempt_id = a.id WHERE a.id = ?1`,
+  ).bind(attemptId).first<{ app_id: string; key_id: string | null; domain_id: string; state: string; queued_at: string | null; dispatched_at: string | null; created_at: string; sandbox: number; payload_json: string | null }>();
   if (row?.queued_at === HELD || row?.queued_at === HELD_UNDO) return "skipped"; // its batch is not fully admitted: never sent from here
   if (!row || row.state !== "accepted") { await dropJob(env, attemptId); return "skipped"; }
   // Claimed by someone else (a consumer, or failQueued, whose claim is undone if its batch fails: keep the job for that case).
@@ -80,6 +80,14 @@ export async function dispatchQueued(env: Env, attemptId: string, deps: SendDeps
   if (!app) { await dropJob(env, attemptId); return "skipped"; }
 
   // The gates again: what the owner stopped while the email waited is not sent.
+  const job = JSON.parse(row.payload_json) as Job;
+  // The key that created it: a revoke stops what the key had waiting. A rotation does not, whatever its grace: the app
+  // is the same, only its secret changed (rotateKey stamps rotated_at with the revoke it does itself, hence the comparison).
+  const key = row.key_id ? await env.DB.prepare("SELECT state, revoked_at, rotated_at FROM keys WHERE id = ?1").bind(row.key_id).first<{ state: string; revoked_at: string | null; rotated_at: string | null }>() : null;
+  const keyRevoked = key?.state === "revoked" && key.revoked_at !== key.rotated_at;
+  // The allowed recipients as they are now: a list tightened since (a staging app pointed at real addresses by mistake) holds.
+  const allow: string[] | null = app.recipient_allow_json ? (JSON.parse(app.recipient_allow_json) as string[]) : null;
+  const outside = allow ? job.unique.find((u) => !allowed(allow, u.a.norm)) : undefined;
   const gate = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM domains d WHERE d.id = ?1 AND d.removed_at IS NULL AND d.sending_state = 'verified' AND d.drop_suppressed = 1 AND d.drop_suppressed_confirmed_at IS NOT NULL
        AND (?3 = 1 OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id = ?2 AND g.domain_id = d.id))) AS domain_ok`,
@@ -87,12 +95,13 @@ export async function dispatchQueued(env: Env, attemptId: string, deps: SendDeps
   const stop = settings?.kill_switch && !app.is_system ? ["sending_disabled", "Sending was switched off by the owner before this email left the queue. Nothing was sent."]
     : app.state !== "active" || app.archived_at ? ["app_paused", "The app was paused before this email left the queue. Nothing was sent."]
     : !gate?.domain_ok ? ["forbidden_sender", "The sending domain stopped being sendable for this app before this email left the queue. Nothing was sent."]
+    : keyRevoked ? ["key_revoked", "The key that created this email was revoked before it left the queue. Nothing was sent."]
+    : outside ? ["recipient_not_allowed", `${outside.a.address} is outside this app's allowed recipients, which changed before this email left the queue. Nothing was sent.`]
     : null;
   if (stop) return (await failQueued(env, attemptId, stop[0], stop[1], { dueBy })) ? "failed" : "skipped";
 
   // Attachments of a scheduled send, read before the claim: when R2 cannot answer, nothing is claimed and the email is tried
   // again by reconciliation; when they are gone, the email fails (refunded) rather than leaving without them.
-  const job = JSON.parse(row.payload_json) as Job;
   let attachments: Attachment[] = [];
   if (job.attachments) {
     let o: R2ObjectBody | null;

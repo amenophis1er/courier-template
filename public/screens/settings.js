@@ -104,7 +104,7 @@ export async function render(ctx) {
     const kill = panel({ title: "Kill switch", id: "kill-switch", body: html`<div class="stack-sm">${ks}${ksMeta}</div>` });
     async function toggleKill(next) {
       const ok = await confirm({ title: next ? "Turn the kill switch on?" : "Turn the kill switch off?", verb: next ? "Turn on" : "Turn off", danger: next,
-        consequences: next ? [html`<span>New sends from every app except <span class="mono">courier</span> are refused with <span class="mono">503 sending_disabled</span> from now; alerts still go out; queued webhook deliveries and inbound routing continue.</span>`, "A banner stays on every page until it is turned off.", "The reason is recorded and shown in the banner."] : ["Apps send again from the next request. Paused apps stay paused.", "Nothing refused while the switch was on is retried."],
+        consequences: next ? [html`<span>New sends from every app except the system app are refused with <span class="mono">503 sending_disabled</span> from now; alerts still go out; queued webhook deliveries and inbound routing continue.</span>`, "A banner stays on every page until it is turned off.", "The reason is recorded and shown in the banner."] : ["Apps send again from the next request. Paused apps stay paused.", "Nothing refused while the switch was on is retried."],
         reason: next ? { label: "Reason", required: true, help: "Shown in the banner." } : undefined,
         onConfirm: async ({ reason }) => { await patch("/api/settings", { kill_switch: { on: next, reason: reason ?? null } }); } });
       if (ok) { ks.setChecked(next); ksMeta.textContent = next ? `On since ${absUtc(new Date().toISOString(), { seconds: false })}` : ""; refreshBanners(); }
@@ -122,7 +122,7 @@ export async function render(ctx) {
     const retStatus = html`<span class="meta" role="status"></span>`;
     const gb = r.db_size_bytes / 1024 ** 3;
     const retention = panel({ title: "Retention", id: "retention", body: html`<div class="stack">
-      <div class="fieldgrid">${field({ label: "Metadata", control: meta, block: true, help: "Log rows, recipients, evidence." }).el}${field({ label: "Bodies", control: bodies, block: true, help: "At most 7." }).el}${field({ label: "Inbound store", control: inbound, block: true, help: "Raw and parsed inbound messages." }).el}${field({ label: "Global inbound size cap", control: cap, block: true, help: "Larger messages are rejected at the edge." }).el}</div>
+      <div class="fieldgrid">${field({ label: "Metadata", control: meta, block: true, help: "Log rows, recipients, evidence." }).el}${field({ label: "Bodies", control: bodies, block: true, help: "At most 7. Shortening applies to bodies already stored." }).el}${field({ label: "Inbound store", control: inbound, block: true, help: "Raw and parsed inbound messages, with their webhook deliveries. Shortening applies to messages already stored." }).el}${field({ label: "Global inbound size cap", control: cap, block: true, help: "Larger messages are rejected at the edge." }).el}</div>
       <span class="meta">${r.db_size_bytes === null ? "Database size: not measured yet (needs D1: Read on the token; the sync job measures it)" : `Database size ${gb >= 0.1 ? `${gb.toFixed(1)} GB` : `${(r.db_size_bytes / 1024 ** 2).toFixed(1)} MB`}`} · alert at 7 · bodies stop at 8 · sends stop at 9 GB · limit 10 GB</span>
       <div class="row">${saveRet}${retStatus}</div></div>` });
     saveRet.addEventListener("click", async () => {
@@ -130,7 +130,7 @@ export async function render(ctx) {
       if (next.bodies_days > 7) { retStatus.textContent = "Bodies are kept for at most 7 days."; return; }
       const shorter = ["metadata_days", "bodies_days", "inbound_days"].filter((k) => next[k] < r[k]);
       if (shorter.length) {
-        const ok = await confirm({ title: "Shorten retention?", verb: "Shorten", consequences: [...shorter.map((k) => html`<span>${readable(k.replace("_days", ""))} older than ${next[k]} ${next[k] === 1 ? "day" : "days"} is deleted at the next retention run (within the hour).</span>`), "Deleted rows and bodies cannot be recovered."], onConfirm: async () => { await patch("/api/settings", { retention: next }); } });
+        const ok = await confirm({ title: "Shorten retention?", verb: "Shorten", consequences: [...shorter.map((k) => { const days = `${next[k]} ${next[k] === 1 ? "day" : "days"}`; return k === "metadata_days" ? `Emails in the Log older than ${days} are deleted at the next daily run (03:17 UTC), with their recipients, events and bodies, and cannot be recovered. An email still scheduled is kept.` : k === "inbound_days" ? `Inbound messages older than ${days} are deleted at the next daily run (03:17 UTC) and cannot be recovered.` : next[k] === 0 ? "Bodies are no longer stored, and the ones stored are deleted at the next daily run (03:17 UTC)." : `Bodies older than ${days} are deleted at the next daily run (03:17 UTC) and cannot be recovered.`; })], onConfirm: async () => { await patch("/api/settings", { retention: next }); } });
         if (ok) { Object.assign(r, next); retStatus.textContent = "Saved."; }
         return;
       }
@@ -369,7 +369,7 @@ export async function render(ctx) {
     newTok.addEventListener("click", async () => {
       let scope = "read";
       const nf = field({ label: "Name", control: input({ placeholder: "Claude Code on my laptop" }), help: "Who or what holds it." });
-      const sf = field({ label: "Scope", block: true, control: select({ options: [{ value: "read", label: "Read-only: the dashboard as an agent sees it" }, { value: "operate", label: "Read and operate: pause apps, suppress, replay, acknowledge" }], value: scope, onChange: (v) => { scope = v; }, ariaLabel: "Scope" }) });
+      const sf = field({ label: "Scope", block: true, control: select({ options: [{ value: "read", label: "Read-only: the dashboard as an agent sees it" }, { value: "operate", label: "Read and operate: also what the dashboard’s forms do, from pausing an app to adding a domain" }], value: scope, onChange: (v) => { scope = v; }, ariaLabel: "Scope" }) });
       let result = null;
       const { done } = formDialog({ title: "New owner token", submitLabel: "Create", fields: [nf.el, sf.el], hint: "Shown once. Agents send it as Authorization: Bearer to POST /mcp/owner.", onSubmit: async () => {
         const name = nf.control.value.trim(); if (!name) { nf.setError("Give it a name."); throw new Error("Give the token a name."); }
@@ -405,7 +405,7 @@ export async function render(ctx) {
     };
     for (const [key, label] of CLIENTS) { const b = html`<button type="button" role="tab" data-key="${key}">${label}</button>`; b.addEventListener("click", () => { client = key; show(); }); picker.append(b); }
     show();
-    const agents = panel({ title: "Agents (MCP)", id: "agents", right: [newTok], body: html`<div class="stack"><p class="text-2">An agent operates Ownsend through <span class="mono">POST ${origin}/mcp/owner</span>: the dashboard as tools (overview, log, messages, apps, domains, suppressions, alerts) and, with the operate scope, what its forms do (pause/resume, suppressions, replays, alerts, domains and their onboarding, rules, apps, keys, webhooks, archive). It never gets the Cloudflare token, an app key or the dashboard itself; every operate action is audited to you.</p><p class="help">This server does not send mail. An agent that should send uses an app's key on the app server, <span class="mono">POST ${origin}/mcp</span>, scoped to that app: see the Keys tab of the app.</p>${otT.el}<div class="stack-sm"><span class="l" style="font-weight: 600">Connect a client</span>${picker}${snippets}</div></div>` });
+    const agents = panel({ title: "Agents (MCP)", id: "agents", right: [newTok], body: html`<div class="stack"><p class="text-2">An agent operates Ownsend through <span class="mono">POST ${origin}/mcp/owner</span>: the dashboard as tools (overview, log, messages, apps, domains, suppressions, alerts) and, with the operate scope, what its forms do (pause/resume, suppressions, replays, alerts and their settings, domains and their onboarding, rules, apps, keys, webhooks, archive, templates). It never gets the Cloudflare token, an app key or the dashboard itself; every operate action is audited to you.</p><p class="help">This server does not send mail. An agent that should send uses an app's key on the app server, <span class="mono">POST ${origin}/mcp</span>, scoped to that app: see the Keys tab of the app.</p>${otT.el}<div class="stack-sm"><span class="l" style="font-weight: 600">Connect a client</span>${picker}${snippets}</div></div>` });
     return agents;
   };
   const activityPanel = () => {

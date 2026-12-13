@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { cfCall, CfError } from "../cf";
 import { nowIso, plusMs } from "../ids";
 import type { Lease } from "./scheduled";
-import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
+import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, repairSubscription, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
 import { openAlert, resolveAlert, type AlertKind } from "../alerts";
 import { findDatabase, storedPermissions } from "../setup";
 import { DB_ALERT_BYTES } from "../overview";
@@ -77,11 +77,16 @@ export async function sync(env: Env, lease?: Lease): Promise<SyncReport> {
         if (before === "verified" && after.sending_state !== "verified") report.drift++;
       }
       if (!dropDrift && (r.onboarding_stage === "done" || r.onboarding_stage === "subscribed")) {
-        try { await ensureProbeSuppression(env, r.name); okCalls++; } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`${r.name} probe suppression: ${describe(e)}`); }
+        // Not for a domain removed since this run read it: the removal took the entry away, and it stays away.
+        try { if (await env.DB.prepare("SELECT 1 AS x FROM domains WHERE id = ?1 AND removed_at IS NULL").bind(r.id).first()) { await ensureProbeSuppression(env, r.name); okCalls++; } } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`${r.name} probe suppression: ${describe(e)}`); }
       }
       if (subs && r.event_subscription_id) {
         const s = subs.find((x) => x.id === r.event_subscription_id) ?? subs.find((x) => x.source?.type === "email.sending" && x.source.domain?.toLowerCase() === r.name);
         if (subscriptionHealthy(s)) await env.DB.prepare("UPDATE domains SET subscription_ok_at = ?2, event_subscription_id = ?3, updated_at = ?2 WHERE id = ?1").bind(r.id, now, s!.id).run();
+      }
+      // A finished domain without a healthy subscription has no stage left to run: the sync puts it back.
+      if (subs && r.onboarding_stage === "done" && !subscriptionHealthy(subs.find((x) => x.id === r.event_subscription_id) ?? subs.find((x) => x.source?.type === "email.sending" && x.source.domain?.toLowerCase() === r.name))) {
+        try { if (await repairSubscription(env, r.id)) { okCalls++; report.errors.push(`${r.name}: event subscription put back`); } } catch (e) { if (auth(e)) tokenFailed = describe(e); report.errors.push(`${r.name} event subscription: ${describe(e)}`); }
       }
       if (!dropDrift && r.onboarding_stage === "drop_set" && (await requeueStaleProbe(env, r))) report.errors.push(`${r.name}: probe re-queued`);
     } catch (e) {

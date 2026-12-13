@@ -148,6 +148,7 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
   const sets: string[] = []; const binds: unknown[] = []; const changes: Record<string, unknown> = {};
   let revealed: string | undefined;
   const set = (col: string, v: unknown) => { binds.push(v); sets.push(`${col} = ?${binds.length}`); };
+  const extra: D1PreparedStatement[] = [];
   const now = nowIso();
 
   if ("kill_switch" in b) {
@@ -167,6 +168,20 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
     const id = int(r, "inbound_days", "inbound_days"); if (id !== undefined) { set("retention_inbound_days", id); c.inbound_days = id; }
     const cap = int(r, "inbound_size_cap_mb", "inbound_size_cap_mb"); if (cap !== undefined) { set("inbound_size_cap_bytes", cap * MB); c.inbound_size_cap_mb = cap; }
     if (Object.keys(c).length) changes.retention = c;
+    // Shortened: what is already stored gets the shorter date too (an expiry is written when a body or an inbound message
+    // is stored, so without this the old one would stand). Lengthening leaves stored dates alone. The daily job deletes.
+    if (bd !== undefined || id !== undefined) {
+      const cur = await env.DB.prepare("SELECT retention_bodies_days, retention_inbound_days FROM settings WHERE id = 1").first<{ retention_bodies_days: number; retention_inbound_days: number }>();
+      const ISO = "'%Y-%m-%dT%H:%M:%fZ'";
+      if (bd !== undefined && cur && bd < cur.retention_bodies_days) {
+        const at = `strftime(${ISO}, coalesce(finished_at, created_at), ?1)`;
+        extra.push(env.DB.prepare(`UPDATE attempts SET body_expires_at = ${at} WHERE body_expires_at IS NOT NULL AND body_r2_key IS NOT NULL AND body_expires_at > ${at}`).bind(`+${bd} days`));
+      }
+      if (id !== undefined && cur && id < cur.retention_inbound_days) {
+        const at = `strftime(${ISO}, created_at, ?1)`;
+        extra.push(env.DB.prepare(`UPDATE inbound SET expires_at = ${at} WHERE expires_at IS NOT NULL AND expires_at > ${at}`).bind(`+${id} days`));
+      }
+    }
   }
   if ("alerts" in b) {
     const a = section(b, "alerts"); const c: Record<string, unknown> = {};
@@ -252,6 +267,7 @@ export async function patchSettings(env: Env, b: Body, actor: { sub: string; ip:
       await env.DB.batch([
         env.DB.prepare(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`).bind(...binds),
         auditStatement(env, actor.sub, "settings.update", null, changes, actor.ip),
+        ...extra,
       ]);
     } else if (changes.updates) await auditStatement(env, actor.sub, "settings.update", null, changes, actor.ip).run();
   } catch (e) {

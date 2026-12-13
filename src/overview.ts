@@ -67,7 +67,7 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
     env.DB.prepare("SELECT count(*) AS n FROM deliveries WHERE state IN ('pending', 'queued') AND updated_at < ?1").bind(new Date(now - OUTBOX_STUCK_MS).toISOString()),
     env.DB.prepare("SELECT count(*) AS n FROM events WHERE attempt_id IS NULL AND received_at < ?1").bind(new Date(now - ORPHAN_AGE_MS).toISOString()),
     env.DB.prepare("SELECT count(*) AS n FROM dead_letters WHERE replayed_at IS NULL"),
-    env.DB.prepare("SELECT db_size_bytes_last FROM settings WHERE id = 1"),
+    env.DB.prepare("SELECT db_size_bytes_last, token_permissions_json, token_fingerprint FROM settings WHERE id = 1"),
   ]);
   const out: Attention[] = [];
   for (const d of domains.results as { id: string; name: string; sending_state: string; sending_reason: string | null; receiving_state: string; receiving_reason: string | null; onboarding_stage: string; onboarding_failed_stage: string | null; onboarding_error: string | null }[]) {
@@ -98,7 +98,11 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
   if (n(stuck)) out.push({ kind: "outbox_stuck", chip: ["delivery", "pending"], text: `${plural(n(stuck), "webhook delivery")} waited over 15 minutes to be posted; the outbox job may not be running.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   if (n(orphans)) out.push({ kind: "orphan_events", chip: ["events", "orphan"], text: `${plural(n(orphans), "event")} from Cloudflare refer to messages Ownsend does not know.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   if (n(dl)) out.push({ kind: "dead_letters", chip: ["queue", "dead"], text: `${plural(n(dl), "background task")} could not be done; Diagnostics lists ${n(dl) === 1 ? "it" : "them"}.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
-  const db = (settings.results[0] as { db_size_bytes_last: number | null } | undefined)?.db_size_bytes_last ?? 0;
+  const st = settings.results[0] as { db_size_bytes_last: number | null; token_permissions_json: string | null; token_fingerprint: string | null } | undefined;
+  // A connected token whose test found no D1: Read: the size is never measured (measureDatabase skips), so the limits below never act.
+  const perms = storedPermissions(st?.token_permissions_json, st?.token_fingerprint ?? undefined);
+  if (perms && !perms.some((p) => p.name === "D1: Read" && p.ok)) out.push({ kind: "db_unmeasured", chip: ["storage", "unmeasured"], text: `Ownsend cannot measure its database: its Cloudflare token has no D1: Read. Until it has, the storage limits (alert at 7 GB, bodies stop at 8, sends at 9) ${st?.db_size_bytes_last == null ? "do not apply" : `keep using the last size measured, ${(st.db_size_bytes_last / 1024 ** 3).toFixed(1)} GB`}.`, href: "/app/settings/account#token", destination: "Settings › Cloudflare token" });
+  const db = st?.db_size_bytes_last ?? 0;
   if (db >= DB_ALERT_BYTES) out.push({ kind: "db_size", chip: ["alert", "open"], text: `Ownsend's database is ${(db / 1024 ** 3).toFixed(1)} GB: bodies stop at 8 GB, sends at 9 GB. Shorten retention.`, href: "/app/settings/data#retention", destination: "Settings › Retention" });
   return out;
 }

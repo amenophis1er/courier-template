@@ -62,7 +62,7 @@ export async function render(ctx) {
     const sendable = domains.filter((d) => d.sendable);
     const grants = multiSelect({ options: sendable.map((d) => ({ value: d.id, label: d.name })), placeholder: "Search domains", ariaLabel: "Sender grants" });
     const grantsF = field({ label: "Sender grants", control: grants, block: true, help: sendable.length ? "At least one domain this app may send from. Add more later from the app’s Sending tab." : "An app needs at least one sender grant, and no domain is verified yet. Add one under Domains, then create the app." });
-    const from = field({ label: "Default from", control: input({ placeholder: "Billing <receipts@mail.example.com>" }), help: "Used when a request has no from. The address must be on a granted domain." });
+    const from = field({ label: "Default from", control: input({ placeholder: "Billing <receipts@mail.example.com>" }), help: "The sender of the app’s test email. The address must be on a granted domain." });
     const { done } = formDialog({
       title: "New app", submitLabel: "Create app", fields: [name.el, desc.el, grantsF.el, from.el],
       hint: "The API key is shown once, right after the app is created. Budget, burst, recipient restriction, body retention and webhook are set afterwards on the app’s detail page.",

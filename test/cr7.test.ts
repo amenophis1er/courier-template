@@ -298,7 +298,9 @@ describe("sync", () => {
     expect(dj.drift_since).toBeTruthy();
     expect(dj.records.find((x: any) => /^v=spf1/.test(x.value)).verification).toMatchObject({ status: "failed", reason: "spf.foreign", drift_since: dj.drift_since });
     expect(cf.suppressions.map((s) => s.email)).toEqual([probeAddress("mail.example.com")]);
-    expect(d.subscription_ok_at).toBe(okAt); // not refreshed: the subscription lacks events
+    // The trimmed subscription of a finished domain is repaired by the sync: every event type is back.
+    expect(d.subscription_ok_at > okAt).toBe(true);
+    expect([...cf.subscriptions[0].events].sort()).toEqual(["message.bounced", "message.complained", "message.deferred", "message.delivered", "message.failed", "message.rejected"]);
     const det = await dash("GET", `/api/domains/${id}`);
     expect(det.body.records.find((x: any) => x.type === "MX").verification.status).toBe("ready");
     expect((await dash("GET", "/api/alerts")).body.alerts.map((a: any) => a.kind)).toEqual(["domain_failed"]);

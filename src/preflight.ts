@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { isBase64Key } from "./crypto";
 
 /** Migrations this build expects to be applied. test/schema.test.ts keeps it in step with the migrations directory. */
-export const EXPECTED_MIGRATIONS = ["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys", "0010_alert_channels", "0011_templates", "0012_system_app_name"];
+export const EXPECTED_MIGRATIONS = ["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys", "0010_alert_channels", "0011_templates", "0012_system_app_name", "0013_key_rotation_mark"];
 
 export interface PreflightCheck { item: string; kind: "binding" | "migration" | "secret" | "var"; ok: boolean; detail?: string; repair?: string }
 export interface Preflight { ok: boolean; checks: PreflightCheck[]; checked_at: string }

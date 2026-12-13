@@ -470,7 +470,7 @@ describe("removal", () => {
     const plan = await dash("GET", `/api/domains/${id}/remove-plan`);
     expect(plan.body).toEqual({
       blocked_by: [],
-      deletes: ["MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "TXT cf-bounce.mail.example.com", "TXT cf-bounce._domainkey.mail.example.com", "TXT _dmarc.mail.example.com", "4 Email Routing record(s) for mail.example.com", "sending domain mail.example.com at Cloudflare", "event subscription", "Email Routing catch-all (disabled)", "Email Routing on example.com (switched off, with the 2 DNS record(s) it added)"],
+      deletes: ["MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "TXT cf-bounce.mail.example.com", "TXT cf-bounce._domainkey.mail.example.com", "TXT _dmarc.mail.example.com", "4 Email Routing record(s) for mail.example.com", "sending domain mail.example.com at Cloudflare", "suppression suppressed-probe@mail.example.com (Ownsend's test address)", "event subscription", "Email Routing catch-all (disabled)", "Email Routing on example.com (switched off, with the 2 DNS record(s) it added)"],
       keeps: [], rules: 0, receiving: "mail to this domain bounces at Cloudflare from now on",
     });
     cf.subscriptions = []; // deleted by hand already → 404 → not an error
@@ -479,9 +479,12 @@ describe("removal", () => {
     expect(r.body.domain.removed_at).toMatch(ISO);
     expect(r.body.domain.receiving).toBe("off");
     expect(cf.calls.filter((c) => c.method === "DELETE").map((c) => c.path.replace(/\/[^/]+$/, "/*"))).toEqual([
-      "/accounts/acct0123456789abcdef/event_subscriptions/subscriptions/*", ...Array(4).fill("/zones/zone1/dns_records/*"), ...Array(2).fill("/zones/zone1/dns_records/*"), ...Array(6).fill("/zones/zone1/dns_records/*"), "/zones/zone1/email/sending/subdomains/*",
+      "/accounts/acct0123456789abcdef/event_subscriptions/subscriptions/*", ...Array(4).fill("/zones/zone1/dns_records/*"), ...Array(2).fill("/zones/zone1/dns_records/*"), ...Array(6).fill("/zones/zone1/dns_records/*"), "/zones/zone1/email/sending/subdomains/*", "/accounts/acct0123456789abcdef/email/sending/suppressions/*",
     ]); // subdomain routing: its four records by id, never the zone-wide routing disable
     expect((await audits("domain.remove")).map((x) => x.detail)).toEqual([{ name: "mail.example.com", deleted: plan.body.deletes, errors: [], removed: true }]);
+    // The probe entry goes with the domain: off Cloudflare's list, and out of the Suppressions page.
+    expect(cf.suppressions.map((x) => x.email)).toEqual([]);
+    expect((await dash("GET", "/api/suppressions")).body.suppressions).toEqual([]);
     // The adopted subdomain is kept.
     cf.subdomains.set("pre", { tag: "pre", zone: "zone2", name: "other.org", drop_suppressed_recipients: false, preview_enabled: true });
     const id2 = await created("other.org");
@@ -490,6 +493,27 @@ describe("removal", () => {
     expect(plan2.body).toMatchObject({ deletes: [], keeps: ["sending domain other.org at Cloudflare (existed before Ownsend)"], receiving: "receiving was off" });
     await dash("DELETE", `/api/domains/${id2}`);
     expect(cf.subdomains.has("pre")).toBe(true);
+  });
+
+  it("the probe entry is only looked for when Ownsend put one there; when it did and Cloudflare refuses, the removal waits and a second try finishes", async () => {
+    // A domain that never reached the check has no entry: a token that cannot read the list does not hold its removal back.
+    const id = await onboarded();
+    const early = await created("early.example.com");
+    cf.fail(/\/email\/sending\/suppressions/, 403, 10000, "forbidden", 1, "GET");
+    const before = cf.calls.length;
+    const r1 = await dash("DELETE", `/api/domains/${early}`);
+    expect(r1.body.errors).toEqual([]);
+    expect(r1.body.domain.removed_at).toMatch(ISO);
+    expect(cf.calls.slice(before).filter((c) => /\/email\/sending\/suppressions/.test(c.path))).toEqual([]);
+    // A finished domain has one: refused, the domain stays, marked; again, and it is gone with its entry.
+    const r2 = await dash("DELETE", `/api/domains/${id}`);
+    expect(r2.body.errors).toEqual([expect.stringMatching(/^probe suppression: /)]);
+    expect(r2.body.domain.removed_at).toBeNull();
+    expect(cf.suppressions.map((x) => x.email)).toEqual([probeAddress("mail.example.com")]);
+    const r3 = await dash("DELETE", `/api/domains/${id}`);
+    expect(r3.body.errors).toEqual([]);
+    expect(r3.body.domain.removed_at).toMatch(ISO);
+    expect(cf.suppressions).toEqual([]);
   });
 
   it("removal failure text is exact and reported in the audit row too (tightened from stringContaining)", async () => {
@@ -548,7 +572,7 @@ describe("sync", () => {
     const id = await onboarded();
     await dash("DELETE", `/api/domains/${id}`);
     let r = await sync(E);
-    expect(r).toEqual({ domains: 0, drift: 0, alerts_opened: 0, alerts_resolved: 0, token_ok: true, suppressions: 1, errors: [] });
+    expect(r).toEqual({ domains: 0, drift: 0, alerts_opened: 0, alerts_resolved: 0, token_ok: true, suppressions: 0, errors: [] }); // the probe entry went with the domain
     // 27 live domains with distinct last_checked_at: the 25 oldest are checked, the 2 newest wait for the next run.
     const base = Date.now() - 27 * 60_000;
     for (let i = 0; i < 27; i++) {
@@ -595,7 +619,7 @@ describe("sync", () => {
     expect((await alerts("all")).body.alerts[0]).toMatchObject({ kind: "domain_failed", state: "resolved", resolved_at: expect.stringMatching(ISO) });
   });
 
-  it("M58 M59: the drop flag turned on in Cloudflare is mirrored (still unconfirmed); a disabled subscription does not refresh subscription_ok_at", async () => {
+  it("M58 M59: the drop flag turned on in Cloudflare is mirrored (still unconfirmed); a disabled subscription of a finished domain is enabled again by the sync", async () => {
     const id = await created();
     cf.subdomains.get((await row(id)).cf_subdomain_id)!.drop_suppressed_recipients = true;
     cf.subdomains.get((await row(id)).cf_subdomain_id)!.preview_enabled = false;
@@ -606,15 +630,49 @@ describe("sync", () => {
     const okAt = (await row(id2)).subscription_ok_at;
     cf.subscriptions[0].enabled = false;
     await new Promise((r) => setTimeout(r, 3));
-    await sync(E);
-    expect((await row(id2)).subscription_ok_at).toBe(okAt);
-    cf.subscriptions[0].enabled = true;
-    await sync(E);
+    const rep = await sync(E);
+    expect(cf.subscriptions[0].enabled).toBe(true);
+    expect(rep.errors).toContain("notify.example.com: event subscription put back");
     expect((await row(id2)).subscription_ok_at > okAt).toBe(true);
+    const okAt2 = (await row(id2)).subscription_ok_at;
+    await new Promise((r) => setTimeout(r, 3));
+    expect((await sync(E)).errors).toEqual([]); // healthy: refreshed, nothing to put back
+    expect((await row(id2)).subscription_ok_at > okAt2).toBe(true);
     // A subscription found by source (id changed at Cloudflare) is adopted as the new id.
     cf.subscriptions[0].id = "renamed";
     await sync(E);
     expect((await row(id2)).event_subscription_id).toBe("renamed");
+  });
+
+  it("a finished domain whose subscription was deleted gets a new one at the next sync; a domain another run holds, or one not finished, is left alone", async () => {
+    const id = await onboarded();
+    cf.subscriptions = [];
+    let r = await sync(E);
+    expect(cf.subscriptions).toHaveLength(1);
+    expect(cf.subscriptions[0]).toMatchObject({ enabled: true, source: { type: "email.sending", domain: "mail.example.com" } });
+    let d = await row(id);
+    expect(d).toMatchObject({ event_subscription_id: cf.subscriptions[0].id, onboarding_stage: "done", stage_lock_token: null, stage_lock_until: null });
+    expect(JSON.parse(d.owned_json).subscription).toBe(true);
+    expect(r.errors).toEqual(["mail.example.com: event subscription put back"]);
+    // Another run holds the domain (a removal, say): nothing is created under it.
+    cf.subscriptions = [];
+    await E.DB.prepare("UPDATE domains SET stage_lock_until = ?2, stage_lock_token = 'lk_other' WHERE id = ?1").bind(id, new Date(Date.now() + 60_000).toISOString()).run();
+    r = await sync(E);
+    expect(cf.subscriptions).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect((await row(id)).stage_lock_token).toBe("lk_other");
+    // Cloudflare refuses: reported, the lock is given back, the next run tries again.
+    await E.DB.prepare("UPDATE domains SET stage_lock_until = NULL, stage_lock_token = NULL WHERE id = ?1").bind(id).run();
+    cf.fail(/event_subscriptions\/subscriptions$/, 500, 1, "boom", 1, "POST");
+    r = await sync(E);
+    expect(r.errors).toEqual([expect.stringMatching(/^mail\.example\.com event subscription: /)]);
+    expect((await row(id)).stage_lock_token).toBeNull();
+    r = await sync(E);
+    expect(cf.subscriptions).toHaveLength(1);
+    // A domain still being set up has no subscription yet, and the sync does not make one ahead of its stage.
+    await created("notify.example.com");
+    await sync(E);
+    expect(cf.subscriptions.map((x: any) => x.source.domain)).toEqual(["mail.example.com"]);
   });
 
   it("M60: 401 and 403 with any error code are token failures; a 500 is an ordinary error and the token stays ok", async () => {

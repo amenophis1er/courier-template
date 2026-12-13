@@ -124,7 +124,12 @@ function lagText(a, b) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 }
 
-/** Banner above the rows when the whole attempt failed: Cloudflare code with a one-line explanation. */
+/**
+ * Banner above the rows when the whole attempt failed. With Cloudflare's answer on the attempt: its code and text. Without
+ * one, Cloudflare was never asked: Ownsend stopped the email itself (a scheduled email whose app, domain, key or recipients
+ * no longer allowed it when due, a batch not fully admitted, a queue that never took it); each row says which.
+ */
 export function attemptFailedNote(attempt) {
-  return html`<div class="attempt-failed"><span class="glyph-top g-bad">${icon("bad")}</span><div class="col" style="gap: 2px"><span style="font-weight: 500">Cloudflare refused the whole send, so no recipient was submitted.</span><span class="outcome-reason">${[attempt.cf_error_code, attempt.cf_error_text].filter(Boolean).join(" ")}</span></div></div>`;
+  const cf = [attempt.cf_error_code, attempt.cf_error_text].filter(Boolean).join(" ");
+  return html`<div class="attempt-failed"><span class="glyph-top g-bad">${icon("bad")}</span><div class="col" style="gap: 2px"><span style="font-weight: 500">${cf ? "Cloudflare refused the whole send, so no recipient was submitted." : "Ownsend did not send this email, so nothing went to Cloudflare."}</span><span class="outcome-reason">${cf}</span></div></div>`;
 }

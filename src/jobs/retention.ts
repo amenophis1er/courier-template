@@ -106,8 +106,17 @@ async function sweepInbound(env: Env, now: string, c: Clock): Promise<TableRepor
     objects += await deleteObjects(env, [...new Set(keys)]);
     for (let i = 0; i < rows.results.length; i += 90) {
       const chunk = rows.results.slice(i, i + 90);
-      const r = await env.DB.prepare(`DELETE FROM inbound WHERE id IN (${chunk.map((_, j) => `?${j + 1}`).join(", ")})`).bind(...chunk.map((x) => x.id)).run();
-      deleted += r.meta.changes;
+      const marks = chunk.map((_, j) => `?${j + 1}`).join(", ");
+      const ids = chunk.map((x) => x.id);
+      // Its webhook deliveries carry the message's text and HTML (inline, or in R2 when large): they go with it, as an
+      // email's deliveries go with the email, so the content does not outlive the inbound retention in the outbox.
+      const payloads = await env.DB.prepare(`SELECT payload_r2_key FROM deliveries WHERE subject_id IN (${marks}) AND payload_r2_key IS NOT NULL`).bind(...ids).all<{ payload_r2_key: string }>();
+      objects += await deleteObjects(env, payloads.results.map((p) => p.payload_r2_key));
+      const r = await env.DB.batch([
+        env.DB.prepare(`DELETE FROM deliveries WHERE subject_id IN (${marks})`).bind(...ids),
+        env.DB.prepare(`DELETE FROM inbound WHERE id IN (${marks})`).bind(...ids),
+      ]);
+      deleted += r[1].meta.changes;
     }
     if (rows.results.length < OBJECT_BATCH) return { deleted, objects, done: true };
     if (Date.now() > c.stopAt) return { deleted, objects, done: false };

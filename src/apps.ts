@@ -300,7 +300,8 @@ export async function removeGrant(env: Env, id: string, domainId: string, actor:
 }
 
 export type KeyView = Omit<KeyRow, "hash" | "app_id">;
-const keyView = (k: KeyRow): KeyView => { const { hash: _h, app_id: _a, ...v } = k; return v; };
+/** A key whose grace is over no longer works: shown as revoked since then, whatever the row still says. */
+const keyView = (k: KeyRow): KeyView => { const { hash: _h, app_id: _a, ...v } = k; return v.state === "grace" && !keyIsLive(k) ? { ...v, state: "revoked", revoked_at: v.revoked_at ?? v.grace_until } : v; };
 
 export async function listKeys(env: Env, appId: string): Promise<KeyView[]> {
   const r = await env.DB.prepare("SELECT * FROM keys WHERE app_id = ?1 ORDER BY created_at DESC").bind(appId).all<KeyRow>();
@@ -348,7 +349,8 @@ async function getKey(env: Env, appId: string, keyId: string): Promise<KeyRow> {
 
 const keyRevoked = () => new HttpError(409, "key_revoked", "This key is revoked or its grace period is over; create a new key instead.");
 
-/** Rotate: a new active key; the old one keeps working for `grace_hours` (0 to 72), zero meaning revoked now. */
+/** Rotate: a new active key; the old one keeps working for `grace_hours` (0 to 72), zero meaning revoked now, with
+ *  rotated_at = revoked_at: that equality is how a queued email tells a rotation from a revoke (src/send/queued.ts). */
 export async function rotateKey(env: Env, id: string, keyId: string, graceHours: number, actor: Actor): Promise<{ key: string; row: KeyView; old: KeyView }> {
   const app = await getApp(env, id);
   requireMutable(app);
@@ -362,7 +364,7 @@ export async function rotateKey(env: Env, id: string, keyId: string, graceHours:
   // The old key is only touched while still live: a revoke that landed meanwhile stays a revoke.
   const live = "(state = 'active' OR (state = 'grace' AND grace_until > ?4))";
   const oldStmt = graceHours === 0
-    ? env.DB.prepare(`UPDATE keys SET state = 'revoked', revoked_at = ?2, grace_until = NULL, updated_at = ?2 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, now, id, now, ins.id)
+    ? env.DB.prepare(`UPDATE keys SET state = 'revoked', revoked_at = ?2, rotated_at = ?2, grace_until = NULL, updated_at = ?2 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, now, id, now, ins.id)
     : env.DB.prepare(`UPDATE keys SET state = 'grace', grace_until = min(coalesce(grace_until, ?2), ?2), rotated_at = coalesce(rotated_at, ?6), updated_at = ?6 WHERE id = ?1 AND app_id = ?3 AND ${live} AND EXISTS (SELECT 1 FROM keys n WHERE n.id = ?5)`).bind(keyId, plusMs(now, graceHours * 3_600_000), id, now, ins.id, now);
   const au = auditId();
   const results = await env.DB.batch([ins.stmt, oldStmt, auditStatement(env, actor.sub, "key.rotate", id, { old_prefix: old.prefix, new_prefix: minted.prefix, grace_hours: graceHours, ...(old.name ? { name: old.name } : {}) }, actor.ip, au)]);

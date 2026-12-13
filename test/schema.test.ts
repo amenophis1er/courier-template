@@ -13,6 +13,25 @@ describe("schema and seeds", () => {
     ]);
   });
 
+  it("marks keys revoked before the change as rotations, so what they scheduled still leaves; a key revoked after a grace keeps its dates", async () => {
+    const m = (env as any).TEST_MIGRATIONS.find((x: { name: string }) => x.name.startsWith("0013_"));
+    await env.DB.prepare("INSERT INTO apps (id, name, created_at, updated_at) VALUES ('app_k', 'keys-mig', 'x', 'x')").run();
+    const key = (id: string, state: string, revoked: string | null, rotated: string | null) => env.DB.prepare("INSERT INTO keys (id, app_id, prefix, hash, state, revoked_at, rotated_at, created_at, updated_at) VALUES (?1, 'app_k', ?1, ?1, ?2, ?3, ?4, 'x', 'x')").bind(id, state, revoked, rotated).run();
+    await key("k_old", "revoked", "2026-12-01T00:00:00.000Z", null);
+    await key("k_graced", "revoked", "2026-12-02T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+    await key("k_live", "active", null, null);
+    await key("k_grace", "grace", null, "2026-12-03T00:00:00.000Z");
+    for (const q of m.queries as string[]) await env.DB.prepare(q).run();
+    expect((await env.DB.prepare("SELECT id, revoked_at, rotated_at FROM keys WHERE app_id = 'app_k' ORDER BY id").all()).results).toEqual([
+      { id: "k_grace", revoked_at: null, rotated_at: "2026-12-03T00:00:00.000Z" },
+      { id: "k_graced", revoked_at: "2026-12-02T00:00:00.000Z", rotated_at: "2026-12-01T00:00:00.000Z" },
+      { id: "k_live", revoked_at: null, rotated_at: null },
+      { id: "k_old", revoked_at: "2026-12-01T00:00:00.000Z", rotated_at: "2026-12-01T00:00:00.000Z" },
+    ]);
+    await env.DB.prepare("DELETE FROM keys WHERE app_id = 'app_k'").run();
+    await env.DB.prepare("DELETE FROM apps WHERE id = 'app_k'").run();
+  });
+
   it("renames the system app to ownsend, unless an app of the install already has that name", async () => {
     const m = (env as any).TEST_MIGRATIONS.find((x: { name: string }) => x.name.startsWith("0012_"));
     const run = async () => { for (const q of m.queries as string[]) await env.DB.prepare(q).run(); };
@@ -50,7 +69,7 @@ describe("schema and seeds", () => {
     expect(p.checks.filter((c) => !c.ok)).toEqual([]);
     expect(p.ok).toBe(true);
     expect(p.checks.find((c) => c.kind === "migration")).toMatchObject({ ok: true });
-    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys", "0010_alert_channels", "0011_templates", "0012_system_app_name"]);
+    expect(EXPECTED_MIGRATIONS).toEqual(["0001_init", "0002_owner_tokens", "0003_passkeys", "0004_delivery_event_index", "0005_send_jobs", "0006_key_names", "0007_scheduled_sends", "0008_inbound_app", "0009_sandbox_keys", "0010_alert_channels", "0011_templates", "0012_system_app_name", "0013_key_rotation_mark"]);
   });
 
   it("job leases are exclusive and released only by their run token", async () => {

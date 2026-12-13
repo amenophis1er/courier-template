@@ -70,7 +70,7 @@ export async function removeDomain(d) {
   try { keeps = (await get(`/api/domains/${d.id}/remove-plan`)).data.keeps ?? []; } catch { /* the general sentence covers it */ }
   return confirm({ title: `Remove ${d.name}?`, verb: "Remove domain", consequences: [
     html`<span>Ownsend stops sending from <span class="mono">${d.name}</span> and removes it from Cloudflare Email Sending.</span>`,
-    "Inbound rules on this domain are deleted and the catch-all Ownsend set is removed.",
+    "Inbound rules on this domain are turned off and the catch-all Ownsend set is removed.",
     "DNS records, the sending domain, the event subscription and the catch-all Ownsend created are deleted at Cloudflare; anything that existed before Ownsend stays.",
     ...(keeps.length ? [html`<span class="col" style="gap: 2px"><span>Stays at Cloudflare:</span><ul class="list">${keeps.map((k) => html`<li class="wrap">${k}</li>`)}</ul></span>`] : []),
     "The log keeps its rows.",

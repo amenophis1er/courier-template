@@ -33,6 +33,7 @@ export const VOCAB = {
   events: { orphan: "uncertain", awaiting: "waiting" },
   webhook: { off: "muted", active: "good", failing: "warning" },
   alert: { open: "warning", resolved: "muted" },
+  storage: { unmeasured: "warning" },
   dns: { ready: "good", pending: "progress", failed: "bad" },
 };
 

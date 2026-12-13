@@ -130,7 +130,8 @@ describe("keys (spec §3.3, §8; screen 4.3 Keys tab)", () => {
     expect((await env.DB.prepare("SELECT count(*) AS n FROM rejections WHERE request_ip = ?1").bind(IP).first<{ n: number }>())?.n).toBe(1);
     // An expired-grace key cannot be rotated back to life.
     expect((await dash("POST", `/api/apps/${app.id}/keys/${keyId}/rotate`, { grace_hours: 72 })).body.name).toBe("key_revoked");
-    expect((await dash("GET", `/api/apps/${app.id}`)).body.keys.find((k: any) => k.id === keyId)).toMatchObject({ state: "grace", grace_until: expect.any(String) });
+    expect((await dash("GET", `/api/apps/${app.id}`)).body.keys.find((k: any) => k.id === keyId)).toMatchObject({ state: "revoked", revoked_at: (await env.DB.prepare("SELECT grace_until FROM keys WHERE id = ?1").bind(keyId).first<any>()).grace_until }); // shown as what it is; the row still says grace
+    expect((await env.DB.prepare("SELECT state FROM keys WHERE id = ?1").bind(keyId).first<any>()).state).toBe("grace");
     // Zero grace on the new key: revoked immediately, third key works.
     const newId = r.body.row.id as string;
     r = await dash("POST", `/api/apps/${app.id}/keys/${newId}/rotate`, { grace_hours: 0 });

@@ -82,7 +82,7 @@ export async function render(ctx) {
     if (ok) load();
   }
   async function add(prefill = "") {
-    const af = field({ label: "Address", control: input({ value: prefill, placeholder: "name@example.com", mono: true }), help: "One full address. Sends to it are refused with 403 recipient_suppressed and never reach Cloudflare." });
+    const af = field({ label: "Address", control: input({ value: prefill, placeholder: "name@example.com", mono: true }), help: "One full address. Ownsend leaves it out of every send; a request with no other recipient is refused with 422 all_recipients_suppressed." });
     const { done } = formDialog({ title: "Add a suppression", submitLabel: "Add", fields: [af.el], onSubmit: async () => {
       const v = af.control.value.trim().toLowerCase();
       if (!isEmail(v)) { af.setError("Enter one full address, such as name@example.com."); throw new Error("Fix the address."); }

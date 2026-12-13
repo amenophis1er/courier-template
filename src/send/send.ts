@@ -400,6 +400,8 @@ export async function deliver(env: Env, app: Authed["app"], settings: Settings |
       if (next) updates.push(recipientUpdate(env, recipientIds.get(u.a.norm)!, next, finished, { status: "accepted", rank: 0, last_event_at: null }));
     }
     const state = mixed ? "partial" : "sent";
+    // Suppressed at send time (an entry Ownsend had not read yet): not sent, so not charged, like the ones known at admission.
+    const lateSuppressed = n > 0 ? Math.min(n, charged.filter((u) => states.get(u.a.norm)?.status === "suppressed").length) : 0;
     // The message id is the one thing that must survive a failure of the batch below: without it, later events are orphans for good.
     await env.DB.prepare("UPDATE attempts SET cf_message_id = ?2, rfc_message_id = ?2, updated_at = ?3 WHERE id = ?1 AND cf_message_id IS NULL").bind(id, res.message_id, finished).run();
     const bodyKey = await storeBody(env, app, settings, id, parsed, finished, ctx.sandbox);
@@ -418,6 +420,10 @@ export async function deliver(env: Env, app: Authed["app"], settings: Settings |
       env.DB.prepare("UPDATE attempts SET state = ?2, cf_message_id = ?3, rfc_message_id = ?3, finished_at = ?4, response_status = ?5, response_json = ?6, body_r2_key = ?7, body_expires_at = ?8, updated_at = ?4 WHERE id = ?1")
         .bind(id, state, res.message_id, finished, outcome.status, JSON.stringify(res).slice(0, 16384), bodyKey?.key ?? null, bodyKey?.expires ?? null),
       ...updates,
+      ...(lateSuppressed ? [
+        env.DB.prepare("UPDATE budgets SET used = max(0, used - ?3) WHERE app_id = ?1 AND day = (SELECT budget_day FROM attempts WHERE id = ?2 AND refunded_at IS NULL)").bind(app.id, id, lateSuppressed),
+        env.DB.prepare("UPDATE attempts SET charged = max(0, charged - ?2) WHERE id = ?1 AND refunded_at IS NULL").bind(id, lateSuppressed),
+      ] : []),
       env.DB.prepare("UPDATE idem SET state = 'done', response_status = 200, response_json = ?3 WHERE app_id = ?1 AND key = ?2 AND attempt_id = ?4").bind(app.id, idemKey, JSON.stringify({ id, message_id: res.message_id }), id),
       env.DB.prepare("UPDATE events SET attempt_id = ?1, recipient_id = (SELECT r.id FROM recipients r WHERE r.attempt_id = ?1 AND r.address_norm = events.recipient_norm) WHERE cf_message_id = ?2 AND attempt_id IS NULL").bind(id, res.message_id),
       ...deliveries.map((d) => d.stmt),

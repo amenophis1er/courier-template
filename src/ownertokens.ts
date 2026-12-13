@@ -9,8 +9,8 @@ import { str, type Body } from "./validate";
  * Owner connections: what lets an agent operate Ownsend through the owner MCP server. A row is
  * either a manual token issued from Settings (shown once, stored as a SHA-256 hash with a prefix for display) or an
  * OAuth connection approved on the consent page (src/oauth.ts), whose access tokens live in oauth_tokens. Two scopes:
- * `read` sees what the dashboard sees; `operate` may also pause/resume apps, add/remove suppressions, replay deliveries
- * and acknowledge alerts. Neither reaches the dashboard itself (Access JWTs only) nor the app API (app keys only).
+ * `read` sees what the dashboard sees; `operate` may also do what the dashboard's forms do (the OPERATE_TOOLS
+ * of src/mcp-owner.ts: apps, keys, domains, rules, suppressions, templates, alert settings). Neither reaches the dashboard itself (Access JWTs only) nor the app API (app keys only).
  */
 export type OwnerScope = "read" | "operate";
 export interface OwnerTokenRow { id: string; kind: "manual" | "oauth"; name: string; prefix: string | null; hash: string | null; scope: OwnerScope; state: "active" | "revoked"; oauth_client_id: string | null; created_by: string; last_used_at: string | null; revoked_at: string | null; created_at: string }

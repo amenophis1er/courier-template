@@ -102,7 +102,7 @@ export async function render(ctx) {
   const body = [
     ...(req.client.id_host ? [html`<p class="text-2">This app describes itself at <span class="mono">${req.client.id_host}</span>: its name is what that site says it is.</p>`] : []),
     html`<p class="text-2">After you decide, your browser goes to <span class="mono">${req.client.redirect_host}</span>.</p>`,
-    html`<fieldset><legend>What it may do</legend>${opt("read", "Read-only", "The dashboard as an agent sees it: overview, log, emails and inbound messages in full, apps, domains, suppressions, alerts.")}${opt("operate", "Read and operate", "Also what the dashboard's forms do: pause and resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Each action is audited to you.")}</fieldset>`,
+    html`<fieldset><legend>What it may do</legend>${opt("read", "Read-only", "The dashboard as an agent sees it: overview, log, emails and inbound messages in full, apps, domains, suppressions, alerts.")}${opt("operate", "Read and operate", "Also what the dashboard's forms do: pause and resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive, write and publish templates, change alert settings. Each action is audited to you.")}</fieldset>`,
     html`<p class="help">It never gets the dashboard itself, the Cloudflare token or any app key.</p>`,
     err,
     html`<div class="cs-actions">${deny}${allow}</div>`,

@@ -99,7 +99,7 @@ async function sendingTab(d, ctx, reload) {
   const grantsBody = html`<div class="col" style="gap: 8px"></div>`;
   const renderGrants = () => {
     grantsBody.replaceChildren();
-    if (!d.grants.length) grantsBody.append(html`<span class="meta">No grants. Sends from this app are refused with <span class="mono">403 domain_not_granted</span>.</span>`);
+    if (!d.grants.length) grantsBody.append(locked ? html`<span class="meta">No grants.</span>` : html`<span class="meta">No grants: the app is paused, and its sends are refused with <span class="mono">403 app_paused</span> until a domain is granted and the app is resumed.</span>`);
     for (const g of d.grants) {
       const rm = html`<button type="button" class="btn btn-sm" disabled=${locked}>Remove</button>`;
       rm.addEventListener("click", () => removeGrant(g));
@@ -120,10 +120,10 @@ async function sendingTab(d, ctx, reload) {
   };
   async function removeGrant(g) {
     const loading = get(`/api/apps/${a.id}/grants/${g.id}/impact`).then(({ data: im }) => {
-      const items = [html`<span>${a.name} can no longer send from <span class="mono">${g.name}</span>; such requests get <span class="mono">403 domain_not_granted</span>.</span>`];
-      if (im.default_from_uses_domain) items.push(html`<span>The default from uses this domain, so requests without a <span class="mono">from</span> fail until it is changed.</span>`);
+      const items = [im.is_last_grant ? html`<span>${a.name} can no longer send from <span class="mono">${g.name}</span>.</span>` : html`<span>${a.name} can no longer send from <span class="mono">${g.name}</span>; such requests get <span class="mono">403 forbidden_sender</span>.</span>`];
+      if (im.default_from_uses_domain) items.push(html`<span>The default from uses this domain and is cleared.</span>`);
       if (im.recent_sends_30d) items.push(html`<span>${num(im.recent_sends_30d)} sends used this domain in the last 30 days.</span>`);
-      if (im.is_last_grant) items.push("This is the last grant: the app cannot send at all until another domain is granted.");
+      if (im.is_last_grant) items.push("This is the last grant: the app is paused, and cannot send until another domain is granted and it is resumed.");
       return items;
     });
     const ok = await confirm({ title: `Remove the grant on ${g.name}?`, verb: "Remove grant", loading, onConfirm: async () => { await del(`/api/apps/${a.id}/grants/${g.id}`); } });
@@ -135,11 +135,11 @@ async function sendingTab(d, ctx, reload) {
   const grantsPanel = panel({ title: "Sender grants", body: grantsBody });
 
   // Policy form
-  const fromF = field({ label: "Default from", control: input({ value: a.default_from ?? "", placeholder: "Billing <receipts@mail.example.com>", disabled: locked }), help: "Used when a request has no from. Must be on a granted domain." });
-  const allowF = field({ label: "Recipient allow list", control: textarea({ value: (a.recipient_allow ?? []).join("\n"), mono: true, rows: 3, placeholder: "One address or @domain per line" }), help: "Empty means any recipient. Requests to other addresses get 403 recipient_not_allowed." });
+  const fromF = field({ label: "Default from", control: input({ value: a.default_from ?? "", placeholder: "Billing <receipts@mail.example.com>", disabled: locked }), help: "The sender of the test email sent from this page. Must be on a granted domain." });
+  const allowF = field({ label: "Recipient allow list", control: textarea({ value: (a.recipient_allow ?? []).join("\n"), mono: true, rows: 3, placeholder: "One address or @domain per line" }), help: "Empty means any recipient. Requests to other addresses get 403 recipient_not_allowed; an email already scheduled to one fails when it comes due." });
   if (locked) allowF.control.disabled = true;
   const budgetF = field({ label: "Daily budget", control: numberWithUnit({ value: a.daily_budget_recipients ?? "", unit: "recipients per day (UTC)", min: 1, placeholder: "unlimited" }), block: true, help: "Charged recipients, after suppressed addresses are removed. Empty means unlimited." });
-  const burstF = field({ label: "Burst", control: numberWithUnit({ value: a.burst_per_minute ?? "", unit: "requests per minute", min: 1, placeholder: "default" }), block: true, help: "Requests above this get 429 and a Retry-After. Empty keeps Ownsend’s default." });
+  const burstF = field({ label: "Burst", control: numberWithUnit({ value: a.burst_per_minute ?? "", unit: "requests per minute", min: 1, placeholder: "no limit" }), block: true, help: "Requests above this get 429 and a Retry-After. Empty: no limit." });
   if (locked) { budgetF.control.control.disabled = true; burstF.control.control.disabled = true; }
   const retention = toggle({ label: "Keep bodies", checked: !!a.body_retention, disabled: locked, help: "Bodies are kept for at most 7 days, and only while the database is under 8 GB." });
   const save = html`<button type="button" class="btn btn-primary" disabled=${locked}>Save</button>`;
@@ -268,6 +268,7 @@ async function keysTab(d, ctx, reload) {
       title: `Revoke key ${keyLabel(k)}?`, verb: "Revoke key",
       consequences: [
         html`<span>Requests with this key get <span class="mono">401 invalid_api_key</span> from now.</span>`,
+        "Emails this key scheduled that have not left yet are not sent: each fails when it comes due, and is refunded to the budget.",
         others.length ? html`<span>${a.name} has ${others.length === 1 ? "one other active key" : `${others.length} other active keys`}, <span>${others.map((o) => keyLabel(o)).join(", ")}</span>, so it can still send if it uses ${others.length === 1 ? "that one" : "one of those"}.</span>` : html`<span>This is the only active key: ${a.name} cannot send until a new key is created.</span>`,
         "This cannot be undone. To restore access, create a new key.",
       ],
@@ -310,7 +311,7 @@ async function webhookTab(d, ctx, reload) {
     } });
     const res = await done;
     if (res && res.webhook_secret) {
-      await keyReveal({ title: `Signing secret for ${a.name}`, label: "Signing secret", secret: res.webhook_secret, warning: "This secret is shown once. Ownsend stores only its hash; it cannot be shown again." });
+      await keyReveal({ title: `Signing secret for ${a.name}`, label: "Signing secret", secret: res.webhook_secret, warning: "This secret is shown once. Ownsend keeps it encrypted to sign with, and cannot show it again." });
     }
     if (res) reload();
   });

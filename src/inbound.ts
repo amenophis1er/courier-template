@@ -48,7 +48,7 @@ export const MAX_HEADERS = 200; export const MAX_HEADER_VALUE = 8192; export con
 /** Headers an inbound.received payload always carries when present (threading, auto-reply and list signals), before the size budget applies. */
 export const PROTECTED_HEADERS = ["message-id", "in-reply-to", "references", "reply-to", "auto-submitted", "x-autoreply", "x-autorespond", "x-auto-response-suppress", "precedence", "list-id", "list-unsubscribe", "return-path", "thread-topic", "thread-index"];
 export const HEADERS_BUDGET = 8 * 1024;
-interface DomainLite { id: string; name: string; receiving_default: "forward_owner" | "drop" | "store"; receiving_state: string }
+interface DomainLite { id: string; name: string; receiving_default: "forward_owner" | "drop" | "store"; receiving_state: string; stage_lock_until: string | null }
 interface SettingsLite { owner_email: string | null; retention_inbound_days: number; inbound_size_cap_bytes: number }
 
 export const describe = (e: unknown) => (e instanceof Error ? `${e.name === "Error" ? "" : `${e.name}: `}${e.message}` : String(e)).slice(0, 1024);
@@ -166,10 +166,19 @@ export async function handleInbound(env: Env, message: ForwardableEmailMessage):
     return { id, outcome: "rejected" };
   }
   // The domain: Email Routing hands Ownsend everything the zone's catch-all catches, so mail to a name Ownsend does not hold is refused.
-  const domain = await env.DB.prepare("SELECT id, name, receiving_default, receiving_state FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(domainName).first<DomainLite>();
+  const domain = await env.DB.prepare("SELECT id, name, receiving_default, receiving_state, stage_lock_until FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(domainName).first<DomainLite>();
   if (!domain) {
     const id = inboundId();
     await insertRow(env, id, { ...base, domain_id: null, stage: "done", outcome: "rejected", reason: `no such domain here: ${domainName || "(none)"}`, now });
+    message.setReject("no mailbox here");
+    return { id, outcome: "rejected" };
+  }
+  // Receiving switched off: mail can still reach the Worker (a catch-all another Ownsend domain of the zone holds, Email
+  // Routing records that were there before Ownsend). The owner said this domain receives nothing, so its rules do not run.
+  // Not while a run holds the domain: turning receiving on points the catch-all here a moment before the state says so.
+  if (domain.receiving_state === "off" && !(domain.stage_lock_until && domain.stage_lock_until > now)) {
+    const id = inboundId();
+    await insertRow(env, id, { ...base, domain_id: domain.id, stage: "done", outcome: "rejected", reason: `receiving is off for ${domain.name}`, now });
     message.setReject("no mailbox here");
     return { id, outcome: "rejected" };
   }

@@ -621,6 +621,19 @@ export async function requeueStaleProbe(env: Env, r: DomainRow): Promise<boolean
 
 export const probeAddress = (domain: string) => `${PROBE_LOCAL}@${domain}`;
 
+/** Removing a domain takes its probe entry off the account's suppression list (Ownsend put it there), and out of the cache. */
+async function removeProbeSuppression(env: Env, domain: string) {
+  const email = probeAddress(domain);
+  const list = await cfCall<{ id: string; email: string; scope?: { type?: string } }[]>(env, "GET", `/accounts/{account_id}/email/sending/suppressions?email=${encodeURIComponent(email)}&scope_type=account&per_page=10`);
+  for (const s of list.result ?? []) {
+    if (s.email.toLowerCase() !== email || (s.scope?.type ?? "account") !== "account") continue;
+    try { await cfCall(env, "DELETE", `/accounts/{account_id}/email/sending/suppressions/${encodeURIComponent(s.id)}`); } catch (e) { if (!(e instanceof CfError && e.status === 404)) throw e; }
+  }
+  // A tombstone, as when the owner removes an entry: a sync that read Cloudflare just before must not bring it back.
+  const now = nowIso();
+  await env.DB.prepare("UPDATE suppressions SET misses = 2, expires_at = ?2, synced_at = ?2 WHERE address_norm = ?1 AND scope = 'account'").bind(email, now).run();
+}
+
 /** The probe address must be on the account suppression list (spec §3.2); created when missing, mirrored in the cache. */
 export async function ensureProbeSuppression(env: Env, domain: string): Promise<{ created: boolean }> {
   const email = probeAddress(domain);
@@ -783,8 +796,8 @@ export async function listEventSubscriptions(env: Env): Promise<Subscription[]> 
   return subs.map((s) => ({ ...s, _queue: q.queue_id })) as (Subscription & { _queue: string })[];
 }
 
-/** Stage subscribed: the domain's Email Sending events into the courier-events queue (one subscription per domain). */
-async function subscribe(env: Env, r: DomainRow) {
+/** The domain's Email Sending events into the courier-events queue (one subscription per domain): found, repaired or created. */
+async function ensureSubscription(env: Env, r: DomainRow): Promise<{ id: string; own: Owned }> {
   const subs = (await listEventSubscriptions(env)) as (Subscription & { _queue?: string })[];
   const queueId = subs[0]?._queue ?? (await eventsQueue(env))!.queue_id;
   const own = owned(r);
@@ -800,7 +813,33 @@ async function subscribe(env: Env, r: DomainRow) {
     });
     found = made.result; own.subscription = true;
   } else own.subscription = own.subscription && found.id === r.event_subscription_id;
-  await write(env, r.id, { event_subscription_id: found.id, subscription_ok_at: nowIso(), owned_json: JSON.stringify(own), onboarding_stage: "subscribed", onboarding_error: null, onboarding_failed_stage: null }, [], { expect: { stage: r.onboarding_stage }, unlock: r.stage_lock_token });
+  return { id: found.id, own };
+}
+
+/** Stage subscribed. */
+async function subscribe(env: Env, r: DomainRow) {
+  const { id, own } = await ensureSubscription(env, r);
+  await write(env, r.id, { event_subscription_id: id, subscription_ok_at: nowIso(), owned_json: JSON.stringify(own), onboarding_stage: "subscribed", onboarding_error: null, onboarding_failed_stage: null }, [], { expect: { stage: r.onboarding_stage }, unlock: r.stage_lock_token });
+}
+
+/**
+ * A finished domain whose subscription is gone or damaged at Cloudflare (deleted by hand, an event type removed): put back
+ * by the sync, since no stage is left to run for it. Under the domain's lock, so it never races a removal; false when
+ * another run holds the domain or it is not finished.
+ */
+export async function repairSubscription(env: Env, id: string): Promise<boolean> {
+  const r = await loadRow(env, id);
+  if (r.removed_at || r.onboarding_stage !== "done") return false;
+  const token = await claimStage(env, r);
+  if (!token) return false;
+  try {
+    const { id: subId, own } = await ensureSubscription(env, r);
+    await write(env, r.id, { event_subscription_id: subId, subscription_ok_at: nowIso(), owned_json: JSON.stringify(own) }, [], { expect: { stage: "done" }, unlock: token });
+    return true;
+  } catch (e) {
+    await unlock(env, id, token);
+    throw e;
+  }
 }
 
 /** Stage done: the system app may send from this domain (its grant row), nothing else to do. */
@@ -1202,6 +1241,7 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
   if (own.records.length > shown) deletes.push(`${own.records.length - shown} more DNS record(s) Ownsend created`);
   if (own.routing_records.length) deletes.push(`${own.routing_records.length} Email Routing record(s) for ${r.name}`);
   if (own.subdomain) deletes.push(`sending domain ${r.name} at Cloudflare`); else if (r.cf_subdomain_id) keeps.push(`sending domain ${r.name} at Cloudflare (existed before Ownsend)`);
+  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'courier_probe' AND misses < 2").bind(probeAddress(r.name)).first()) deletes.push(`suppression ${probeAddress(r.name)} (Ownsend's test address)`);
   if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Ownsend)");
   const sibling = await zoneSibling(env, r);
   if (own.catch_all_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing catch-all (kept for ${sibling.name})` : own.catch_all_prev ? "Email Routing catch-all (restored to the previous rule)" : "Email Routing catch-all (disabled)");
@@ -1241,6 +1281,8 @@ export async function removeDomain(env: Env, id: string, actor: Actor): Promise<
   for (const recId of own.records) if (!(await attempt(`record ${recId}`, () => cfCall(env, "DELETE", `/zones/${r.zone_id}/dns_records/${recId}`)))) left.push(recId);
   own.records = left;
   if (own.subdomain && r.cf_subdomain_id && (await attempt("sending domain", () => cfCall(env, "DELETE", `/zones/${r.zone_id}/email/sending/subdomains/${r.cf_subdomain_id}`)))) own.subdomain = false;
+  // Only when Ownsend knows it put one there: a domain that never reached the check has none, and its removal asks nothing more of the token.
+  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'courier_probe'").bind(probeAddress(r.name)).first()) await attempt("probe suppression", () => removeProbeSuppression(env, r.name));
   const now = nowIso();
   if (errors.length) {
     // Parked, not sendable, owning what is left; only another DELETE moves it on (sync leaves it alone).

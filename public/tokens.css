@@ -1,26 +1,31 @@
 /* Ownsend tokens.
    Light by default; dark via prefers-color-scheme or [data-theme="dark"] on <html>.
-   Tones: --tone-<name>-fg (text, glyph), -bg (chip tint), -border (chip border).
+   Brand: warm paper and ink with the site's rust accent; primary buttons and on-state
+   controls (switch, checkbox) are ink (--c-primary-*) and the selection tint is sand, so nothing reads like
+   the red of a danger or error; rust is for links, the selected tab and focus. Tones: --tone-<name>-fg (text, glyph), -bg (chip tint), -border (chip border).
    good · progress · waiting · warning · bad · uncertain · muted. */
 :root {
   color-scheme: light;
-  --c-bg: #F6F7F9;
-  --c-surface: #FFFFFF;
-  --c-surface-2: #EEF1F4;
-  --c-surface-raised: #FFFFFF;
-  --c-border: #D8DDE4;
-  --c-border-strong: #8A93A0;
-  --c-text: #14181E;
-  --c-text-2: #47505D;
-  --c-text-meta: #5A6371;
-  --c-accent: #2458B8;
-  --c-accent-bg: #E8EEF9;
+  --c-bg: #F7F4EE;
+  --c-surface: #FFFDF9;
+  --c-surface-2: #F0EBE2;
+  --c-surface-raised: #FFFDF9;
+  --c-border: #DED7CB;
+  --c-border-strong: #958C7E;
+  --c-text: #1C1A17;
+  --c-text-2: #4A453D;
+  --c-text-meta: #6A6358;
+  --c-accent: #B0360F;
+  --c-accent-bg: #EEE6D8;
   --c-accent-text: #FFFFFF;
-  --c-focus: #2458B8;
-  --c-scrim: rgba(20, 24, 30, 0.32);
-  --elev-1: 0 1px 2px rgba(20, 24, 30, 0.08), 0 4px 12px rgba(20, 24, 30, 0.10);
-  --elev-2: 0 2px 4px rgba(20, 24, 30, 0.08), 0 12px 32px rgba(20, 24, 30, 0.14);
-  --elev-3: 0 4px 8px rgba(20, 24, 30, 0.10), 0 24px 56px rgba(20, 24, 30, 0.20);
+  --c-primary-bg: #1C1A17;
+  --c-primary-text: #FFFDF9;
+  --c-primary-hover: #3A362F;
+  --c-focus: #B0360F;
+  --c-scrim: rgba(28, 26, 23, 0.32);
+  --elev-1: 0 1px 2px rgba(28, 26, 23, 0.08), 0 4px 12px rgba(28, 26, 23, 0.10);
+  --elev-2: 0 2px 4px rgba(28, 26, 23, 0.08), 0 12px 32px rgba(28, 26, 23, 0.14);
+  --elev-3: 0 4px 8px rgba(28, 26, 23, 0.10), 0 24px 56px rgba(28, 26, 23, 0.20);
   --tone-good-fg: #176B45;
   --tone-good-bg: #E5F3EB;
   --tone-good-border: #9FD0B5;
@@ -39,9 +44,9 @@
   --tone-uncertain-fg: #94246F;
   --tone-uncertain-bg: #F9E8F2;
   --tone-uncertain-border: #E0A6CB;
-  --tone-muted-fg: #555D69;
-  --tone-muted-bg: #EDEFF2;
-  --tone-muted-border: #C9CED6;
+  --tone-muted-fg: #5F584D;
+  --tone-muted-bg: #EFEAE1;
+  --tone-muted-border: #D3CBBE;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
@@ -91,23 +96,26 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --c-bg: #0E1115;
-    --c-surface: #151920;
-    --c-surface-2: #1C2129;
-    --c-surface-raised: #20252E;
-    --c-border: #2A3039;
-    --c-border-strong: #646D7B;
-    --c-text: #E4E8EE;
-    --c-text-2: #AAB2BD;
-    --c-text-meta: #8C95A2;
-    --c-accent: #7EA7F0;
-    --c-accent-bg: #17233A;
-    --c-accent-text: #0E1115;
-    --c-focus: #7EA7F0;
+    --c-bg: #12100E;
+    --c-surface: #1A1714;
+    --c-surface-2: #231F1B;
+    --c-surface-raised: #2A2521;
+    --c-border: #36302A;
+    --c-border-strong: #766E62;
+    --c-text: #ECE6DC;
+    --c-text-2: #B8AFA2;
+    --c-text-meta: #9A9184;
+    --c-accent: #F0875E;
+    --c-accent-bg: #2A241F;
+    --c-accent-text: #12100E;
+    --c-primary-bg: #ECE6DC;
+    --c-primary-text: #12100E;
+    --c-primary-hover: #FFFFFF;
+    --c-focus: #F0875E;
     --c-scrim: rgba(0, 0, 0, 0.56);
-    --elev-1: 0 0 0 1px #2A3039, 0 4px 12px rgba(0, 0, 0, 0.40);
-    --elev-2: 0 0 0 1px #2A3039, 0 12px 32px rgba(0, 0, 0, 0.50);
-    --elev-3: 0 0 0 1px #3A414B, 0 24px 56px rgba(0, 0, 0, 0.60);
+    --elev-1: 0 0 0 1px #36302A, 0 4px 12px rgba(0, 0, 0, 0.40);
+    --elev-2: 0 0 0 1px #36302A, 0 12px 32px rgba(0, 0, 0, 0.50);
+    --elev-3: 0 0 0 1px #463E36, 0 24px 56px rgba(0, 0, 0, 0.60);
     --tone-good-fg: #5BC891;
     --tone-good-bg: #0F2A1D;
     --tone-good-border: #22583D;
@@ -126,30 +134,33 @@
     --tone-uncertain-fg: #F08ACD;
     --tone-uncertain-bg: #33152A;
     --tone-uncertain-border: #783363;
-    --tone-muted-fg: #9BA3AF;
-    --tone-muted-bg: #1F242C;
-    --tone-muted-border: #3C434D;
+    --tone-muted-fg: #A39A8D;
+    --tone-muted-bg: #24201C;
+    --tone-muted-border: #463E36;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --c-bg: #0E1115;
-  --c-surface: #151920;
-  --c-surface-2: #1C2129;
-  --c-surface-raised: #20252E;
-  --c-border: #2A3039;
-  --c-border-strong: #646D7B;
-  --c-text: #E4E8EE;
-  --c-text-2: #AAB2BD;
-  --c-text-meta: #8C95A2;
-  --c-accent: #7EA7F0;
-  --c-accent-bg: #17233A;
-  --c-accent-text: #0E1115;
-  --c-focus: #7EA7F0;
+  --c-bg: #12100E;
+  --c-surface: #1A1714;
+  --c-surface-2: #231F1B;
+  --c-surface-raised: #2A2521;
+  --c-border: #36302A;
+  --c-border-strong: #766E62;
+  --c-text: #ECE6DC;
+  --c-text-2: #B8AFA2;
+  --c-text-meta: #9A9184;
+  --c-accent: #F0875E;
+  --c-accent-bg: #2A241F;
+  --c-accent-text: #12100E;
+  --c-primary-bg: #ECE6DC;
+  --c-primary-text: #12100E;
+  --c-primary-hover: #FFFFFF;
+  --c-focus: #F0875E;
   --c-scrim: rgba(0, 0, 0, 0.56);
-  --elev-1: 0 0 0 1px #2A3039, 0 4px 12px rgba(0, 0, 0, 0.40);
-  --elev-2: 0 0 0 1px #2A3039, 0 12px 32px rgba(0, 0, 0, 0.50);
-  --elev-3: 0 0 0 1px #3A414B, 0 24px 56px rgba(0, 0, 0, 0.60);
+  --elev-1: 0 0 0 1px #36302A, 0 4px 12px rgba(0, 0, 0, 0.40);
+  --elev-2: 0 0 0 1px #36302A, 0 12px 32px rgba(0, 0, 0, 0.50);
+  --elev-3: 0 0 0 1px #463E36, 0 24px 56px rgba(0, 0, 0, 0.60);
   --tone-good-fg: #5BC891;
   --tone-good-bg: #0F2A1D;
   --tone-good-border: #22583D;
@@ -168,9 +179,9 @@
   --tone-uncertain-fg: #F08ACD;
   --tone-uncertain-bg: #33152A;
   --tone-uncertain-border: #783363;
-  --tone-muted-fg: #9BA3AF;
-  --tone-muted-bg: #1F242C;
-  --tone-muted-border: #3C434D;
+  --tone-muted-fg: #A39A8D;
+  --tone-muted-bg: #24201C;
+  --tone-muted-border: #463E36;
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-arrive: 0ms; --dur-highlight: 0ms; --dur-skeleton: 0ms; }

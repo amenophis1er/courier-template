@@ -7,8 +7,8 @@
 <title>Finish installing Ownsend</title>
 <link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #16191d; --meta: #656d78; --accent: #2457d6; --good: #1f8a4c; --bad: #c43d3d; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #191c21; --line: #2a2f37; --text: #e8eaed; --meta: #9aa3ad; --accent: #6f9bff; } }
+  :root { color-scheme: light dark; --bg: #F7F4EE; --card: #FFFDF9; --line: #DED7CB; --text: #1C1A17; --meta: #6A6358; --accent: #B0360F; --ink: #1C1A17; --ink-text: #FFFDF9; --ink-hover: #3A362F; --good: #1f8a4c; --bad: #c43d3d; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #12100E; --card: #1A1714; --line: #36302A; --text: #ECE6DC; --meta: #9A9184; --accent: #F0875E; --ink: #ECE6DC; --ink-text: #12100E; --ink-hover: #FFFFFF; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
@@ -33,9 +33,9 @@
   .g { font-weight: 700; }
   .ok .g { color: var(--good); } .no .g { color: var(--bad); }
   .repair { font-size: 12px; white-space: pre-wrap; }
-  button { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
-  button:hover, .btn-cf:hover { filter: brightness(1.08); }
-  .btn-cf { display: inline-block; background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 14px; text-decoration: none; font-weight: 600; }
+  button { font: inherit; background: var(--ink); color: var(--ink-text); border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 18px; }
+  button:hover, .btn-cf:hover { background: var(--ink-hover); }
+  .btn-cf { display: inline-block; background: var(--ink); color: var(--ink-text); border-radius: 6px; padding: 8px 14px; text-decoration: none; font-weight: 600; }
   .hidden { display: none !important; }
   .form { display: grid; gap: 10px; margin-top: 12px; max-width: 460px; }
   .form label { font-size: 13px; color: var(--meta); }

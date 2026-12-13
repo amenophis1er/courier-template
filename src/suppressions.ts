@@ -18,7 +18,7 @@ export const AS_OF_KEY = "suppressions:v1:as_of";
 
 export interface CfSuppression { id: string; email: string; reason?: string; note?: string | null; read_only?: boolean; expires_at?: string | null; created_at?: string; scope?: { type?: string; value?: string } }
 export interface SuppressionRow { address_norm: string; scope: string; reason: string | null; source: string | null; cf_id: string | null; expires_at: string | null; read_only: number; last_hit_attempt_id: string | null; synced_at: string; misses: number; created_at: string }
-export interface SuppressionView { id: string; address: string; scope: string; reason: string; source: string; expires_at: string | null; last_hit: { id: string; at: string } | null; synced_at: string; read_only: boolean; probe?: true }
+export interface SuppressionView { id: string; address: string; scope: string; reason: string; source: string; expires_at: string | null; last_hit: { id: string; at: string } | null; synced_at: string; read_only: boolean; probe?: true; leftover?: true }
 
 const REASONS: Record<string, string> = { manual: "manual", complaint: "complaint", hard_bounce: "bounce_hard", soft_bounce: "bounce_soft", policy: "policy" };
 export const PROBE_NOTE = "courier_probe";
@@ -113,12 +113,19 @@ export async function asOf(env: Env): Promise<string | null> {
 
 export const suppressionId = (r: { cf_id: string | null; address_norm: string; scope: string }) => r.cf_id ?? `local:${r.address_norm}|${r.scope}`;
 
-export function suppressionView(r: SuppressionRow & { hit_at?: string | null }): SuppressionView {
+/** The domain a probe entry belongs to (suppressed-probe@<domain>). */
+const probeDomain = (address: string) => address.slice(address.lastIndexOf("@") + 1);
+/**
+ * `liveDomains`: the names of the domains Ownsend has. A probe entry of one of them is protected (the suppression check
+ * needs it). One whose domain is no longer here is a leftover: a removal before 0.1.37 did not take it away, and the owner
+ * may remove it. It is not removed automatically: the list is the account's, and another Ownsend on it may hold the domain.
+ */
+export function suppressionView(r: SuppressionRow & { hit_at?: string | null }, liveDomains?: Set<string>): SuppressionView {
   const v: SuppressionView = {
     id: suppressionId(r), address: r.address_norm, scope: r.scope, reason: r.reason ?? "manual", source: r.source ?? "cloudflare", expires_at: r.expires_at,
     last_hit: r.last_hit_attempt_id && r.hit_at ? { id: r.last_hit_attempt_id, at: r.hit_at } : null, synced_at: r.synced_at, read_only: r.read_only === 1,
   };
-  if (r.reason === "courier_probe") v.probe = true;
+  if (r.reason === "courier_probe") { v.probe = true; if (liveDomains && !liveDomains.has(probeDomain(r.address_norm))) v.leftover = true; }
   return v;
 }
 
@@ -138,12 +145,14 @@ export async function listSuppressions(env: Env, f: ListFilters = {}): Promise<{
   if (addr) { binds.push(addr); where.push(`instr(s.address_norm, ?${binds.length}) > 0`); }
   where.push(`s.${LIVE_SQL}`);
   const sql = `SELECT s.*, a.created_at AS hit_at FROM suppressions s LEFT JOIN attempts a ON a.id = s.last_hit_attempt_id WHERE ${where.join(" AND ")} ORDER BY s.created_at DESC, s.address_norm LIMIT 1000`;
-  const [r, total, at] = await Promise.all([
+  const [r, total, at, doms] = await Promise.all([
     env.DB.prepare(sql).bind(...binds).all<SuppressionRow & { hit_at: string | null }>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM suppressions WHERE ${LIVE_SQL}`).first<{ n: number }>(),
     asOf(env),
+    env.DB.prepare("SELECT name FROM domains WHERE removed_at IS NULL").all<{ name: string }>(),
   ]);
-  return { suppressions: r.results.map(suppressionView), total: total?.n ?? 0, as_of: at };
+  const live = new Set(doms.results.map((d) => d.name));
+  return { suppressions: r.results.map((x) => suppressionView(x, live)), total: total?.n ?? 0, as_of: at };
 }
 
 const provider = (e: unknown) => (e instanceof CfError || e instanceof CfTransportError ? new HttpError(502, "provider_error", describe(e)) : e);
@@ -196,7 +205,10 @@ export async function removeSuppression(env: Env, id: string, actor: { sub: stri
     : await env.DB.prepare(`SELECT * FROM suppressions WHERE cf_id = ?1 AND ${LIVE_SQL}`).bind(id).first<SuppressionRow>();
   if (!row) throw new HttpError(404, "not_found", "No suppression with that id. Refresh the list.");
   if (row.read_only) throw new HttpError(409, "read_only", "Cloudflare marks this entry read-only; it expires on its own.");
-  if (row.reason === "courier_probe") throw new HttpError(409, "probe_address", "This is Ownsend's probe address; it stays suppressed so the suppression check can run.");
+  // Protected while Ownsend has the domain (a removal that did not finish included); a leftover of a removed domain may go.
+  if (row.reason === "courier_probe" && (await env.DB.prepare("SELECT 1 AS x FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(probeDomain(row.address_norm)).first())) {
+    throw new HttpError(409, "probe_address", "This is the test address of a domain Ownsend has; it stays suppressed so the suppression check can run. Removing the domain removes it.");
+  }
   if (row.cf_id) {
     try { await cfCall(env, "DELETE", `/accounts/{account_id}/email/sending/suppressions/${encodeURIComponent(row.cf_id)}`); } catch (e) {
       if (!(e instanceof CfError && e.status === 404)) throw provider(e); // already gone at Cloudflare: the cache catches up now

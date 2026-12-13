@@ -123,13 +123,26 @@ async function sweepInbound(env: Env, now: string, c: Clock): Promise<TableRepor
   }
 }
 
-/** Deliveries with an R2 payload lose the object first; the rest go in one statement. */
+/**
+ * Deliveries with an R2 payload lose the object first; the rest go in one statement. A replay points at the same object
+ * as the delivery it replays: the object goes only when no delivery that stays (one the predicate does not match) still
+ * points at it, so a recent replay of an old delivery keeps its body. The last one to go takes the object with it.
+ * Object before row, as everywhere here: a run that stops in between leaves a row to find the object by, never an object
+ * nothing points at. The price is a replay made in the instant between the look and the delete, which loses its body.
+ */
 async function sweepDeliveries(env: Env, predicate: string, binds: unknown[], c: Clock): Promise<TableReport> {
   let objects = 0, deleted = 0;
   for (;;) {
     const rows = await env.DB.prepare(`SELECT id, payload_r2_key FROM deliveries WHERE payload_r2_key IS NOT NULL AND ${predicate} LIMIT ${OBJECT_BATCH}`).bind(...binds).all<{ id: string; payload_r2_key: string }>();
     if (!rows.results.length) break;
-    objects += await deleteObjects(env, rows.results.map((r) => r.payload_r2_key));
+    const keys = [...new Set(rows.results.map((r) => r.payload_r2_key))];
+    const kept = new Set<string>();
+    for (let i = 0; i < keys.length; i += 80) {
+      const chunk = keys.slice(i, i + 80);
+      const still = await env.DB.prepare(`SELECT DISTINCT payload_r2_key AS k FROM deliveries WHERE payload_r2_key IN (${chunk.map((_, j) => `?${binds.length + j + 1}`).join(", ")}) AND NOT (${predicate})`).bind(...binds, ...chunk).all<{ k: string }>();
+      for (const x of still.results) kept.add(x.k);
+    }
+    objects += await deleteObjects(env, keys.filter((k) => !kept.has(k)));
     for (let i = 0; i < rows.results.length; i += 90) {
       const chunk = rows.results.slice(i, i + 90);
       deleted += (await env.DB.prepare(`DELETE FROM deliveries WHERE id IN (${chunk.map((_, j) => `?${j + 1}`).join(", ")})`).bind(...chunk.map((r) => r.id)).run()).meta.changes ?? chunk.length;

@@ -292,6 +292,18 @@ describe("suppressions: API", () => {
     const pr = await dash("DELETE", "/api/suppressions/cf_probe");
     expect([pr.status, pr.body.name]).toEqual([409, "probe_address"]);
     expect(await live()).toBe(2);
+    // the test address of a domain Ownsend no longer has is a leftover, said so in the list, and can be removed.
+    cf.suppressions.push(cfSup({ id: "cf_left", email: "suppressed-probe@gone.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    await seedDomain("dom_gone", "removed.example.com");
+    await E.DB.prepare("UPDATE domains SET removed_at = ?1 WHERE id = 'dom_gone'").bind(new Date().toISOString()).run();
+    cf.suppressions.push(cfSup({ id: "cf_left2", email: "suppressed-probe@removed.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    await dash("POST", "/api/suppressions/refresh");
+    const probes = (await dash("GET", "/api/suppressions?reason=courier_probe")).body.suppressions.map((x: any) => [x.address, x.probe ?? false, x.leftover ?? false]).sort();
+    expect(probes).toEqual([["suppressed-probe@a.example.com", true, false], ["suppressed-probe@gone.example.com", true, true], ["suppressed-probe@removed.example.com", true, true]]);
+    for (const id of ["cf_left", "cf_left2"]) expect((await dash("DELETE", `/api/suppressions/${id}`)).body, id).toEqual({ ok: true });
+    expect(cf.suppressions.filter((x) => /^suppressed-probe@/.test(x.email)).map((x) => x.email)).toEqual(["suppressed-probe@a.example.com"]);
+    expect((await dash("DELETE", "/api/suppressions/cf_probe")).status).toBe(409); // the live domain's entry is still protected
+    expect(await live()).toBe(2);
     // The owner removed it in the Cloudflare dashboard meanwhile: Cloudflare says 404, the cache row still goes.
     const again = (await dash("POST", "/api/suppressions", { address: "twice@example.org" })).body.suppression;
     cf.suppressions = cf.suppressions.filter((s) => s.id !== again.id);
@@ -377,6 +389,30 @@ async function seedInbound(id: string, expiresAt: string | null, objects = true)
     .bind(id, objects ? `inbound/${id}.eml` : null, objects ? `inbound/${id}.json` : null, expiresAt, nowIso()).run();
 }
 const r2Has = async (key: string) => !!(await E.R2.head(key));
+
+describe("a replay keeps the payload it shares with the delivery it replays", () => {
+  const dl = (id: string, createdAt: string, replayOf = "") => E.DB.prepare("INSERT INTO deliveries (id, app_id, event_id, event_type, subject_id, payload_json, payload_r2_key, endpoint_url, state, attempts, deadline_at, replay_of, created_at, updated_at) VALUES (?1, 'app_x', 'evt_shared', 'inbound.received', 'in_kept', NULL, 'payloads/shared.json', 'https://h.example/x', 'delivered', 1, ?2, ?3, ?2, ?2)").bind(id, createdAt, replayOf).run();
+  it("the old delivery goes at the daily run, the object stays while the replay does, and goes with it", async () => {
+    await E.R2.put("payloads/shared.json", "{\"text\":\"body\"}");
+    await dl("dl_orig", plusMs(nowIso(), -100 * 86_400_000));
+    await dl("dl_replay", nowIso(), "dl_orig");
+    let r = await retention(E);
+    expect(r.tables.deliveries).toMatchObject({ deleted: 1, objects: 0, done: true });
+    expect((await E.DB.prepare("SELECT id FROM deliveries WHERE subject_id = 'in_kept'").all<any>()).results.map((x) => x.id)).toEqual(["dl_replay"]);
+    expect(await r2Has("payloads/shared.json")).toBe(true);
+    // The replay ages out too: the last row pointing at the object takes it along.
+    await E.DB.prepare("UPDATE deliveries SET created_at = ?1 WHERE id = 'dl_replay'").bind(plusMs(nowIso(), -100 * 86_400_000)).run();
+    r = await retention(E);
+    expect(r.tables.deliveries).toMatchObject({ deleted: 1, objects: 1, done: true });
+    expect(await r2Has("payloads/shared.json")).toBe(false);
+    // Two old rows sharing one object, swept together: one object, both rows.
+    await E.R2.put("payloads/shared.json", "{}");
+    await dl("dl_a", plusMs(nowIso(), -100 * 86_400_000)); await dl("dl_b", plusMs(nowIso(), -99 * 86_400_000), "dl_a");
+    r = await retention(E);
+    expect(r.tables.deliveries).toMatchObject({ deleted: 2, objects: 1, done: true });
+    expect(await r2Has("payloads/shared.json")).toBe(false);
+  });
+});
 
 describe("retention (rule 13)", () => {
   it("sweeps every table by its predicate, objects before rows, children before attempts, and keeps what is still inside retention", async () => {

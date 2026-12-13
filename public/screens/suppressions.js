@@ -70,12 +70,19 @@ export async function render(ctx) {
       <td class="actions"></td>
     </tr>`;
     const cell = q(tr, ".actions");
-    if (s.probe) cell.append(tooltip(html`<span class="meta help-term" tabindex="0">Probe address</span>`, define("probe")));
+    if (s.probe && !s.leftover) cell.append(tooltip(html`<span class="meta help-term" tabindex="0">Probe address</span>`, define("probe")));
     else if (s.read_only) cell.append(tooltip(html`<span class="meta help-term" tabindex="0">Read-only</span>`, define("read_only")));
     else { const b = html`<button type="button" class="btn btn-sm">Remove</button>`; b.addEventListener("click", () => remove(s)); cell.append(b); }
     return tr;
   }
   async function remove(s) {
+    // The test address of a domain that was removed before removals took it along: nobody's mailbox, so no consent to ask for.
+    if (s.leftover) {
+      if (await confirm({ title: `Remove ${s.address} from suppressions?`, verb: "Remove suppression",
+        consequences: ["This is the test address Ownsend made for a domain that is no longer here. It is nobody's mailbox.", "It is taken off the suppression list of your Cloudflare account."],
+        onConfirm: async () => { await del(`/api/suppressions/${s.id}`); } })) load();
+      return;
+    }
     const ok = await confirm({ title: `Remove ${s.address} from suppressions?`, verb: "Remove suppression",
       consequences: [html`<span>Ownsend sends to <span class="mono">${s.address}</span> again from the next request.</span>`, "If the address bounces or complains again, Cloudflare suppresses it again on its own.", "Only remove an address whose owner asked for mail again."],
       phrase: "the recipient has re-consented", onConfirm: async () => { await del(`/api/suppressions/${s.id}`); } });

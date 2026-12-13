@@ -470,7 +470,7 @@ describe("removal", () => {
     const plan = await dash("GET", `/api/domains/${id}/remove-plan`);
     expect(plan.body).toEqual({
       blocked_by: [],
-      deletes: ["MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "TXT cf-bounce.mail.example.com", "TXT cf-bounce._domainkey.mail.example.com", "TXT _dmarc.mail.example.com", "4 Email Routing record(s) for mail.example.com", "sending domain mail.example.com at Cloudflare", "event subscription", "Email Routing catch-all (disabled)"],
+      deletes: ["MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "MX cf-bounce.mail.example.com", "TXT cf-bounce.mail.example.com", "TXT cf-bounce._domainkey.mail.example.com", "TXT _dmarc.mail.example.com", "4 Email Routing record(s) for mail.example.com", "sending domain mail.example.com at Cloudflare", "event subscription", "Email Routing catch-all (disabled)", "Email Routing on example.com (switched off, with the 2 DNS record(s) it added)"],
       keeps: [], rules: 0, receiving: "mail to this domain bounces at Cloudflare from now on",
     });
     cf.subscriptions = []; // deleted by hand already → 404 → not an error
@@ -479,7 +479,7 @@ describe("removal", () => {
     expect(r.body.domain.removed_at).toMatch(ISO);
     expect(r.body.domain.receiving).toBe("off");
     expect(cf.calls.filter((c) => c.method === "DELETE").map((c) => c.path.replace(/\/[^/]+$/, "/*"))).toEqual([
-      "/accounts/acct0123456789abcdef/event_subscriptions/subscriptions/*", ...Array(4).fill("/zones/zone1/dns_records/*"), ...Array(6).fill("/zones/zone1/dns_records/*"), "/zones/zone1/email/sending/subdomains/*",
+      "/accounts/acct0123456789abcdef/event_subscriptions/subscriptions/*", ...Array(4).fill("/zones/zone1/dns_records/*"), ...Array(2).fill("/zones/zone1/dns_records/*"), ...Array(6).fill("/zones/zone1/dns_records/*"), "/zones/zone1/email/sending/subdomains/*",
     ]); // subdomain routing: its four records by id, never the zone-wide routing disable
     expect((await audits("domain.remove")).map((x) => x.detail)).toEqual([{ name: "mail.example.com", deleted: plan.body.deletes, errors: [], removed: true }]);
     // The adopted subdomain is kept.

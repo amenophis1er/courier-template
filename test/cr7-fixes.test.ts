@@ -653,3 +653,313 @@ describe("the onboarding alert clears when the domain recovers (seen on 8 Dec 20
     expect((await alerts()).some((a) => a.kind === "domain_failed")).toBe(false);
   });
 });
+
+// a subdomain's routing/dns call switches the zone's Email Routing on, with an apex SPF and a DKIM key.
+describe("zone-level Email Routing that Ownsend's call switched on", () => {
+  const zoneRecs = () => cf.records.filter((x) => x.name === "example.com" || x.name.endsWith("._domainkey.example.com")).map((x) => `${x.type} ${x.name}`).sort();
+
+  it("a subdomain on a zone with routing off: the zone and the apex SPF and DKIM it brought are Ownsend's, and disabling deletes them and switches the zone off", async () => {
+    const id = await onboarded("mail.example.com");
+    expect(cf.routing.get("zone1")?.enabled ?? false).toBe(false);
+    expect((await dash("POST", `/api/domains/${id}/receiving`, { enabled: true })).status).toBe(200);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(zoneRecs()).toEqual(["TXT cf2024-1._domainkey.example.com", "TXT example.com"]);
+    const own = await owned(id);
+    expect(own).toMatchObject({ routing_enabled_by_us: true, routing_zone_by_us: true });
+    expect([...own.routing_zone_records].sort()).toEqual(cf.records.filter((x) => x.name === "example.com" || x.name === "cf2024-1._domainkey.example.com").map((x) => x.id).sort());
+    expect(own.routing_records).toHaveLength(4);
+    const plan = await dash("GET", `/api/domains/${id}/remove-plan`);
+    expect(plan.body.deletes).toContain("Email Routing on example.com (switched off, with the 2 DNS record(s) it added)");
+
+    const off = await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(off.status).toBe(200); expect((await row(id)).receiving_reason).toBeNull();
+    expect(zoneRecs()).toEqual([]);
+    expect(cf.records.filter((x) => x.name === "mail.example.com")).toEqual([]);
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+    // The records are locked: they could only go after the zone-wide unlock (an empty body; a name unlocks a subdomain only).
+    const unlocks = cf.calls.filter((c) => c.method === "PATCH" && c.path === "/zones/zone1/email/routing/dns");
+    expect(unlocks.map((c) => c.body?.name ?? null)).toEqual(["mail.example.com", null]);
+    // The zone is switched off only once its records are gone.
+    const order = cf.calls.filter((c) => (c.method === "DELETE" && c.path.startsWith("/zones/zone1/dns_records/")) || c.path.endsWith("/email/routing/disable")).map((c) => c.method);
+    expect(order.at(-1)).toBe("POST");
+    expect(await owned(id)).toMatchObject({ routing_enabled_by_us: false, routing_zone_by_us: false, routing_zone_records: [], routing_records: [] });
+  });
+
+  it("a zone whose routing was already on stays on, and its apex records are not touched", async () => {
+    const id = await onboarded("mail.example.com");
+    cf.routing.set("zone1", { enabled: true, status: "ready" });
+    cf.records.push({ id: "their-spf", type: "TXT", name: "example.com", content: "v=spf1 include:_spf.mx.cloudflare.net ~all", locked: true });
+    cf.records.push({ id: "their-dkim", type: "TXT", name: "cf2024-1._domainkey.example.com", content: "v=DKIM1; k=rsa; p=THEIRS", locked: true });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: false });
+    expect((await owned(id)).routing_zone_records ?? []).toEqual([]);
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.map((x) => x.id)).toEqual(expect.arrayContaining(["their-spf", "their-dkim"]));
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(cf.calls.some((c) => c.method === "PATCH" && c.path === "/zones/zone1/email/routing/dns" && !c.body?.name)).toBe(false);
+  });
+
+  it("records that existed before the call are not claimed: another DKIM key and an SPF at the apex stay", async () => {
+    const id = await onboarded("mail.example.com");
+    cf.records.push({ id: "google-dkim", type: "TXT", name: "google._domainkey.example.com", content: "v=DKIM1; k=rsa; p=GOOGLE" });
+    cf.records.push({ id: "deep-dkim", type: "TXT", name: "s1._domainkey.mail.example.com", content: "v=DKIM1; k=rsa; p=DEEP" });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const own = await owned(id);
+    expect(own.routing_zone_records).toHaveLength(2);
+    expect(own.routing_zone_records).not.toContain("google-dkim");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.map((x) => x.id)).toEqual(expect.arrayContaining(["google-dkim", "deep-dkim"]));
+    expect(cf.records.some((x) => x.name === "cf2024-1._domainkey.example.com")).toBe(false);
+  });
+
+  it("a zone record that fails to delete keeps the zone on and owned; disabling again finishes", async () => {
+    const id = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const dkim = cf.records.find((x) => x.name === "cf2024-1._domainkey.example.com")!.id;
+    cf.fail(new RegExp(`/dns_records/${dkim}$`), 500, 1, "boom", 1, "DELETE");
+    const first = await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect((await row(id)).receiving_reason).toContain(`routing record ${dkim}`);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: true, routing_zone_records: [dkim] });
+    expect(cf.calls.some((c) => c.path.endsWith("/email/routing/disable"))).toBe(false);
+    // Receiving is off now; turning it on again does not re-claim, and the next disable retries exactly the record left.
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(zoneRecs()).toEqual([]);
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: false, routing_zone_records: [] });
+  });
+
+  it("a listing that fails after the call keeps the snapshot: the step reports the error, and the retry claims the records", async () => {
+    const id = await onboarded("mail.example.com");
+    // The TXT listing runs once for the snapshot and once after the call: the one after fails.
+    cf.fail(/\/dns_records\?type=TXT/, 500, 1, "boom", 1, "GET", { skip: 1, query: true });
+    const r = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(r.status).toBe(502);
+    expect((await owned(id)).routing_pending).toMatchObject({ zone_off: true });
+    expect((await owned(id)).routing_zone_records ?? []).toEqual([]);
+    const ok = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(ok.status).toBe(200);
+    expect(cf.calls.filter((c) => c.method === "POST" && c.path === "/zones/zone1/email/routing/dns")).toHaveLength(1);
+    const own = await owned(id);
+    expect(own).toMatchObject({ routing_pending: null, routing_zone_by_us: true });
+    expect(own.routing_zone_records).toHaveLength(2);
+    expect(own.routing_records).toHaveLength(4);
+  });
+
+  it("an answer lost after the call took effect: disabling settles the snapshot and takes everything down", async () => {
+    const id = await onboarded("mail.example.com");
+    // Cloudflare does the work, then the answer is lost (the fake fails the call after doing nothing, so run it twice).
+    cf.fail(/\/email\/routing\/dns$/, 504, 1, "timeout", 1, "POST");
+    const r = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(r.status).toBe(502);
+    await cf.handle("https://api.cloudflare.com/client/v4/zones/zone1/email/routing/dns", { method: "POST", body: JSON.stringify({ name: "mail.example.com" }) });
+    expect(zoneRecs()).toHaveLength(2);
+    expect((await owned(id)).routing_pending).toMatchObject({ zone_off: true });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(zoneRecs()).toEqual([]);
+    expect(cf.records.filter((x) => x.name === "mail.example.com")).toEqual([]);
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+    expect(await owned(id)).toMatchObject({ routing_pending: null, routing_zone_by_us: false, routing_records: [], routing_zone_records: [] });
+  });
+
+  it("a key someone else adds while the call runs is not claimed (Email Routing's selector only), and an existing SPF is not replaced", async () => {
+    const id = await onboarded("mail.example.com");
+    cf.records.push({ id: "their-spf", type: "TXT", name: "example.com", content: "v=spf1 include:_spf.google.com ~all" });
+    cf.onZoneOn = () => {
+      cf.records.push({ id: "google-dkim", type: "TXT", name: "google._domainkey.example.com", content: "v=DKIM1; k=rsa; p=GOOGLE" });
+      cf.records.push({ id: "bounce-dkim", type: "TXT", name: "cf-bounce._domainkey.example.com", content: "v=DKIM1; k=rsa; p=BOUNCE" });
+    };
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const own = await owned(id);
+    expect(own.routing_zone_records).toEqual([cf.records.find((x) => x.name === "cf2024-1._domainkey.example.com")!.id]);
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.map((x) => x.id)).toEqual(expect.arrayContaining(["their-spf", "google-dkim", "bounce-dkim"]));
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+  });
+
+  it("the owner's own catch-all, or another name routed in the zone, keeps the zone on", async () => {
+    const a = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${a}/receiving`, { enabled: true });
+    cf.catchAll.set("zone1", { enabled: true, actions: [{ type: "forward", value: ["me@example.org"] }], matchers: [{ type: "all" }] });
+    await dash("POST", `/api/domains/${a}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(zoneRecs()).toHaveLength(2);
+    expect(await owned(a)).toMatchObject({ routing_zone_by_us: false });
+
+    cf.catchAll.delete("zone1"); cf.routing.set("zone1", { enabled: false, status: "unconfigured" });
+    cf.records = cf.records.filter((x) => !(x.name === "example.com" || x.name.endsWith("._domainkey.example.com") && x.name.startsWith("cf2024")));
+    const b = await onboarded("news.example.com");
+    await dash("POST", `/api/domains/${b}/receiving`, { enabled: true });
+    cf.records.push({ id: "shop-mx", type: "MX", name: "shop.example.com", content: "route1.mx.cloudflare.net", priority: 10 });
+    await dash("POST", `/api/domains/${b}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(cf.records.some((x) => x.id === "shop-mx")).toBe(true);
+  });
+
+  it("the subdomain's own record left behind keeps the zone on, so enabling again still works", async () => {
+    const id = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const mx = cf.records.find((x) => x.name === "mail.example.com" && x.type === "MX")!.id;
+    cf.fail(new RegExp(`/dns_records/${mx}$`), 500, 1, "boom", 1, "DELETE");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(zoneRecs()).toHaveLength(2);
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: true, routing_records: [mx] });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false }).catch(() => undefined);
+  });
+
+  it("an apex disable that stopped halfway is finished when receiving is enabled again, and the zone comes back with its MX", async () => {
+    const id = await onboarded("example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const dkim = cf.records.find((x) => x.name === "cf2024-1._domainkey.example.com")!.id;
+    cf.fail(new RegExp(`/dns_records/${dkim}$`), 500, 1, "boom", 1, "DELETE");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    // TXT goes first: the failed DKIM stopped the run before any MX was deleted.
+    expect(cf.records.filter((x) => x.name === "example.com" && x.type === "MX")).toHaveLength(3);
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: true, routing_zone_partial: true });
+    const on = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(on.status).toBe(200);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(cf.records.filter((x) => x.name === "example.com" && x.type === "MX")).toHaveLength(3);
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: true, routing_zone_partial: false });
+    expect((await owned(id)).routing_zone_records).toHaveLength(5);
+  });
+
+  it("apex receiving claims the MX, SPF and DKIM the zone switch-on adds, and disabling removes all of them", async () => {
+    const id = await onboarded("example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect((await owned(id)).routing_zone_records).toHaveLength(5);
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(zoneRecs().filter((x) => x.startsWith("MX example.com") || x === "TXT cf2024-1._domainkey.example.com" || x === "TXT example.com")).toEqual([]);
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+  });
+
+  it("siblings: the zone records go with the zone to the sibling that still receives, and leave with the last one", async () => {
+    const a = await onboarded("mail.example.com");
+    const b = await onboarded("news.example.com");
+    await dash("POST", `/api/domains/${a}/receiving`, { enabled: true });
+    await dash("POST", `/api/domains/${b}/receiving`, { enabled: true });
+    expect(await owned(b)).toMatchObject({ routing_zone_by_us: false });
+    const handed = (await owned(a)).routing_zone_records;
+    await dash("POST", `/api/domains/${a}/receiving`, { enabled: false });
+    expect(zoneRecs()).toHaveLength(2);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(await owned(a)).toMatchObject({ routing_zone_by_us: false, routing_zone_records: [] });
+    expect(await owned(b)).toMatchObject({ routing_zone_by_us: true, routing_zone_records: handed });
+    await dash("POST", `/api/domains/${b}/receiving`, { enabled: false });
+    expect(zoneRecs()).toEqual([]);
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+  });
+});
+
+describe("zone-level Email Routing the owner uses beyond Ownsend", () => {
+  it("routing rules for addresses added since keep the zone on, with its records; Ownsend lets go of it", async () => {
+    const id = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    cf.rules.set("zone1", [{ name: "hello", enabled: true, matchers: [{ type: "literal", field: "to", value: "hello@example.com" }], actions: [{ type: "forward", value: ["me@example.org"] }] }] as any);
+    const plan = await dash("GET", `/api/domains/${id}/remove-plan`);
+    expect(plan.body.keeps).toContain("Email Routing on example.com (something else uses it: your routing rules, catch-all or other addresses)");
+    expect(plan.body.deletes.some((x: string) => x.startsWith("Email Routing on example.com"))).toBe(false);
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(cf.records.filter((x) => x.name === "example.com" || x.name === "cf2024-1._domainkey.example.com")).toHaveLength(2);
+    expect(cf.records.filter((x) => x.name === "mail.example.com")).toEqual([]); // the subdomain's own records still go
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: false, routing_zone_records: [], routing_enabled_by_us: false });
+  });
+
+  it("a disabled rule, or only the catch-all, does not count; an unreadable rule list keeps everything for a retry", async () => {
+    const id = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    cf.rules.set("zone1", [{ name: "old", enabled: false, matchers: [{ type: "literal", field: "to", value: "old@example.com" }], actions: [] }, { name: "ca", enabled: true, matchers: [{ type: "all" }], actions: [] }] as any);
+    cf.fail(/\/email\/routing\/rules$/, 500, 1, "boom", 1, "GET");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect((await row(id)).receiving_reason).toContain("routing in use:");
+    expect(await owned(id)).toMatchObject({ routing_zone_by_us: true });
+    expect((await owned(id)).routing_zone_records).toHaveLength(2);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(false);
+    expect(cf.records.filter((x) => x.name === "example.com" || x.name === "cf2024-1._domainkey.example.com")).toEqual([]);
+  });
+});
+
+describe("zone-level routing: second review round", () => {
+  const zoneRecs = () => cf.records.filter((x) => x.name === "example.com" || x.name.endsWith("._domainkey.example.com")).map((x) => `${x.type} ${x.name}`).sort();
+
+  it("an SPF Cloudflare merges into keeps its id and stays the owner's; the rules list is read 50 a page", async () => {
+    const id = await onboarded("mail.example.com");
+    // Added by the owner a moment before the call, so only the snapshot (not the creation time) tells it apart.
+    cf.records.push({ id: "their-spf", type: "TXT", name: "example.com", content: "v=spf1 include:_spf.google.com ~all", created_on: new Date(Date.now() - 30_000).toISOString() });
+    cf.onZoneOn = () => { cf.records.find((x) => x.id === "their-spf")!.content = "v=spf1 include:_spf.google.com include:_spf.mx.cloudflare.net ~all"; };
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect((await owned(id)).routing_zone_records).not.toContain("their-spf");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.some((x) => x.id === "their-spf")).toBe(true);
+    expect(cf.calls.some((c) => c.path.startsWith("/zones/zone1/email/routing/rules?per_page=50&page=1"))).toBe(true);
+  });
+
+  it("a snapshot settled later claims only what Cloudflare made around the call, and nothing another domain owns", async () => {
+    const id = await onboarded("mail.example.com");
+    cf.fail(/\/email\/routing\/dns$/, 504, 1, "timeout", 1, "POST");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    // Nothing was made by the call. Much later, the owner sets routing up for the name themselves.
+    const at = (await owned(id)).routing_pending.at as string;
+    await cf.handle("https://api.cloudflare.com/client/v4/zones/zone1/email/routing/dns", { method: "POST", body: JSON.stringify({ name: "mail.example.com" }) });
+    const later = new Date(Date.parse(at) + 60 * 60_000).toISOString();
+    for (const x of cf.records) if (x.name === "mail.example.com" || x.name === "example.com" || x.name.startsWith("cf2024-1.")) x.created_on = later;
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.filter((x) => x.name === "mail.example.com")).toHaveLength(4);
+    expect(zoneRecs()).toHaveLength(2);
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+    expect(await owned(id)).toMatchObject({ routing_pending: null, routing_records: [], routing_zone_by_us: false });
+  });
+
+  it("a Cloudflare bounce MX that is not one of Ownsend's domains counts as routing in use", async () => {
+    const id = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    cf.records.push({ id: "other-bounce", type: "MX", name: "cf-bounce.shop.example.com", content: "route1.mx.cloudflare.net", priority: 10 });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+  });
+
+  it("a half-finished apex disable that finds the zone in use elsewhere is not reported as enabled", async () => {
+    const id = await onboarded("example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const dkim = cf.records.find((x) => x.name === "cf2024-1._domainkey.example.com")!.id;
+    cf.fail(new RegExp(`/dns_records/${dkim}$`), 500, 1, "boom", 1, "DELETE");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    cf.rules.set("zone1", [{ name: "hello", enabled: true, matchers: [{ type: "literal", field: "to", value: "hello@example.com" }], actions: [] }] as any);
+    const on = await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    expect(on.status).toBe(409); expect(on.body.name).toBe("routing_incomplete");
+    expect((await row(id)).receiving_state).toBe("off");
+  });
+
+  it("a failed listing of the apex records stops the zone teardown before any delete", async () => {
+    const id = await onboarded("example.com");
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
+    const before = cf.records.length;
+    cf.fail(/\/dns_records\?name=example\.com/, 500, 1, "boom", 1, "GET", { skip: 0, query: true });
+    await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
+    expect(cf.records.length).toBe(before);
+    expect((await row(id)).receiving_reason).toContain("routing records:");
+    expect(cf.routing.get("zone1")!.enabled).toBe(true);
+  });
+
+  it("a snapshot settled after a sibling switched the zone on claims neither the sibling's records nor the zone", async () => {
+    const b = await onboarded("news.example.com");
+    cf.fail(/\/email\/routing\/dns$/, 504, 1, "timeout", 1, "POST");
+    expect((await dash("POST", `/api/domains/${b}/receiving`, { enabled: true })).status).toBe(502);
+    const a = await onboarded("mail.example.com");
+    await dash("POST", `/api/domains/${a}/receiving`, { enabled: true });
+    const aZone = (await owned(a)).routing_zone_records;
+    expect(aZone).toHaveLength(2);
+    await dash("POST", `/api/domains/${b}/receiving`, { enabled: true });
+    const ob = await owned(b);
+    expect(ob.routing_pending).toBeNull();
+    expect(ob.routing_zone_by_us).toBe(false);
+    expect(ob.routing_zone_records ?? []).toEqual([]);
+    expect(await owned(a)).toMatchObject({ routing_zone_by_us: true, routing_zone_records: aZone });
+  });
+});

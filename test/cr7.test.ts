@@ -568,7 +568,7 @@ describe("receiving, patch, removal", () => {
     expect(r.body.errors).toEqual([]);
     expect(r.body.domain.removed_at).toBeTruthy();
     expect(cf.records.map((x) => x.id)).toEqual(["pre-dmarc"]); // the pre-existing DMARC stays
-    expect(recordsBefore).toBe(10); // six sending records plus the four subdomain routing records
+    expect(recordsBefore).toBe(12); // six sending records, the four subdomain routing records, and the apex SPF and DKIM that switching the zone on brought
     expect(cf.subdomains.size).toBe(0);
     expect(cf.subscriptions).toEqual([]);
     expect(cf.catchAll.get("zone1")!.enabled).toBe(false);

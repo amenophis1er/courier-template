@@ -52,6 +52,20 @@ export interface Owned {
   routing_zone_by_us: boolean;
   /** DNS record ids Cloudflare added for subdomain Email Routing on our request (deleted one by one on disable). */
   routing_records: string[];
+  /**
+   * Record ids Cloudflare added at the zone level when Ownsend's call switched the zone's Email Routing on: the apex SPF
+   * (and MX for an apex domain) and Email Routing's DKIM key. They go with routing_zone_by_us: handed to a sibling, or
+   * unlocked zone-wide and deleted before the zone's routing is disabled.
+   */
+  routing_zone_records?: string[];
+  /**
+   * Saved just before Ownsend's routing call: whether the zone's routing was off, and the routing record ids under the
+   * name and at the zone level then. Whatever routing records are new afterwards are Ownsend's; settled after the call, or
+   * on the next enable or disable when the answer or a listing was lost, so an interruption cannot lose ownership.
+   */
+  routing_pending?: { zone_off: boolean; sub: string[]; zone: string[]; at?: string } | null;
+  /** Taking the zone down has begun (records deleted), not finished: enabling again finishes it first. */
+  routing_zone_partial?: boolean;
   /** The zone's catch-all before Ownsend replaced it (restored on disable); null when there was none. */
   catch_all_prev: CatchAll | null;
   /** Record ids under the required names just before Ownsend's fix call: anything new after it is ours. Cleared after. */
@@ -169,13 +183,13 @@ const dmarcNone = (content: string) => content.replace(DMARC_REJECT, "$1p=none")
 const quotedTxt = (content: string) => `"${unquote(content).replace(/"/g, "")}"`;
 const isCfMx = (content: string) => /mx\.cloudflare\.net$/i.test(norm(content));
 
-interface ZoneRecord extends DnsRecord { id: string }
+interface ZoneRecord extends DnsRecord { id: string; created_on?: string }
 
 async function existingRecords(env: Env, zoneId: string, names: string[]): Promise<ZoneRecord[]> {
   const out: ZoneRecord[] = [];
   for (const name of [...new Set(names.map(norm))]) {
     const r = await cfCall<ZoneRecord[]>(env, "GET", `/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&per_page=100`);
-    for (const x of r.result ?? []) out.push({ id: x.id, type: x.type, name: x.name, content: x.content, priority: x.priority });
+    for (const x of r.result ?? []) out.push({ id: x.id, type: x.type, name: x.name, content: x.content, priority: x.priority, created_on: x.created_on });
   }
   return out;
 }
@@ -344,7 +358,7 @@ export async function createDomain(env: Env, input: { name: unknown; dmarc?: unk
   const removed = await env.DB.prepare("SELECT * FROM domains WHERE name = ?1 AND removed_at IS NOT NULL").bind(name).first<DomainRow>();
   // What a removed row still owns (a removal that could not delete everything) carries over.
   const prev = removed ? owned(removed) : OWNED_DEFAULT;
-  const own: Owned = { ...OWNED_DEFAULT, records: prev.records, routing_records: prev.routing_records, subscription: prev.subscription, routing_enabled_by_us: prev.routing_enabled_by_us, routing_zone_by_us: prev.routing_zone_by_us, catch_all_by_us: prev.catch_all_by_us, catch_all_prev: prev.catch_all_prev, subdomain: prev.subdomain };
+  const own: Owned = { ...OWNED_DEFAULT, records: prev.records, routing_records: prev.routing_records, routing_zone_records: prev.routing_zone_records, routing_pending: prev.routing_pending, subscription: prev.subscription, routing_enabled_by_us: prev.routing_enabled_by_us, routing_zone_by_us: prev.routing_zone_by_us, catch_all_by_us: prev.catch_all_by_us, catch_all_prev: prev.catch_all_prev, subdomain: prev.subdomain };
   const now = nowIso();
   const id = removed?.id ?? newId("dom");
   const cols = {
@@ -909,6 +923,86 @@ export async function receivingPlan(env: Env, id: string): Promise<ReceivingPlan
 
 const pointsAtWorker = (ca: CatchAll | null | undefined, worker: string) => !!ca && truthy(ca.enabled) && (ca.actions ?? []).some((a) => a.type === "worker" && (a.value ?? []).includes(worker));
 const isRoutingRecord = (x: ZoneRecord) => (x.type === "MX" && isCfMx(x.content)) || (x.type === "TXT" && /^v=spf1\b.*_spf\.mx\.cloudflare\.net/i.test(unquote(x.content)));
+/** Email Routing's own DKIM key at the zone: cf<year>-<n>._domainkey.<zone> (cf2024-1 on 2026-12-13). Other selectors are
+ *  other senders' keys and never Ownsend's to claim. */
+const isRoutingDkim = (x: ZoneRecord, zone: string) => x.type === "TXT" && norm(x.name).match(/^cf\d{4}-\d+\._domainkey\.(.+)$/)?.[1] === zone && /^v=DKIM1\b/i.test(unquote(x.content));
+
+/** The zone-level records Email Routing adds when it switches a zone on: routing records at the apex, and its DKIM key. */
+async function zoneRoutingRecords(env: Env, r: DomainRow): Promise<ZoneRecord[]> {
+  const apex = (await existingRecords(env, r.zone_id, [r.zone_name])).filter(isRoutingRecord);
+  const dkim = (await cfPages<ZoneRecord>(env, `/zones/${r.zone_id}/dns_records?type=TXT`)).filter((x) => isRoutingDkim(x, r.zone_name));
+  return [...apex, ...dkim];
+}
+
+async function zoneRoutingOn(env: Env, r: DomainRow): Promise<boolean> {
+  const st = await cfCall<RoutingSettings>(env, "GET", `/zones/${r.zone_id}/email/routing`).then((x) => x.result).catch(not404({ enabled: false, status: "unconfigured" } as RoutingSettings));
+  return truthy(st.enabled);
+}
+
+/** Snapshot before Ownsend's routing call, saved by the caller before the call is made. */
+/** Every record id there now (not only routing ones: an SPF Cloudflare merges into keeps its id and stays the owner's). */
+async function routingSnapshot(env: Env, r: DomainRow, zoneOff: boolean): Promise<NonNullable<Owned["routing_pending"]>> {
+  const sub = r.name === r.zone_name ? [] : (await existingRecords(env, r.zone_id, [r.name])).map((x) => x.id);
+  const zone = zoneOff ? [...(await existingRecords(env, r.zone_id, [r.zone_name])), ...(await cfPages<ZoneRecord>(env, `/zones/${r.zone_id}/dns_records?type=TXT`))].map((x) => x.id) : [];
+  return { zone_off: zoneOff, sub, zone: [...new Set(zone)], at: nowIso() };
+}
+
+/** Created by Cloudflare around Ownsend's call: from a minute before the snapshot to 15 minutes after it. */
+const SETTLE_WINDOW_MS = 15 * 60_000;
+const madeByTheCall = (x: ZoneRecord, at: string | undefined) => {
+  if (!at || !x.created_on) return false;
+  const t = Date.parse(x.created_on), a = Date.parse(at);
+  return t >= a - 60_000 && t <= a + SETTLE_WINDOW_MS;
+};
+
+/** What other domains in the zone already own: their record ids, and whether one of them owns the zone's routing. */
+async function zoneOwnedElsewhere(env: Env, r: DomainRow): Promise<{ ids: Set<string>; zone: boolean }> {
+  const rows = await env.DB.prepare("SELECT owned_json FROM domains WHERE zone_id = ?1 AND id <> ?2 AND removed_at IS NULL").bind(r.zone_id, r.id).all<{ owned_json: string }>();
+  const ids = new Set<string>(); let zone = false;
+  for (const x of rows.results) { const o = { ...OWNED_DEFAULT, ...parse<Partial<Owned>>(x.owned_json, {}) }; zone ||= o.routing_zone_by_us; for (const id of [...o.records, ...o.routing_records, ...(o.routing_zone_records ?? [])]) ids.add(id); }
+  return { ids, zone };
+}
+
+/**
+ * After the call (or later, when its answer or a listing was lost): routing records new since the snapshot are Ownsend's,
+ * and so is the zone when the call found it off and it is on now. Throws when a listing fails; the snapshot is
+ * then kept for the next try.
+ */
+async function settleRouting(env: Env, r: DomainRow, own: Owned) {
+  const p = own.routing_pending;
+  if (!p) return;
+  const elsewhere = await zoneOwnedElsewhere(env, r);
+  const mine = new Set([...own.records, ...own.routing_records, ...(own.routing_zone_records ?? []), ...elsewhere.ids]);
+  const isNew = (x: ZoneRecord, before: string[]) => !before.includes(x.id) && !mine.has(x.id) && (p.at === undefined || madeByTheCall(x, p.at));
+  if (r.name !== r.zone_name) {
+    const fresh = (await existingRecords(env, r.zone_id, [r.name])).filter((x) => isRoutingRecord(x) && isNew(x, p.sub)).map((x) => x.id);
+    if (fresh.length) { own.routing_records = [...own.routing_records, ...fresh]; own.routing_enabled_by_us = true; }
+  }
+  // A sibling that switched the zone on since owns it: this domain does not claim it a second time.
+  if (p.zone_off && !elsewhere.zone && (await zoneRoutingOn(env, r))) {
+    const fresh = (await zoneRoutingRecords(env, r)).filter((x) => isNew(x, p.zone)).map((x) => x.id);
+    own.routing_zone_by_us = true; own.routing_enabled_by_us = true;
+    own.routing_zone_records = [...(own.routing_zone_records ?? []), ...fresh];
+  }
+  own.routing_pending = null;
+}
+
+/**
+ * The zone's Email Routing serves more than Ownsend: an enabled rule for an address (every page of them), an enabled
+ * catch-all that is not Ownsend's, or a Cloudflare MX that is not one of Ownsend's records (another name routed, or the
+ * apex's own). Then the zone is not Ownsend's to switch off. Throws when it cannot tell.
+ */
+async function zoneInUse(env: Env, r: DomainRow, own: Owned): Promise<boolean> {
+  const rules = await cfPages<CatchAll>(env, `/zones/${r.zone_id}/email/routing/rules`, 20, 50).catch(not404([] as CatchAll[])); // 50 a page at most
+  if (rules.some((x) => truthy(x.enabled) && (x.matchers ?? []).some((m) => m.type !== "all"))) return true;
+  const ca = await cfCall<CatchAll>(env, "GET", `/zones/${r.zone_id}/email/routing/rules/catch_all`).then((x) => x.result).catch(not404(null as CatchAll | null));
+  if (ca && truthy(ca.enabled) && !pointsAtWorker(ca, await workerName(env))) return true;
+  // Email Sending's bounce MX (cf-bounce.<name>) of Ownsend's own domains points at Cloudflare too, but is sending, not routing.
+  const names = (await env.DB.prepare("SELECT name FROM domains WHERE zone_id = ?1 AND removed_at IS NULL").bind(r.zone_id).all<{ name: string }>()).results.map((x) => x.name);
+  const bounce = new Set([r.name, ...names].map((n) => `cf-bounce.${n}`));
+  const mine = new Set([...own.records, ...own.routing_records, ...(own.routing_zone_records ?? [])]);
+  return (await cfPages<ZoneRecord>(env, `/zones/${r.zone_id}/dns_records?type=MX`)).some((x) => isCfMx(x.content) && !mine.has(x.id) && !bounce.has(norm(x.name)));
+}
 
 /**
  * Enable receiving. Every refusal is decided before anything changes; every Cloudflare step that succeeds is written to
@@ -931,17 +1025,33 @@ export async function enableReceiving(env: Env, id: string, defaultAction: "forw
   if (!token) throw BUSY();
   const save = () => write(env, id, { owned_json: JSON.stringify(own) }, [], { expect: { stage: r.onboarding_stage } });
   try {
+    // A call whose answer or follow-up listing was lost last time: settle it first.
+    await settleRouting(env, r, own); await save();
+    // A disable that stopped halfway left the zone Ownsend's with some of its records gone (an apex receives through its
+    // MX): finish taking it down, then switch it on afresh below.
+    if (own.routing_zone_by_us && own.routing_zone_partial && !own.routing_records.length && r.receiving_state !== "enabled") {
+      const errors: string[] = [];
+      const how = await teardownZone(env, r, own, errors); await save();
+      if (errors.length) throw new HttpError(502, "provider_error", errors.join("; "));
+      // In use elsewhere now: left on, with records Ownsend already deleted missing. Not repaired behind the owner's back.
+      if (how === "released") throw new HttpError(409, "routing_incomplete", `Email Routing on ${r.zone_name} is in use elsewhere now, and Ownsend had already removed some of its records. Check its DNS records in Cloudflare Email Routing (it offers to add the missing ones), then enable receiving again.`);
+    }
+    // Read now, under the lock, not from the plan read before it.
+    const zoneOn = await zoneRoutingOn(env, r);
     if (r.name === r.zone_name) {
-      if (!plan.routing.enabled) { await cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/enable`); own.routing_enabled_by_us = true; own.routing_zone_by_us = true; await save(); }
+      if (!zoneOn) {
+        own.routing_pending = await routingSnapshot(env, r, true); await save();
+        await cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/enable`); own.routing_enabled_by_us = true; own.routing_zone_by_us = true; await save();
+        await settleRouting(env, r, own); await save();
+      }
     } else if (!plan.mx.length) {
       // Subdomain routing: Cloudflare adds the records for that name (02 §4). Ours are the routing records that appear.
-      const before = await existingRecords(env, r.zone_id, [r.name]);
+      // The same call switches the zone's Email Routing on when it was off, with records at the apex: then the zone
+      // is Ownsend's too, and so are the zone-level records that appear.
+      own.routing_pending = await routingSnapshot(env, r, !zoneOn); await save();
       await cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/dns`, { name: r.name });
       own.routing_enabled_by_us = true; await save();
-      const after = await existingRecords(env, r.zone_id, [r.name]);
-      const had = new Set(before.map((x) => x.id));
-      own.routing_records = [...new Set([...own.routing_records, ...after.filter((x) => !had.has(x.id) && isRoutingRecord(x)).map((x) => x.id)])];
-      await save();
+      await settleRouting(env, r, own); await save();
     } // else: routing for this name exists already (Cloudflare MX present) and is not ours.
     if (!ours) {
       if (!own.catch_all_by_us) { own.catch_all_prev = current ? { enabled: truthy(current.enabled), actions: current.actions ?? [], matchers: current.matchers ?? [{ type: "all" }], name: current.name } : null; await save(); }
@@ -966,6 +1076,9 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
   const attempt = async (what: string, f: () => Promise<unknown>, ignore404 = true) => {
     try { await f(); return true; } catch (e) { if (ignore404 && e instanceof CfError && e.status === 404) return true; errors.push(`${what}: ${describe(e)}`); return false; }
   };
+  // What a lost answer left unrecorded is found first, so it is handed over or taken down with the rest.
+  let settled = true;
+  try { await settleRouting(env, r, own); } catch (e) { settled = false; errors.push(`routing records: ${describe(e)}`); }
   const sibling = await zoneSibling(env, r);
   if (sibling && (own.catch_all_by_us || own.routing_zone_by_us)) {
     // Hand-over under the sibling's lock, guarded on the ownership we read: two siblings changing at once cannot both
@@ -975,13 +1088,13 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
     try {
       const so = owned(sibling);
       if (own.catch_all_by_us) { so.catch_all_by_us = true; so.catch_all_prev = own.catch_all_prev; }
-      if (own.routing_zone_by_us) { so.routing_zone_by_us = true; so.routing_enabled_by_us = true; }
+      if (own.routing_zone_by_us) { so.routing_zone_by_us = true; so.routing_enabled_by_us = true; so.routing_zone_records = [...new Set([...(so.routing_zone_records ?? []), ...(own.routing_zone_records ?? [])])]; so.routing_zone_partial = so.routing_zone_partial || own.routing_zone_partial; }
       const res = await env.DB.prepare("UPDATE domains SET owned_json = ?2, updated_at = ?3, stage_lock_until = NULL, stage_lock_token = NULL WHERE id = ?1 AND removed_at IS NULL AND receiving_state = 'enabled' AND owned_json = ?4 AND stage_lock_token = ?5")
         .bind(sibling.id, JSON.stringify(so), nowIso(), sibling.owned_json, token).run();
-      if (res.meta.changes === 1) {
-        if (own.catch_all_by_us) { own.catch_all_by_us = false; own.catch_all_prev = null; }
-        if (own.routing_zone_by_us) { own.routing_zone_by_us = false; if (!own.routing_records.length) own.routing_enabled_by_us = false; }
-      }
+      // The sibling changed since it was read: nothing was handed over, and a teardown now would pull the zone from under it.
+      if (res.meta.changes !== 1) throw new HttpError(409, "stage_running", `${sibling.name} (same zone) changed just now. Try again in a moment.`);
+      if (own.catch_all_by_us) { own.catch_all_by_us = false; own.catch_all_prev = null; }
+      if (own.routing_zone_by_us) { own.routing_zone_by_us = false; own.routing_zone_records = []; own.routing_zone_partial = false; if (!own.routing_records.length) own.routing_enabled_by_us = false; }
     } finally { await unlock(env, sibling.id, token); }
   }
   if (own.catch_all_by_us) {
@@ -996,9 +1109,6 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
       if (await attempt("catch-all", () => cfCall(env, "PUT", `/zones/${r.zone_id}/email/routing/rules/catch_all`, body))) { own.catch_all_by_us = false; own.catch_all_prev = null; }
     }
   }
-  if (own.routing_zone_by_us) {
-    if (await attempt("routing", () => cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/disable`))) { own.routing_zone_by_us = false; if (!own.routing_records.length) own.routing_enabled_by_us = false; }
-  }
   if (own.routing_records.length) {
     // Subdomain routing: delete the records Cloudflare added for us, by id. Never the zone-wide disable call. Email Routing
     // locks them (DNS answers 1046 "managed by Email Routing"), so they are unlocked first, for this name only. A failed
@@ -1009,7 +1119,42 @@ async function teardownReceiving(env: Env, r: DomainRow, own: Owned, errors: str
     own.routing_records = left;
     if (!left.length && !own.routing_zone_by_us) own.routing_enabled_by_us = false;
   }
+  // The zone goes last, once the name's own records are gone (a name still routed needs the zone on), and only when the
+  // snapshot of a lost answer is settled.
+  if (own.routing_zone_by_us && !own.routing_records.length && settled) await teardownZone(env, r, own, errors);
   if (!own.routing_zone_by_us && !own.routing_records.length) own.routing_enabled_by_us = false;
+}
+
+/**
+ * The zone is Ownsend's. In use beyond Ownsend (zoneInUse): it stays on with its records and Ownsend lets go of it. Else
+ * the zone-level records Ownsend's call brought are deleted (disabling removes only MX), TXT first so a stop halfway
+ * leaves the MX, then the zone is disabled. They are locked; a name unlocks only a subdomain (2033 on the apex), so the
+ * unlock is zone-wide. While a record is left, the zone stays on and owned, so disabling or removing again retries.
+ */
+async function teardownZone(env: Env, r: DomainRow, own: Owned, errors: string[]): Promise<"done" | "released" | "failed"> {
+  let inUse: boolean;
+  try { inUse = await zoneInUse(env, r, own); } catch (e) { errors.push(`routing in use: ${describe(e)}`); return "failed"; }
+  if (inUse) { own.routing_zone_by_us = false; own.routing_zone_records = []; own.routing_zone_partial = false; return "released"; }
+  const ids = own.routing_zone_records ?? [];
+  if (ids.length) {
+    let types: Map<string, string>;
+    try { types = new Map((await existingRecords(env, r.zone_id, [r.zone_name])).map((x) => [x.id, x.type])); } catch (e) { errors.push(`routing records: ${describe(e)}`); return "failed"; }
+    own.routing_zone_partial = true;
+    await cfCall(env, "PATCH", `/zones/${r.zone_id}/email/routing/dns`, {}).catch(() => undefined);
+    const ordered = [...ids].sort((x, y) => Number(types.get(x) === "MX") - Number(types.get(y) === "MX"));
+    // The first failure stops the run, so an apex keeps its MX (and keeps receiving) until every TXT is gone.
+    let left: string[] = [];
+    for (const [i, recId] of ordered.entries()) {
+      try { await cfCall(env, "DELETE", `/zones/${r.zone_id}/dns_records/${recId}`); }
+      catch (e) { if (!(e instanceof CfError && e.status === 404)) { errors.push(`routing record ${recId}: ${describe(e)}`); left = ordered.slice(i); break; } }
+    }
+    own.routing_zone_records = left;
+  }
+  if (own.routing_zone_records?.length) return "failed";
+  try { await cfCall(env, "POST", `/zones/${r.zone_id}/email/routing/disable`); }
+  catch (e) { if (!(e instanceof CfError && e.status === 404)) { errors.push(`routing: ${describe(e)}`); return "failed"; } }
+  own.routing_zone_by_us = false; own.routing_zone_partial = false;
+  return "done";
 }
 
 export async function disableReceiving(env: Env, id: string, actor: Actor): Promise<DomainView> {
@@ -1060,7 +1205,16 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
   if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Ownsend)");
   const sibling = await zoneSibling(env, r);
   if (own.catch_all_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing catch-all (kept for ${sibling.name})` : own.catch_all_prev ? "Email Routing catch-all (restored to the previous rule)" : "Email Routing catch-all (disabled)");
-  if (own.routing_zone_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing on the zone (kept for ${sibling.name})` : "Email Routing on the zone (disabled)");
+  const zoneRecs = own.routing_zone_records?.length ?? 0;
+  if (own.routing_zone_by_us && sibling) keeps.push(`Email Routing on the zone (kept for ${sibling.name})`);
+  else if (own.routing_zone_by_us) {
+    // The same check teardown makes; here it only words the plan.
+    const inUse = await zoneInUse(env, r, own).catch(() => null);
+    const n = own.routing_zone_records?.length ?? 0;
+    if (inUse) keeps.push(`Email Routing on ${r.zone_name} (something else uses it: your routing rules, catch-all or other addresses)`);
+    else deletes.push(`Email Routing on ${r.zone_name} (switched off${n ? `, with the ${n} DNS record(s) it added` : ""}${inUse === null ? "; unless something else uses it, checked again at removal" : ""})`);
+  }
+  if (own.routing_pending) deletes.push("Email Routing records added by an earlier attempt (found at removal)");
   return { blocked_by: apps.results, deletes, keeps, rules: rules?.n ?? 0, receiving: r.receiving_state === "enabled" ? "mail to this domain bounces at Cloudflare from now on" : "receiving was off" };
 }
 

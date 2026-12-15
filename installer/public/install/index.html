@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<!-- site-chrome:none: the installer stands alone, without the site header and footer. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Install Ownsend · Sign in with Cloudflare</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<style>
+  /* Standalone: no site header or footer, one centred column, a line of links at the bottom. */
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 56px 20px; }
+  .home { display: inline-flex; gap: 10px; align-items: center; color: var(--text); font: 700 22px var(--serif); text-decoration: none; }
+  .home:hover { color: var(--accent); }
+  .home svg { width: 28px; height: 28px; }
+  main.inst { width: 100%; max-width: 560px; text-align: center; }
+  main.inst h1 { margin: 26px 0 12px; font-size: clamp(30px, 6vw, 42px); }
+  main.inst > .meta { max-width: 32em; margin: 0 auto; font-size: 15px; }
+  .card { text-align: left; background: var(--surface); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 8px 8px 0 var(--ink); padding: 24px 26px; margin: 32px 8px 0 0; }
+  .card h2 { margin: 0 0 8px; font-size: 20px; }
+  .sig { margin-top: 40px; text-align: center; }
+  .sig .fine { margin: 0; font-size: 13px; color: var(--meta); }
+  .sig .fine a { color: inherit; }
+  .meta { color: var(--meta); font-size: 14px; }
+  .hidden { display: none !important; }
+  ul.checks, ol.steps { list-style: none; padding: 0; margin: 12px 0 0; }
+  ul.checks li, ol.steps li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  ul.checks li:first-child, ol.steps li:first-child { border-top: 0; }
+  .mark { font-weight: 700; }
+  .good { color: var(--good); } .warn { color: var(--warn-fg); } .bad { color: #C0392B; }
+  .err { color: #C0392B; font-size: 14px; margin-top: 12px; }
+  .addr { margin: 14px 0 0; border-top: 1px solid var(--border); padding-top: 12px; }
+  .addr .lab { margin: 0 0 6px; font-weight: 700; font-size: 14px; }
+  .addr label.opt { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; cursor: pointer; }
+  .addr .host { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin: 6px 0 0 24px; }
+  .addr .host input { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); width: 9em; }
+  .addr .host select { max-width: 100%; }
+  .addr .note { margin: 8px 0 0 24px; }
+  .addr .host .suffix { font-size: 14px; }
+  .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+  button.btn { cursor: pointer; }
+  button.btn:disabled { opacity: 0.55; cursor: default; }
+  .note { color: var(--meta); font-size: 13px; }
+  .actions + .note { margin: 12px 0 0; }
+  /* Loading: the first check reads the account's Workers, databases and domains (a few seconds). */
+  .pending { visibility: hidden; }
+  .loading { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+  .spin { width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+  #check.busy { pointer-events: none; }
+  #check.busy > :not(#rechecking):not(h2) { opacity: .5; transition: opacity .15s; }
+  #rechecking { margin: 12px 0 0; font-weight: 600; color: var(--ink); }
+  /* The steps as a pile of paper: the card in use is straight on top; finished steps lie under it, tilted, their titles
+     showing. layout() in the script below decides which is which from what the page shows; the flow itself is unchanged. */
+  .pile { display: grid; margin: 32px 8px 0 0; transition: margin-top .5s var(--pile-ease); --pile-ease: cubic-bezier(.2, .8, .2, 1); }
+  .pile > .card { grid-area: 1 / 1; align-self: start; margin: 0; transform-origin: 50% 100%;
+    transition: transform .55s var(--pile-ease), box-shadow .55s var(--pile-ease), opacity .4s var(--pile-ease); }
+  .pile > .card.top { position: relative; z-index: 10; animation: pile-in .5s var(--pile-ease); }
+  .pile > .card:not(.top):not(.under) { display: none !important; }
+  .pile > .card.under { display: block !important; overflow: hidden; padding-top: 7px; box-shadow: 3px 3px 0 var(--ink); pointer-events: none; user-select: none; }
+  .pile > .card.under > :not(h2) { display: none !important; }
+  .pile > .card.under h2 { font-size: 16px; color: var(--text-2); }
+  .pile > .card.under h2::after { content: " ✓"; color: var(--good); font: 700 15px var(--font); }
+  @keyframes pile-in { from { opacity: 0; transform: translateY(26px) rotate(1.5deg) scale(.98); } }
+  @media (prefers-reduced-motion: reduce) { .pile, .pile > .card { transition: opacity .2s; } .pile > .card.top { animation: none; } }
+</style>
+</head>
+<body>
+<a class="home" href="https://ownsend.dev/"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Ownsend</a>
+<main class="inst" id="main">
+  <h1 id="title" class="pending">Install Ownsend on your Cloudflare account</h1>
+  <p class="meta pending" id="subtitle">Sign in with Cloudflare once, and the installer sets Ownsend up on your own account.</p>
+
+  <div class="pile" id="pile">
+  <section class="card" id="loading" role="status" aria-live="polite">
+    <h2 id="loading-title">1. Sign in with Cloudflare</h2>
+    <p class="loading"><span class="spin" aria-hidden="true"></span><span id="loading-msg">Checking your Cloudflare account…</span></p>
+    <p class="note" style="margin: 8px 0 0">Reading the account's Workers, databases and domains at Cloudflare takes a few seconds.</p>
+  </section>
+
+  <section class="card hidden" id="signin">
+    <h2>1. Sign in with Cloudflare</h2>
+    <p class="meta" id="signin-lead">On Cloudflare's screen, pick the account to install on and switch on <b>Account API Tokens Write</b> under Sensitive scopes (it starts off): the installer uses it once, to make Ownsend's own token.</p>
+    <div class="actions"><a class="btn btn-primary" href="/install/login">Sign in with Cloudflare</a></div>
+    <p class="note">Your sign-in stays sealed in this browser for at most an hour, and is revoked when the install ends.</p>
+    <p class="err hidden" id="signin-err"></p>
+  </section>
+
+  <section class="card hidden" id="check">
+    <h2>2. Check the account</h2>
+    <p class="meta" id="who"></p>
+    <p class="hidden" id="pick"><label>Account <select id="account"></select></label></p>
+    <ul class="checks" id="checks"></ul>
+    <div class="addr hidden" id="addr" role="radiogroup" aria-labelledby="addr-l">
+      <p class="lab" id="addr-l">Address</p>
+      <label class="opt"><input type="radio" name="addr" value="dev" checked><span>Cloudflare's address</span></label>
+      <div class="host" id="addr-dev-row">
+        <input id="wname" value="ownsend" maxlength="63" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Name on Cloudflare (the Worker's name)"><span class="suffix mono" id="addr-dev"></span>
+      </div>
+      <label class="opt"><input type="radio" name="addr" value="custom"><span>A subdomain of one of your domains</span></label>
+      <div class="host hidden" id="addr-custom">
+        <input id="sub" value="courier" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Subdomain"><span aria-hidden="true">.</span><select id="zone" aria-label="Domain"></select>
+      </div>
+      <p class="note" id="addr-note" aria-live="polite"></p>
+    </div>
+    <p class="loading note hidden" id="rechecking" role="status"><span class="spin" aria-hidden="true"></span>Checking the account…</p>
+    <div class="actions">
+      <button class="btn btn-primary" id="go" disabled>Install now</button>
+      <button class="btn hidden" id="alt"></button>
+      <button class="btn" id="signout">Sign out</button>
+    </div>
+    <p class="err hidden" id="check-err"></p>
+  </section>
+
+  <section class="card hidden" id="run">
+    <h2 id="run-title">3. Installing</h2>
+    <ol class="steps" id="steps"></ol>
+    <p class="err hidden" id="run-err"></p>
+    <p class="hidden" id="updated"></p>
+    <div class="actions hidden" id="open-row"><a class="btn btn-primary" id="open-courier">Open Ownsend</a></div>
+    <div class="hidden" id="reach">
+      <p class="err" id="reach-msg"></p>
+      <div class="actions"><button class="btn btn-primary" id="reach-retry">Try again</button><button class="btn hidden" id="reach-dev">Continue on workers.dev</button></div>
+      <p class="note" id="reach-note"></p>
+    </div>
+    <div class="actions hidden" id="retry-row"><button class="btn btn-primary" id="retry">Try again</button><span class="note">Steps already done are found, not redone.</span></div>
+  </section>
+  </div>
+
+  <form id="handoff" method="post" class="hidden"><input type="hidden" name="t" id="handoff-t"></form>
+  <footer class="sig">
+    <p class="fine"><a href="https://ownsend.dev/">ownsend.dev</a> · <a href="https://ownsend.dev/privacy/">Privacy</a> · <a href="https://ownsend.dev/terms/">Terms</a></p>
+  </footer>
+</main>
+<script>
+  // The pile (see .pile in the styles). Order of the steps: sign-in, then the account (or the first loading card in its
+  // place), then the run. The top card is the one shown most recently; the steps before it lie under it.
+  (() => {
+    const pile = document.getElementById("pile");
+    // Back from Cloudflare's sign-in (?signed-in) or in the middle of a run: the first check is step 2, sign-in already
+    // done underneath. Otherwise (a fresh visit) the page does not know yet, and the check is whether you are signed in.
+    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("courier-install-ctx");
+    const slot = { signin: 0, loading: known ? 1 : 0, check: 1, run: 2 };
+    if (known) document.getElementById("loading-title").textContent = "2. Check the account";
+    else document.getElementById("loading-msg").textContent = "Checking whether you are signed in…";
+    const cards = [...pile.children];
+    const TILT = [-1.6, 1.2], LIFT = 38;
+    let top = null, shownAt = new Map(), n = 0;
+    const visible = (c) => !c.classList.contains("hidden");
+    function layout() {
+      for (const c of cards) { if (!visible(c)) shownAt.delete(c); else if (!shownAt.has(c)) shownAt.set(c, ++n); }
+      const shown = cards.filter(visible);
+      const next = shown.sort((a, b) => (shownAt.get(b) ?? 0) - (shownAt.get(a) ?? 0))[0] ?? null;
+      if (!next) return;
+      const level = slot[next.id];
+      // Papers: every titled step before the top one. Not while the first check loads: the sign-in may not have happened.
+      const under = next.id === "loading" && !known ? [] : cards.filter((c) => c.id !== "loading" && slot[c.id] < level && c !== next).sort((a, b) => slot[b.id] - slot[a.id]);
+      observer.disconnect();
+      for (const c of cards) {
+        const d = under.indexOf(c);
+        c.classList.toggle("top", c === next);
+        c.classList.toggle("under", d >= 0);
+        if (d >= 0) { c.style.zIndex = String(9 - d); c.style.transform = `translateY(${-LIFT * (d + 1)}px) rotate(${TILT[slot[c.id] % 2]}deg) scale(${1 - .015 * (d + 1)})`; }
+        else { c.style.zIndex = ""; c.style.transform = ""; c.style.height = ""; }
+      }
+      if (top !== next) { next.style.animation = "none"; void next.offsetWidth; next.style.animation = ""; }
+      top = next;
+      pile.style.marginTop = `${32 + LIFT * under.length}px`;
+      fit();
+      observer.observe(pile, { attributes: true, attributeFilter: ["class"], subtree: false, childList: false });
+      for (const c of cards) observer.observe(c, { attributes: true, attributeFilter: ["class"] });
+    }
+    // The papers are as tall as the top card, so the pile is even at the sides and bottom.
+    function fit() { if (!top) return; const h = top.offsetHeight; for (const c of cards) if (c.classList.contains("under")) c.style.height = `${h}px`; }
+    const observer = new MutationObserver(layout);
+    new ResizeObserver(fit).observe(document.getElementById("main"));
+    for (const c of cards) observer.observe(c, { attributes: true, attributeFilter: ["class"] });
+    layout();
+  })();
+</script>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const STEPS = [
+    ["database", "Database (D1)"], ["migrate", "Database schema"], ["kv", "Key-value store (KV)"], ["r2", "Storage bucket (R2)"],
+    ["queues", "Queues"], ["assets", "Dashboard files"], ["worker", "Ownsend Worker"], ["consumers", "Queue consumers"],
+    ["crons", "Schedules"], ["address", "workers.dev address"], ["domain", "Custom domain"], ["token", "Ownsend's API token"], ["bootstrap", "Hand-over to Ownsend"], ["finish", "Clean up"],
+  ];
+  // An update skips the address, the token and the hand-over: the Ownsend already has them.
+  const UPDATE = STEPS.filter(([k]) => !["address", "domain", "token", "bootstrap"].includes(k)).map(([k, l]) => [k, k === "finish" ? "Done" : k === "worker" ? "Ownsend Worker (secrets kept)" : l]);
+  // Finishing an Ownsend the installer made that has no owner yet: a fresh passkey link, nothing else.
+  const ENROLL = [["reenroll", "Fresh passkey link"], ["finish", "Hand-over"]];
+  // Recovery ("Recover with Cloudflare" on Ownsend's sign-in page) arrives as #recover=<the address the owner came from>.
+  const RKEY = "courier-recover-host";
+  // "Update Ownsend" in the dashboard arrives as #update=<its account id>: that account is preselected, and with
+  // no sign-in yet the page goes straight on to Cloudflare's, as the old direct link did.
+  const UKEY = "courier-update-account";
+  let arrivedToUpdate = false;
+  { const hp = new URLSearchParams(location.hash.slice(1));
+    const h = hp.get("recover");
+    if (h && /^[a-z0-9.-]{1,253}$/.test(h)) { sessionStorage.setItem(RKEY, h); sessionStorage.removeItem(UKEY); }
+    const u = hp.get("update");
+    // An explicit arrival replaces the other intent: an update drops a recovery left in this tab, and its saved run.
+    if (u && /^[0-9a-f]{32}$/.test(u) && !h) {
+      sessionStorage.setItem(UKEY, u); arrivedToUpdate = true; sessionStorage.removeItem(RKEY);
+      if (JSON.parse(sessionStorage.getItem("courier-install-ctx") || "null")?.ctx?.mode === "recover") sessionStorage.removeItem("courier-install-ctx");
+    }
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search); }
+  let wantRecover = !!sessionStorage.getItem(RKEY) || JSON.parse(sessionStorage.getItem("courier-install-ctx") || "null")?.ctx?.mode === "recover";
+  const modeOf = (p) => (p?.update ? (p.recover && wantRecover ? "recover" : "update") : p?.finish ? "enroll" : undefined);
+  const LINKING = new Set(["enroll", "recover"]);
+  // Arriving to recover: say so before the sign-in, not "Install Ownsend".
+  if (sessionStorage.getItem(RKEY)) {
+    document.getElementById("title").textContent = "Sign in to Ownsend";
+    document.getElementById("subtitle").textContent = `Sign in with Cloudflare to the account that runs Ownsend at ${sessionStorage.getItem(RKEY)}. The installer checks it, then sends you back to sign in once or register a passkey.`;
+    document.getElementById("signin-lead").innerHTML = "On Cloudflare's screen, pick the account that runs your Ownsend and switch on <b>Account API Tokens Write</b> under Sensitive scopes (it starts off). The installer only uses this sign-in to check the account and get Ownsend a sign-in link.";
+    document.title = "Sign in to Ownsend · Sign in with Cloudflare";
+  }
+  const KEY = "courier-install-ctx";
+  const show = (el, msg) => { $(el).textContent = msg ?? ""; $(el).classList.toggle("hidden", !msg); };
+
+  async function call(path, body) {
+    // Network failures and non-JSON answers (the installer down, a proxy error page) get a sentence, not a bare status.
+    const r = await fetch(`/install/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) })
+      .catch(() => { throw Object.assign(new Error("Ownsend's installer could not be reached. Check your connection, then reload the page."), { code: "network" }); });
+    const j = await r.json().catch(() => ({ error: { code: "bad_response", message: `Ownsend's installer did not answer as expected (HTTP ${r.status}). Reload the page in a minute; if it keeps happening, tell us on GitHub.` } }));
+    if (!r.ok) { const e = new Error(j.error?.message ?? `HTTP ${r.status}`); e.code = j.error?.code; e.status = r.status; e.link = j.error?.link; throw e; }
+    return j;
+  }
+
+  const q = new URLSearchParams(location.search);
+  if (q.has("error")) { $("signin").classList.remove("hidden"); show("signin-err", q.get("error")); }
+  if (q.toString()) history.replaceState(null, "", "/install/");
+
+  let pf = null;
+  // While the account is read: a status card the first time, the checks dimmed and the buttons off on a re-check.
+  function loading(on) {
+    const again = !$("check").classList.contains("hidden");
+    $("loading").classList.toggle("hidden", !on || again);
+    $("check").classList.toggle("busy", on && again); $("check").setAttribute("aria-busy", String(on && again));
+    $("rechecking").classList.toggle("hidden", !(on && again));
+    checking = on;
+    if (on && again) { $("go").disabled = true; show("check-err", ""); }
+    if (!on) for (const id of ["title", "subtitle"]) $(id).classList.remove("pending");
+  }
+  async function check(accountId) {
+    loading(true);
+    try { pf = await call("preflight", accountId ? { account_id: accountId } : {}); }
+    catch (e) {
+      // Once only: the page reloads from Cloudflare without the fragment, so a refused sign-in lands on the sign-in card.
+      if (e.status === 401 && arrivedToUpdate) { arrivedToUpdate = false; location.assign("/install/login"); return; }
+      loading(false); $("check").classList.add("hidden"); $("signin").classList.remove("hidden"); if (e.status !== 401) show("signin-err", e.message); return;
+    }
+    arrivedToUpdate = false;
+    // The account Ownsend asked for must be the one this sign-in reaches: preflight falls back to the grant's only
+    // account, which would update a different Ownsend. Kept until it is reached, so signing in again preselects it.
+    // Once reached, or once the owner picks another account in the picker, it has served.
+    const wanted = sessionStorage.getItem(UKEY);
+    const mismatch = !!wanted && accountId === wanted && pf.account?.id !== wanted;
+    if (!mismatch) sessionStorage.removeItem(UKEY);
+    loading(false);
+    $("signin").classList.add("hidden"); $("check").classList.remove("hidden");
+    $("who").textContent = `Signed in as ${pf.email || "(no email shared)"} · Ownsend ${pf.version}`;
+    if (pf.accounts.length > 1) {
+      $("pick").classList.remove("hidden");
+      $("account").innerHTML = `<option value="">Choose…</option>` + pf.accounts.map((a) => `<option value="${a.id}">${a.name.replace(/[<&>"]/g, "")}</option>`).join("");
+      if (pf.account) $("account").value = pf.account.id;
+    }
+    const li = [];
+    if (pf.account) {
+      li.push(["good", "✓", `Account: ${pf.account.name}`]);
+      li.push([pf.zones.length ? "good" : "bad", pf.zones.length ? "✓" : "✕", pf.zones.length ? `Domains: ${pf.zones.slice(0, 5).join(", ")}${pf.zones.length > 5 ? "…" : ""}` : "No domain on this account"]);
+      // An update keeps the address it has; a new install chooses one below the checks.
+      if (pf.update && modeOf(pf) !== "recover") li.push(["good", "✓", pf.update.host ? `Address: ${pf.update.host}` : pf.subdomain ? `Address: ${pf.worker}.${pf.subdomain}.workers.dev` : "Address: a workers.dev subdomain is created for the account"]);
+    }
+    // The update offer is information, not a warning.
+    const mode = modeOf(pf);
+    if (mode === "recover") li.push(["good", "→", `Sign-in: Ownsend gets a one-time link back${sessionStorage.getItem(RKEY) ? ` to ${sessionStorage.getItem(RKEY)}` : ""}, where you sign in just this once or register a passkey for this device. Your passkeys and everything else stay.${pf.recover.needs_update ? ` Ownsend is first updated to ${pf.version} (your data is kept): older versions cannot make the link.` : ""}`]);
+    for (const p of pf.problems) if (p.code !== "no_zone" && !(mode === "recover" && p.code === "update")) li.push(p.code === "update" || p.code === "finish" ? ["good", p.code === "update" ? "↑" : "→", p.message] : [p.blocking ? "bad" : "warn", p.blocking ? "✕" : "!", p.message, p.link]);
+    // Set both ways: switching to an account without Ownsend must not keep the update wording.
+    $("title").textContent = mode === "recover" ? "Sign in to Ownsend" : mode === "update" ? "Update Ownsend on your Cloudflare account" : mode === "enroll" ? "Finish installing Ownsend" : "Install Ownsend on your Cloudflare account";
+    document.title = mode === "recover" ? "Sign in to Ownsend · Sign in with Cloudflare" : mode === "update" ? "Update Ownsend · Sign in with Cloudflare" : mode === "enroll" ? "Finish Ownsend · Sign in with Cloudflare" : "Install Ownsend · Sign in with Cloudflare";
+    $("subtitle").textContent = mode === "recover" ? "No passkey at hand, or moved to a new address? Signed in with Cloudflare, you can get back into Ownsend: once, or with a new passkey." : mode === "update" ? "Sign in with Cloudflare once, and the installer brings Ownsend to the latest release, keeping your data." : mode === "enroll" ? "Ownsend is installed; this signed-in session gets you a fresh link to create your passkey." : "Sign in with Cloudflare once, and the installer sets Ownsend up on your own account.";
+    $("checks").innerHTML = "";
+    for (const [cls, m, text, link] of li) {
+      const el = document.createElement("li");
+      el.innerHTML = `<span class="mark ${cls}">${m}</span><span></span>`;
+      el.lastChild.textContent = text + " ";
+      if (link) { const a = document.createElement("a"); a.href = link; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open"; el.lastChild.append(a); }
+      $("checks").append(el);
+    }
+    const blocked = !pf.account || !pf.email || pf.problems.some((p) => p.blocking) || mismatch;
+    if (pf.account && !pf.email) show("check-err", "Cloudflare did not share your email; Ownsend needs it for alerts and the passkey. Sign in again.");
+    if (mismatch) show("check-err", "This sign-in does not reach the account that runs the Ownsend you came from. Sign out, then sign in again and pick that account on Cloudflare's screen.");
+    $("go").disabled = blocked;
+    $("go").textContent = mode === "recover" ? "Continue" : mode === "update" ? "Update now" : mode === "enroll" ? "Create my passkey" : "Install now";
+    paintAddress(!blocked && !mode);
+    // An owned Ownsend: update it, or recover access (lost passkeys); the other choice is one click away.
+    $("alt").classList.toggle("hidden", !(pf.update && pf.recover) || blocked);
+    $("alt").textContent = mode === "recover" ? "Update instead" : "Sign in instead";
+    const saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
+    // A saved run resumes only in the mode the account is in now (an install finished elsewhere is offered as an update).
+    if (saved && saved.ctx?.account_id === pf.account?.id && saved.ctx?.mode === mode && !blocked) run(saved);
+    else if (saved && saved.ctx?.account_id === pf.account?.id && saved.ctx?.mode !== mode) sessionStorage.removeItem(KEY);
+  }
+  $("alt").addEventListener("click", () => { wantRecover = modeOf(pf) !== "recover"; check(pf.account?.id); });
+  $("account").addEventListener("change", () => $("account").value && check($("account").value));
+  $("signout").addEventListener("click", async () => { await call("signout").catch(() => {}); sessionStorage.removeItem(KEY); location.replace("/install/"); }); // the update's account stays: "sign out, then sign in again" must still reach it
+  // Address: Cloudflare's workers.dev one, or a subdomain of one of the account's domains, checked before anything is made.
+  const customHost = () => `${$("sub").value.trim().toLowerCase().replace(/\.+$/, "")}.${$("zone").value}`;
+  // A new install names its Worker; an Ownsend already here keeps its name.
+  const workerName = () => (pf.worker_fixed ? pf.worker : $("wname").value.trim().toLowerCase());
+  const nameOk = (n) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(n);
+  let checking = false;
+  // The default name, when a Worker by that name already runs here: it must be changed before installing.
+  const takenName = () => (pf?.problems?.some((p) => p.code === "name_taken") ? pf.worker : null);
+  function addrNote() {
+    const custom = document.querySelector('input[name="addr"]:checked').value === "custom";
+    $("addr-custom").classList.toggle("hidden", !custom);
+    show("check-err", "");
+    const n = workerName();
+    $("addr-dev").textContent = `.${pf.subdomain ?? "<new subdomain>"}.workers.dev`;
+    if (!nameOk(n)) show("check-err", "The name takes lowercase letters, digits and hyphens (not first or last), at most 63.");
+    else if (n === takenName()) show("check-err", `A Worker named ${n} already runs on this account: choose another name.`);
+    $("go").disabled = checking || !nameOk(n) || n === takenName();
+    $("addr-note").textContent = custom
+      ? `Ownsend will answer at ${customHost()}, and your passkey is registered there. The name must be free: no DNS record and no other Worker on it. The workers.dev address above names the Worker, and answers too.`
+      : "The name is also the Worker's on Cloudflare. Works at once. You can add a domain later in Cloudflare, but your passkey stays bound to this address.";
+  }
+  function paintAddress(on) {
+    $("addr").classList.toggle("hidden", !on);
+    if (!on) return;
+    // An Ownsend already here keeps its name: shown, not editable.
+    if (pf.worker_fixed || !$("wname").dataset.touched) $("wname").value = pf.worker;
+    $("wname").readOnly = !!pf.worker_fixed;
+    const keep = $("zone").value;
+    $("zone").innerHTML = "";
+    for (const z of pf.zones) { const o = document.createElement("option"); o.value = o.textContent = z; $("zone").append(o); }
+    if (pf.zones.includes(keep)) $("zone").value = keep;
+    document.querySelector('input[name="addr"][value="custom"]').disabled = !pf.zones.length;
+    addrNote();
+  }
+  for (const el of document.querySelectorAll('input[name="addr"]')) el.addEventListener("change", addrNote);
+  $("sub").addEventListener("input", addrNote); $("zone").addEventListener("change", addrNote);
+  $("wname").addEventListener("input", () => { $("wname").dataset.touched = "1"; addrNote(); });
+
+  $("go").addEventListener("click", async () => {
+    const ctx = { account_id: pf.account.id, worker: modeOf(pf) ? pf.worker : workerName(), email: pf.email, ...(modeOf(pf) ? { mode: modeOf(pf) } : {}) };
+    if (!nameOk(ctx.worker)) { $("wname").focus(); return; }
+    if (!modeOf(pf) && document.querySelector('input[name="addr"]:checked').value === "custom") {
+      $("go").disabled = true; show("check-err", "");
+      try {
+        const h = await call("host-check", { account_id: pf.account.id, hostname: customHost(), worker: ctx.worker });
+        if (!h.ok) { show("check-err", h.message); $("go").disabled = false; $("sub").focus(); return; }
+        ctx.custom_host = h.hostname;
+      } catch (e) { show("check-err", e.message); $("go").disabled = false; return; }
+    }
+    if (ctx.mode === "recover" && sessionStorage.getItem(RKEY)) ctx.return_host = sessionStorage.getItem(RKEY);
+    run({ ctx, i: 0, with_update: !!(ctx.mode === "recover" ? pf.recover?.needs_update : pf.finish?.needs_update) });
+  });
+  let started = null; // the run as it began, for Try again when it stopped before its first step finished
+  $("retry").addEventListener("click", () => {
+    // The saved run only if it is this account's (one left from another account is not resumed here).
+    const kept = JSON.parse(sessionStorage.getItem(KEY));
+    const s = kept && (!started || kept.ctx?.account_id === started.ctx?.account_id) ? kept : started;
+    if (!s) return; if (s.ctx) delete s.ctx.tries; run(s);
+  });
+
+  let steps = STEPS;
+  function paint(i, state, note) {
+    const li = $("steps").children[i];
+    li.firstChild.className = `mark ${state === "done" ? "good" : state === "fail" ? "bad" : ""}`;
+    li.firstChild.textContent = state === "done" ? "✓" : state === "fail" ? "✕" : state === "run" ? "…" : "·";
+    li.lastChild.textContent = steps[i][1] + (note ? ` · ${note}` : "");
+  }
+
+  async function run(saved) {
+    if (!started || saved.i === 0) started = structuredClone(saved);
+    // Finishing an older Ownsend brings it to this release first (it needs the fresh-link endpoint).
+    // The step list is the one the run started with (saved), not what the account says after part of it ran.
+    const withUpdate = saved.with_update ?? !!(saved.ctx?.mode === "recover" ? pf?.recover?.needs_update : pf?.finish?.needs_update);
+    steps = saved.ctx?.mode === "update" ? UPDATE : LINKING.has(saved.ctx?.mode) ? (withUpdate ? [...UPDATE.filter(([k]) => k !== "finish"), ...ENROLL] : ENROLL) : STEPS.filter(([k]) => k !== "domain" || saved.ctx?.custom_host);
+    $("run-title").textContent = saved.ctx?.mode === "update" ? "3. Updating" : saved.ctx?.mode === "enroll" ? "3. Finishing" : saved.ctx?.mode === "recover" ? "3. Signing in" : "3. Installing";
+    $("go").disabled = true; $("alt").classList.add("hidden"); $("run").classList.remove("hidden");
+    for (const el of $("addr").querySelectorAll("input, select")) el.disabled = true; // the name and address are fixed once a run starts
+    show("run-err", ""); $("retry-row").classList.add("hidden");
+    $("steps").innerHTML = steps.map(() => `<li><span class="mark">·</span><span></span></li>`).join("");
+    steps.forEach((_, i) => paint(i, i < saved.i ? "done" : "todo"));
+    let { ctx, i } = saved;
+    while (i < steps.length) {
+      paint(i, "run");
+      try {
+        const r = await call("step", { step: steps[i][0], ctx });
+        ctx = r.ctx;
+        if (r.retry_in_s) { paint(i, "run", r.note); sessionStorage.setItem(KEY, JSON.stringify({ ctx, i, with_update: withUpdate })); await new Promise((res) => setTimeout(res, r.retry_in_s * 1000)); continue; }
+        paint(i, "done", r.note);
+        i++;
+        sessionStorage.setItem(KEY, JSON.stringify({ ctx, i, with_update: withUpdate }));
+        if (r.enroll) {
+          sessionStorage.removeItem(KEY); sessionStorage.removeItem(RKEY);
+          await handOver(r.enroll);
+          return;
+        }
+        if (i === steps.length && ctx.mode === "update") {
+          // The sign-in was revoked with the last step; the page is done.
+          sessionStorage.removeItem(KEY);
+          const done = $("updated");
+          done.textContent = `${r.note}. Your data, passkeys and secrets were kept, and the sign-in is revoked.`;
+          if (ctx.host) { $("open-courier").href = `https://${ctx.host}/app/`; $("open-row").classList.remove("hidden"); }
+          done.classList.remove("hidden"); $("check").classList.add("hidden");
+          return;
+        }
+      } catch (e) {
+        paint(i, "fail");
+        show("run-err", e.message);
+        // A context the installer can no longer read (over an hour old): start over from the checks, which find the
+        // unfinished install and complete it.
+        if (e.code === "other_install" && i === 0) {
+          // Ownsend is already here under another name: the checks find it and offer to complete or update it.
+          sessionStorage.removeItem(KEY); started = null; $("run").classList.add("hidden");
+          for (const el of $("addr").querySelectorAll("input, select")) el.disabled = false;
+          await check(ctx.account_id); show("check-err", e.message); return;
+        }
+        if (e.code === "worker_in_use" && i === 0 && !ctx.mode && !pf?.worker_fixed) {
+          // The name is taken: choose another. Nothing was made under it.
+          sessionStorage.removeItem(KEY); started = null; $("run").classList.add("hidden");
+          for (const el of $("addr").querySelectorAll("input, select")) el.disabled = false;
+          addrNote(); show("check-err", e.message); $("wname").focus(); return;
+        }
+        if (e.code === "context_lost" || e.code === "enroll_expired") { sessionStorage.removeItem(KEY); show("check-err", e.message); $("run").classList.add("hidden"); $("go").disabled = false; return; }
+        if (e.status === 401) { show("signin-err", e.message); $("signin").classList.remove("hidden"); } // on top now: it carries the message
+        else $("retry-row").classList.remove("hidden");
+        return;
+      }
+    }
+  }
+  // Before handing over, this browser must reach the address: a custom domain made a minute ago can still be "not found"
+  // in this computer's DNS cache (up to 30 minutes) though Cloudflare serves it. Probe it (an opaque answer is enough;
+  // a DNS or TLS failure rejects), retry for a minute, then offer workers.dev: the ticket works on either address.
+  const post = (url, ticket) => { $("handoff").action = url; $("handoff-t").value = ticket; $("handoff").submit(); };
+  async function reachable(url, ms) {
+    const origin = new URL(url).origin;
+    try { await fetch(`${origin}/app/auth/state`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(Math.max(1, Math.min(8000, ms))) }); return true; } catch { return false; }
+  }
+  async function handOver(enroll) {
+    const host = new URL(enroll.url).host;
+    const deadline = Date.now() + 60_000;
+    $("reach").classList.add("hidden");
+    for (;;) {
+      const left = deadline - Date.now();
+      if (left > 0 && (await reachable(enroll.url, left))) break;
+      if (Date.now() >= deadline) {
+        $("reach-msg").textContent = `Your browser cannot reach ${host} yet. Cloudflare serves it, but this computer still remembers it as missing (its DNS cache keeps that up to 30 minutes).`;
+        $("reach-dev").classList.toggle("hidden", !enroll.fallback_url);
+        $("reach-note").textContent = enroll.fallback_url
+          ? `Best: wait a few minutes (or clear this computer's DNS cache) and try again, so your passkey is made for ${host}. Continuing on workers.dev makes it for ${new URL(enroll.fallback_url).host} instead, and signing in at ${host} would then need a second passkey made there. The link lasts 10 minutes; if it runs out, open the installer again for a fresh one.`
+          : "The link lasts 10 minutes; try again in a minute.";
+        $("reach").classList.remove("hidden"); $("updated").classList.add("hidden");
+        $("reach-retry").onclick = () => handOver(enroll);
+        $("reach-dev").onclick = () => post(enroll.fallback_url, enroll.ticket);
+        return;
+      }
+      $("updated").textContent = `Waiting for your browser to reach ${host}…`; $("updated").classList.remove("hidden");
+      await new Promise((res) => setTimeout(res, Math.max(0, Math.min(3000, deadline - Date.now()))));
+    }
+    post(enroll.url, enroll.ticket);
+  }
+  if (sessionStorage.getItem(UKEY) && !sessionStorage.getItem(RKEY)) {
+    document.getElementById("title").textContent = "Update Ownsend on your Cloudflare account";
+    document.title = "Update Ownsend · Sign in with Cloudflare";
+    document.getElementById("subtitle").textContent = "Sign in with Cloudflare once, and the installer brings Ownsend to the latest release, keeping your data.";
+    document.getElementById("signin-lead").innerHTML = "On Cloudflare's screen, pick the account that runs your Ownsend and switch on <b>Account API Tokens Write</b> under Sensitive scopes (it starts off), as for the install.";
+  }
+  // Back from Cloudflare's screen can restore this page from the back-forward cache mid-redirect, spinner up and no
+  // sign-in button: load it afresh instead.
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  check(sessionStorage.getItem(UKEY) || undefined);
+</script>
+</body>
+</html>

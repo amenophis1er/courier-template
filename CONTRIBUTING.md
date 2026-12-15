@@ -36,6 +36,8 @@ To see the dashboard with data and without a Cloudflare account:
 scripts/demo.sh                  # http://127.0.0.1:8797/app/ , made-up data, nothing leaves your machine
 ```
 
+The installer at install.ownsend.dev lives in `installer/`, with its own [notes](installer/README.md).
+
 ## Before you open a pull request
 
 ```sh

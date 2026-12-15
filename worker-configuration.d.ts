@@ -7,7 +7,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	JOBS: Queue;
 	ASSETS: Fetcher;
-	COURIER_VERSION: "0.1.38";
+	COURIER_VERSION: "0.1.39";
 	WORKER_NAME: "courier";
 	D1_DATABASE_NAME: "courier";
 }

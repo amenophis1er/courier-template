@@ -2,7 +2,8 @@
 #   1. check      the tag, the version in the config and the order of releases; then types and tests
 #   2. installer  the installer at install.ownsend.dev is deployed with exactly this commit's Ownsend. The job waits
 #                 for the owner's approval (the `production` environment, which only v* tags may use and which alone
-#                 holds the Cloudflare token), then checks that the live installer reports the version.
+#                 holds the Cloudflare token), then checks the live installer: it reports the version, its pages
+#                 answer and its sign-in goes to Cloudflare (scripts/check-installer.sh).
 #   3. publish    the release branch moves to the tag (the Deploy to Cloudflare button and the install guide use it),
 #                 then the GitHub release is published, last: once it exists, everything that installs has the version
 # Re-running the newest tag finishes a release that stopped half-way. An older tag is refused, so an old run can never
@@ -71,15 +72,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler deploy -c installer/wrangler.jsonc
-      - name: The live installer reports this version
-        run: |
-          set -euo pipefail
-          for _ in $(seq 1 12); do
-            got="$(curl -fsS -m 10 https://install.ownsend.dev/install/version | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version"))' 2>/dev/null || true)"
-            [ "$got" = "$V" ] && { echo "install.ownsend.dev installs Ownsend $V"; exit 0; }
-            sleep 5
-          done
-          echo "::error::install.ownsend.dev says ${got:-nothing}, expected $V"; exit 1
+      - name: The live installer installs this version, and its sign-in works
+        # Before anything is published: a deploy can leave the version right and sign-in broken.
+        run: scripts/check-installer.sh "$V"
   publish:
     needs: [check, installer]
     runs-on: ubuntu-latest

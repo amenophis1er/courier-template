@@ -28,6 +28,10 @@ Worker and its files from the tagged commit (`scripts/build-installer-bundle.py`
 only then publishes the release. Each run is public, so the commit behind the live installer can be checked;
 `https://install.ownsend.dev/install/version` says which version it carries.
 
+`scripts/check-installer.sh` checks the live installer and changes nothing: the version it reports, its pages, and
+that sign-in goes to Cloudflare with this installer's client id and callback. The release runs it after the deploy and
+stops before publishing if it fails.
+
 ## Run it
 
 ```sh

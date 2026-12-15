@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<!-- site-chrome:none: like the installer, the sign-in page stands alone. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sign in to Ownsend with Cloudflare</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<style>
+  /* Standalone: no site header or footer, one centred column, a line of links at the bottom. */
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 56px 20px; }
+  .home { display: inline-flex; gap: 10px; align-items: center; color: var(--text); font: 700 22px var(--serif); text-decoration: none; }
+  .home:hover { color: var(--accent); }
+  .home svg { width: 28px; height: 28px; }
+  main.inst { width: 100%; max-width: 560px; text-align: center; }
+  main.inst h1 { margin: 26px 0 12px; font-size: clamp(30px, 6vw, 42px); }
+  main.inst > .meta { max-width: 32em; margin: 0 auto; font-size: 15px; }
+  .card { text-align: left; background: var(--surface); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 8px 8px 0 var(--ink); padding: 24px 26px; margin: 32px 8px 0 0; }
+  .card h2 { margin: 0 0 8px; font-size: 20px; }
+  .sig { margin-top: 40px; text-align: center; }
+  .sig .fine { margin: 0; font-size: 13px; color: var(--meta); }
+  .sig .fine a { color: inherit; }
+  .meta { color: var(--meta); font-size: 14px; }
+  .hidden { display: none !important; }
+  ul.checks, ol.steps { list-style: none; padding: 0; margin: 12px 0 0; }
+  ul.checks li, ol.steps li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  ul.checks li:first-child, ol.steps li:first-child { border-top: 0; }
+  .mark { font-weight: 700; }
+  .good { color: var(--good); } .warn { color: var(--warn-fg); } .bad { color: #C0392B; }
+  .err { color: #C0392B; font-size: 14px; margin-top: 12px; }
+  .addr { margin: 14px 0 0; border-top: 1px solid var(--border); padding-top: 12px; }
+  .addr .lab { margin: 0 0 6px; font-weight: 700; font-size: 14px; }
+  .addr label.opt { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; cursor: pointer; }
+  .addr .host { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin: 6px 0 0 24px; }
+  .addr .host input { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); width: 9em; }
+  .addr .host select { max-width: 100%; }
+  .addr .note { margin: 8px 0 0 24px; }
+  .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+  button.btn { cursor: pointer; }
+  button.btn:disabled { opacity: 0.55; cursor: default; }
+  .note { color: var(--meta); font-size: 13px; }
+  .actions + .note { margin: 12px 0 0; }
+  /* Loading: the first check reads the account's Workers, databases and domains (a few seconds). */
+  .pending { visibility: hidden; }
+  .loading { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+  .spin { width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+  #check.busy { pointer-events: none; }
+  #check.busy > :not(#rechecking):not(h2) { opacity: .5; transition: opacity .15s; }
+  #rechecking { margin: 12px 0 0; font-weight: 600; color: var(--ink); }
+</style>
+</head>
+<body>
+<a class="home" href="https://ownsend.dev/"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Ownsend</a>
+<main class="inst" id="main">
+  <h1>Sign in to Ownsend</h1>
+  <p class="meta" id="subtitle">Prove with Cloudflare that you control your Ownsend, and go back to it signed in.</p>
+
+  <section class="card hidden" id="start">
+    <h2>Sign in with Cloudflare</h2>
+    <p class="meta">For <span class="mono" id="host"></span>. On Cloudflare's screen, pick the account that runs it and authorize three permissions: your user details, the account's settings (read), and Workers Editor.</p>
+    <div class="actions"><a class="btn btn-primary" href="/install/login?then=signin">Sign in with Cloudflare</a></div>
+    <p class="note">Workers Editor lets this page put a one-time secret on your Ownsend, which is how Ownsend knows it is you. The secret is removed and your Cloudflare sign-in revoked as soon as Ownsend answers. Nothing is updated or changed.</p>
+  </section>
+
+  <section class="card hidden" id="work" role="status" aria-live="polite">
+    <p class="loading"><span class="spin" aria-hidden="true"></span><span id="work-msg">Finding your Ownsend…</span></p>
+    <p class="note" style="margin: 8px 0 0">This takes a few seconds: Cloudflare passes the one-time secret to your Ownsend.</p>
+  </section>
+
+  <section class="card hidden" id="fail">
+    <h2>Could not sign you in</h2>
+    <p class="err" id="fail-msg" role="alert" style="margin-top: 0"></p>
+    <div class="actions"><a class="btn btn-primary" id="fail-link" href="/install/">Open the installer</a><a class="btn" id="again" href="/install/login?then=signin">Sign in again</a></div>
+  </section>
+
+  <section class="card hidden" id="nohost">
+    <h2>Start from your Ownsend</h2>
+    <p class="meta">Open your Ownsend's sign-in page and choose <b>Sign in with Cloudflare</b>: it brings you here knowing which Ownsend to sign in to.</p>
+  </section>
+
+  <form id="handoff" method="post" class="hidden"><input type="hidden" name="t" id="handoff-t"></form>
+  <footer class="sig">
+    <p class="fine"><a href="https://ownsend.dev/">ownsend.dev</a> · <a href="https://ownsend.dev/privacy/">Privacy</a> · <a href="https://ownsend.dev/terms/">Terms</a></p>
+  </footer>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => { for (const s of ["start", "work", "fail", "nohost"]) $(s).classList.toggle("hidden", s !== id); };
+  // Ownsend's sign-in page links here as #host=<its address>; kept for the round trip through Cloudflare.
+  const HKEY = "courier-signin-host";
+  { const h = new URLSearchParams(location.hash.slice(1)).get("host"); if (h) { sessionStorage.setItem(HKEY, h.toLowerCase()); history.replaceState(null, "", location.pathname + location.search); } }
+  const host = sessionStorage.getItem(HKEY);
+  const q = new URLSearchParams(location.search);
+  if (q.has("error") || q.has("signed-in")) history.replaceState(null, "", location.pathname);
+  function failed(message, link) {
+    $("fail-msg").textContent = message;
+    $("fail-link").classList.toggle("hidden", !link);
+    if (link) $("fail-link").href = link;
+    show("fail");
+  }
+  async function run() {
+    show("work");
+    let state;
+    for (;;) {
+      let r, j;
+      try {
+        r = await fetch("/install/api/signin", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ host, state }) });
+        j = await r.json().catch(() => null);
+      } catch { return failed("Could not reach ownsend.dev. Check the connection and sign in again."); }
+      if (!r.ok) return failed(j?.error?.message ?? `The sign-in failed (HTTP ${r.status}).`, j?.error?.link);
+      if (j.enroll) {
+        sessionStorage.removeItem(HKEY);
+        $("work-msg").textContent = `Signed in. Going back to ${host}…`;
+        $("handoff").action = j.enroll.url; $("handoff-t").value = j.enroll.ticket; $("handoff").submit();
+        return;
+      }
+      state = j.state;
+      $("work-msg").textContent = j.note ?? "Waiting for your Ownsend…";
+      await new Promise((res) => setTimeout(res, (j.retry_in_s ?? 5) * 1000));
+    }
+  }
+  if (!host) show("nohost");
+  else {
+    $("host").textContent = host;
+    $("subtitle").textContent = `Prove with Cloudflare that you control the Ownsend at ${host}, and go back to it signed in.`;
+    if (q.has("error")) failed(q.get("error"));
+    else if (q.has("signed-in")) run();
+    else show("start");
+  }
+</script>
+</body>
+</html>

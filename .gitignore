@@ -4,14 +4,10 @@ node_modules/
 .secrets/
 .DS_Store
 __pycache__/
-site/public/install/bundle/
-site/public/version.json
 
 # SDK contract test copies (scripts/sdk-contract.sh)
 test/sdk-contract-sdk.ts
 test/sdk-contract.test.ts
 
-# The docs (site/docs) build into the site at deploy (scripts/deploy-site.sh)
-site/public/docs/
-site/public/llms.txt
-site/public/llms-full.txt
+# What the installer uploads: built by scripts/build-installer-bundle.py
+installer/public/install/bundle/

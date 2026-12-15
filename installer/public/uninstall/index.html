@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<!-- site-chrome:none: the uninstaller stands alone, like the installer. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Uninstall Ownsend · Sign in with Cloudflare</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<style>
+  /* Standalone: no site header or footer, one centred column, a line of links at the bottom. */
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 56px 20px; }
+  .home { display: inline-flex; gap: 10px; align-items: center; color: var(--text); font: 700 22px var(--serif); text-decoration: none; }
+  .home:hover { color: var(--accent); }
+  .home svg { width: 28px; height: 28px; }
+  main.inst { width: 100%; max-width: 560px; text-align: center; }
+  main.inst h1 { margin: 26px 0 12px; font-size: clamp(30px, 6vw, 42px); }
+  main.inst > .meta { max-width: 32em; margin: 0 auto; font-size: 15px; }
+  .card { text-align: left; background: var(--surface); border: 2px solid var(--ink); border-radius: 10px; box-shadow: 8px 8px 0 var(--ink); padding: 24px 26px; margin: 32px 8px 0 0; }
+  .card h2 { margin: 0 0 8px; font-size: 20px; }
+  .sig { margin-top: 40px; text-align: center; }
+  .sig .fine { margin: 0; font-size: 13px; color: var(--meta); }
+  .sig .fine a { color: inherit; }
+  .meta { color: var(--meta); font-size: 14px; }
+  .hidden { display: none !important; }
+  .loading { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+  .spin { width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+  /* The steps as a pile of paper: the card in use is straight on top; finished steps lie under it, tilted, their titles
+     showing. layout() in the script below decides which is which from what the page shows; the flow itself is unchanged. */
+  .pile { display: grid; margin: 32px 8px 0 0; transition: margin-top .5s var(--pile-ease); --pile-ease: cubic-bezier(.2, .8, .2, 1); }
+  .pile > .card { grid-area: 1 / 1; align-self: start; margin: 0; transform-origin: 50% 100%;
+    transition: transform .55s var(--pile-ease), box-shadow .55s var(--pile-ease), opacity .4s var(--pile-ease); }
+  .pile > .card.top { position: relative; z-index: 10; animation: pile-in .5s var(--pile-ease); }
+  .pile > .card:not(.top):not(.under) { display: none !important; }
+  .pile > .card.under { display: block !important; overflow: hidden; padding-top: 7px; box-shadow: 3px 3px 0 var(--ink); pointer-events: none; user-select: none; }
+  .pile > .card.under > :not(h2) { display: none !important; }
+  .pile > .card.under h2 { font-size: 16px; color: var(--text-2); }
+  .pile > .card.under h2::after { content: " ✓"; color: var(--good); font: 700 15px var(--font); }
+  @keyframes pile-in { from { opacity: 0; transform: translateY(26px) rotate(1.5deg) scale(.98); } }
+  @media (prefers-reduced-motion: reduce) { .pile, .pile > .card { transition: opacity .2s; } .pile > .card.top { animation: none; } }
+  ul.checks, ol.steps { list-style: none; padding: 0; margin: 12px 0 0; }
+  ul.checks li, ol.steps li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  ul.checks li:first-child, ol.steps li:first-child { border-top: 0; }
+  .mark { font-weight: 700; }
+  .good { color: var(--good); } .warn { color: var(--warn-fg); } .bad { color: #C0392B; }
+  .err { color: #C0392B; font-size: 14px; margin-top: 12px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+  button.btn { cursor: pointer; }
+  button.btn:disabled { opacity: 0.55; cursor: default; }
+  .note { color: var(--meta); font-size: 13px; }
+  .actions + .note { margin: 12px 0 0; }
+  input.confirm { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); width: 160px; }
+  ul.list { margin: 8px 0 0; padding-left: 20px; font-size: 14px; } ul.list li { margin: 4px 0; }
+  .btn-danger { background: #C0392B; border-color: #C0392B; color: #fff; }
+  .btn-danger:not(:disabled):hover { background: #a02f23; border-color: #a02f23; color: #fff; }
+</style>
+</head>
+<body>
+<a class="home" href="https://ownsend.dev/"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M4 9l12 9 12-9"/></svg>Ownsend</a>
+<main class="inst" id="main">
+  <h1>Uninstall Ownsend from your Cloudflare account</h1>
+  <p class="meta">Sign in to see exactly what is removed. Nothing is deleted until you confirm.</p>
+
+  <div class="pile" id="pile">
+  <section class="card" id="loading" role="status" aria-live="polite">
+    <h2 id="loading-title">1. Sign in with Cloudflare</h2>
+    <p class="loading"><span class="spin" aria-hidden="true"></span><span id="loading-msg">Checking whether you are signed in…</span></p>
+    <p class="note" id="loading-note" style="margin: 8px 0 0">Reading the account's Workers, databases, queues and tokens at Cloudflare takes a few seconds.</p>
+  </section>
+  <section class="card hidden" id="signin">
+    <h2>1. Sign in with Cloudflare</h2>
+    <p class="meta">On Cloudflare's screen, pick the account Ownsend runs on, switch on <b>Account API Tokens Write</b> under Sensitive scopes and leave <b>Access: Apps Write</b> on: they let this page delete Ownsend's token and Access application. It asks only for what removal needs: Workers and their routes, D1, KV, R2, Queues and API tokens, and none of DNS, zone settings or email. The screen is the installer's, so it reads like an install; nothing is installed.</p>
+    <div class="actions"><a class="btn btn-primary" href="/install/login?then=uninstall">Sign in with Cloudflare</a></div>
+    <p class="note">Works for any Ownsend, made by the installer or the deploy button. Your sign-in is revoked when the uninstall ends.</p>
+    <p class="err hidden" id="signin-err"></p>
+  </section>
+
+  <section class="card hidden" id="check">
+    <h2>2. What is removed</h2>
+    <p class="meta" id="who"></p>
+    <p class="hidden" id="pick"><label>Account <select id="account"></select></label></p>
+    <p class="hidden" id="pickw"><label>Ownsend Worker <select id="worker"></select></label></p>
+    <ul class="checks" id="checks"></ul>
+    <div id="lists" class="hidden">
+      <p style="margin: 14px 0 0"><b>Deleted, for good</b></p><ul class="list" id="items"></ul>
+      <div id="manual-box" class="hidden"><p style="margin: 14px 0 0"><b>Left for you to do afterwards</b></p><ul class="list" id="manual"></ul></div>
+      <p style="margin: 14px 0 0"><b>Kept</b></p><ul class="list meta" id="keeps"></ul>
+      <p class="meta" style="margin-top: 14px"><label>Type the Worker's name, <b id="wname"></b>, to confirm <input class="confirm" id="confirm" autocomplete="off" spellcheck="false"></label></p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-danger" id="go" disabled>Uninstall Ownsend</button>
+      <button class="btn btn-primary hidden" id="resume">Resume the uninstall</button>
+      <button class="btn" id="signout">Sign out</button>
+    </div>
+    <p class="err hidden" id="check-err"></p>
+  </section>
+
+  <section class="card hidden" id="run">
+    <h2>3. Removing</h2>
+    <ol class="steps" id="steps"></ol>
+    <p class="err hidden" id="run-err"></p>
+    <div class="actions hidden" id="retry-row"><button class="btn btn-primary" id="retry">Try again</button><button class="btn" id="signout2">Sign out</button><span class="note">What is already gone is skipped.</span></div>
+    <div class="hidden" id="done-manual"><p style="margin: 14px 0 0"><b>Left for you to do</b></p><ul class="list" id="manual2"></ul></div>
+    <p class="hidden" id="done-msg">Ownsend is uninstalled. Delete the passkey for it from your password manager or device if you like; it opens nothing now. <a href="https://ownsend.dev/">Back to Ownsend's site</a></p>
+  </section>
+  </div>
+  <footer class="sig">
+    <p class="fine"><a href="https://ownsend.dev/">ownsend.dev</a> · <a href="https://ownsend.dev/privacy/">Privacy</a> · <a href="https://ownsend.dev/terms/">Terms</a></p>
+  </footer>
+</main>
+<script>
+  // The pile (see .pile in the styles). Order of the steps: sign-in, then the account (or the first loading card in its
+  // place), then the run. The top card is the one shown most recently; the steps before it lie under it.
+  (() => {
+    const pile = document.getElementById("pile");
+    // Back from Cloudflare's sign-in (?signed-in) or in the middle of a run: the first check is step 2, sign-in already
+    // done underneath. Otherwise (a fresh visit) the page does not know yet, and the check is whether you are signed in.
+    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("courier-uninstall-ctx");
+    const slot = { signin: 0, loading: known ? 1 : 0, check: 1, run: 2 };
+    if (known) { document.getElementById("loading-title").textContent = "2. What is removed"; document.getElementById("loading-msg").textContent = "Finding Ownsend on your account…"; }
+    else document.getElementById("loading-note").classList.add("hidden"); // nothing is read before the sign-in is known
+    const cards = [...pile.children];
+    const TILT = [-1.6, 1.2], LIFT = 38;
+    let top = null, shownAt = new Map(), n = 0;
+    const visible = (c) => !c.classList.contains("hidden");
+    function layout() {
+      for (const c of cards) { if (!visible(c)) shownAt.delete(c); else if (!shownAt.has(c)) shownAt.set(c, ++n); }
+      const shown = cards.filter(visible);
+      const next = shown.sort((a, b) => (shownAt.get(b) ?? 0) - (shownAt.get(a) ?? 0))[0] ?? null;
+      if (!next) return;
+      const level = slot[next.id];
+      // Papers: every titled step before the top one. Not while the first check loads: the sign-in may not have happened.
+      const under = next.id === "loading" && !known ? [] : cards.filter((c) => c.id !== "loading" && slot[c.id] < level && c !== next).sort((a, b) => slot[b.id] - slot[a.id]);
+      observer.disconnect();
+      for (const c of cards) {
+        const d = under.indexOf(c);
+        c.classList.toggle("top", c === next);
+        c.classList.toggle("under", d >= 0);
+        if (d >= 0) { c.style.zIndex = String(9 - d); c.style.transform = `translateY(${-LIFT * (d + 1)}px) rotate(${TILT[slot[c.id] % 2]}deg) scale(${1 - .015 * (d + 1)})`; }
+        else { c.style.zIndex = ""; c.style.transform = ""; c.style.height = ""; }
+      }
+      if (top !== next) { next.style.animation = "none"; void next.offsetWidth; next.style.animation = ""; }
+      top = next;
+      pile.style.marginTop = `${32 + LIFT * under.length}px`;
+      fit();
+      observer.observe(pile, { attributes: true, attributeFilter: ["class"], subtree: false, childList: false });
+      for (const c of cards) observer.observe(c, { attributes: true, attributeFilter: ["class"] });
+    }
+    // The papers are as tall as the top card, so the pile is even at the sides and bottom.
+    function fit() { if (!top) return; const h = top.offsetHeight; for (const c of cards) if (c.classList.contains("under")) c.style.height = `${h}px`; }
+    const observer = new MutationObserver(layout);
+    new ResizeObserver(fit).observe(document.getElementById("main"));
+    for (const c of cards) observer.observe(c, { attributes: true, attributeFilter: ["class"] });
+    layout();
+  })();
+</script>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const STEPS = [["check", "Last check"], ["token", "Ownsend's API token"], ["worker", "Ownsend Worker"], ["access", "Access application"], ["queues", "Queues"], ["database", "Database (D1)"], ["kv", "Key-value store (KV)"], ["r2", "Storage bucket (R2)"], ["finish", "Revoke the sign-in"]];
+  const KEY = "courier-uninstall-ctx";
+  const show = (el, msg) => { $(el).textContent = msg ?? ""; $(el).classList.toggle("hidden", !msg); };
+  const esc = (t) => String(t).replace(/[<&>"]/g, "");
+
+  async function call(path, body) {
+    // Network failures and non-JSON answers (the installer down, a proxy error page) get a sentence, not a bare status.
+    const r = await fetch(`/install/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) })
+      .catch(() => { throw Object.assign(new Error("Ownsend's installer could not be reached. Check your connection, then reload the page."), { code: "network" }); });
+    const j = await r.json().catch(() => ({ error: { code: "bad_response", message: `Ownsend's installer did not answer as expected (HTTP ${r.status}). Reload the page in a minute; if it keeps happening, tell us on GitHub.` } }));
+    if (!r.ok) { const e = new Error(j.error?.message ?? `HTTP ${r.status}`); e.code = j.error?.code; e.status = r.status; e.link = j.error?.link; throw e; }
+    return j;
+  }
+
+  const q = new URLSearchParams(location.search);
+  if (q.has("error")) { $("loading").classList.add("hidden"); show("signin-err", q.get("error")); $("signin").classList.remove("hidden"); }
+  // Ownsend's Settings link names the account; remembered across the sign-in round trip.
+  if (/^[0-9a-f]{32}$/.test(q.get("account") || "")) sessionStorage.setItem("courier-uninstall-account", q.get("account"));
+  if (/^[a-z0-9][a-z0-9_-]{0,62}$/.test(q.get("worker") || "")) sessionStorage.setItem("courier-uninstall-worker", q.get("worker"));
+  if (q.toString()) history.replaceState(null, "", "/uninstall/");
+
+  let plan = null;
+  async function check(accountId, worker) {
+    try { plan = await call("uninstall-plan", { ...(accountId ? { account_id: accountId } : {}), ...(worker ? { worker } : {}) }); }
+    catch (e) {
+      $("loading").classList.add("hidden");
+      // Still signed in (a picker's re-check failed for another reason): the error goes on the check card, which stays.
+      if (e.status !== 401 && !$("check").classList.contains("hidden")) { show("check-err", e.message); return; }
+      $("signin").classList.remove("hidden"); if (e.status !== 401) show("signin-err", e.message); return;
+    }
+    $("loading").classList.add("hidden"); $("signin").classList.add("hidden"); $("check").classList.remove("hidden"); show("check-err", "");
+    $("who").textContent = `Signed in as ${plan.email || "(no email shared)"}`;
+    if (plan.accounts.length > 1) {
+      $("pick").classList.remove("hidden");
+      $("account").innerHTML = `<option value="">Choose…</option>` + plan.accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+      if (plan.account) $("account").value = plan.account.id;
+    }
+    $("pickw").classList.toggle("hidden", plan.candidates.length < 2 && !(plan.worker && !plan.candidates.includes(plan.worker)));
+    $("worker").innerHTML = `<option value="">Choose…</option>` + [...new Set([...plan.candidates, ...(plan.worker ? [plan.worker] : [])])].map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("");
+    if (plan.worker) $("worker").value = plan.worker;
+    $("wname").textContent = plan.worker ?? "";
+    $("checks").innerHTML = "";
+    const row = (cls, m, text, link) => {
+      const el = document.createElement("li");
+      el.innerHTML = `<span class="mark ${cls}">${m}</span><span></span>`;
+      el.lastChild.textContent = text + " ";
+      if (link) { const a = document.createElement("a"); a.href = link; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open"; el.lastChild.append(a); }
+      $("checks").append(el);
+    };
+    if (plan.account) row("good", "✓", `Account: ${plan.account.name}${plan.worker ? ` · Worker ${plan.worker}` : ""}${plan.host ? ` at ${plan.host}` : ""}${plan.mode ? ` · ${plan.mode === "installer" ? "made by the installer" : "made with the deploy button"}` : ""}`);
+    else row("warn", "!", "Choose the account Ownsend runs on.");
+    for (const p of plan.problems) row(p.blocking ? "bad" : "warn", p.blocking ? "✕" : "!", p.message, p.link);
+    if (plan.leftovers?.length) { const ul = document.createElement("ul"); ul.className = "list"; for (const t of plan.leftovers) { const li = document.createElement("li"); li.textContent = t; ul.append(li); } $("checks").append(ul); }
+    const blocked = !plan.sealed || plan.problems.some((p) => p.blocking);
+    $("lists").classList.toggle("hidden", blocked);
+    $("items").innerHTML = ""; $("keeps").innerHTML = "";
+    for (const t of plan.items) { const li = document.createElement("li"); li.textContent = t; $("items").append(li); }
+    for (const t of plan.keeps) { const li = document.createElement("li"); li.textContent = t; $("keeps").append(li); }
+    fill("manual", plan.manual); $("manual-box").classList.toggle("hidden", !plan.manual.length);
+    const sync = () => { $("go").disabled = blocked || !plan.worker || $("confirm").value.trim() !== plan.worker; };
+    $("confirm").oninput = sync; sync();
+    // An interrupted run (its sealed plan, under an hour old) is resumed on request, never on its own; the server re-checks
+    // the domains and the queues before every deleting step.
+    const saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
+    $("resume").classList.toggle("hidden", !(saved && saved.account_id === plan.account?.id && saved.worker === plan.worker && saved.i > 0));
+  }
+  const fill = (id, list) => { $(id).innerHTML = ""; for (const t of list ?? []) { const li = document.createElement("li"); li.textContent = t; $(id).append(li); } };
+  $("account").addEventListener("change", () => $("account").value && check($("account").value));
+  $("worker").addEventListener("change", () => { const v = $("worker").value; if (!v) return; sessionStorage.setItem("courier-uninstall-worker", v); check(plan?.account?.id, v); });
+  const signOut = async () => { await call("signout").catch(() => {}); sessionStorage.removeItem(KEY); sessionStorage.removeItem("courier-uninstall-account"); sessionStorage.removeItem("courier-uninstall-worker"); location.replace("/uninstall/"); };
+  $("signout").addEventListener("click", signOut);
+  $("signout2").addEventListener("click", signOut); // the check card's Sign out lies under the paper once a run starts
+  $("go").addEventListener("click", () => run({ account_id: plan.account.id, worker: plan.worker, sealed: plan.sealed, manual: plan.manual, i: 0 }));
+  $("resume").addEventListener("click", () => { const s = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (s) run(s); });
+  $("retry").addEventListener("click", () => { const s = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (s) run(s); else location.reload(); });
+
+  function paint(i, state, note) {
+    const li = $("steps").children[i];
+    li.firstChild.className = `mark ${state === "done" ? "good" : state === "fail" ? "bad" : ""}`;
+    li.firstChild.textContent = state === "done" ? "✓" : state === "fail" ? "✕" : state === "run" ? "…" : "·";
+    li.lastChild.textContent = STEPS[i][1] + (note ? ` · ${note}` : "");
+  }
+
+  async function run(saved) {
+    sessionStorage.setItem(KEY, JSON.stringify(saved)); // saved before the first request, so Try again always has it
+    $("go").disabled = true; $("confirm").disabled = true; $("resume").classList.add("hidden"); $("run").classList.remove("hidden"); show("run-err", ""); $("retry-row").classList.add("hidden");
+    $("steps").innerHTML = STEPS.map(() => `<li><span class="mark">·</span><span></span></li>`).join("");
+    STEPS.forEach((_, i) => paint(i, i < saved.i ? "done" : "todo"));
+    const { account_id } = saved; let { i, sealed } = saved;
+    while (i < STEPS.length) {
+      paint(i, "run");
+      try {
+        const r = await call("uninstall-step", { step: STEPS[i][0], account_id, sealed });
+        sealed = r.sealed ?? sealed; // the server's run state, advanced past this step
+        if (r.retry_in_s) { paint(i, "run", r.note); await new Promise((res) => setTimeout(res, r.retry_in_s * 1000)); continue; }
+        paint(i, "done", r.note);
+        i++;
+        sessionStorage.setItem(KEY, JSON.stringify({ account_id, worker: saved.worker, sealed, manual: saved.manual, i }));
+      } catch (e) {
+        paint(i, "fail");
+        show("run-err", e.message);
+        if (e.code === "plan_expired") { sessionStorage.removeItem(KEY); $("retry").textContent = "Check again"; }
+        // The sign-in card comes on top of the pile: it carries the message, as #run-err is under it now.
+        if (e.status === 401) { show("signin-err", e.message); $("signin").classList.remove("hidden"); } else $("retry-row").classList.remove("hidden");
+        return;
+      }
+    }
+    sessionStorage.removeItem(KEY); sessionStorage.removeItem("courier-uninstall-account"); sessionStorage.removeItem("courier-uninstall-worker");
+    fill("manual2", saved.manual); $("done-manual").classList.toggle("hidden", !(saved.manual ?? []).length);
+    $("check").classList.add("hidden"); $("done-msg").classList.remove("hidden");
+  }
+  check(sessionStorage.getItem("courier-uninstall-account") || undefined, sessionStorage.getItem("courier-uninstall-worker") || undefined);
+</script>
+</body>
+</html>

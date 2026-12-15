@@ -1,8 +1,14 @@
 # A release, from a vX.Y.Z tag on a commit of main whose wrangler.jsonc already says X.Y.Z:
-#   1. check     the tag, the version in the config and the order of releases; then types and tests
-#   2. publish   the release branch moves to the tag (the Deploy to Cloudflare button and the install guide use it),
-#                then the GitHub release is published, last: once it exists, everything that installs has the version
-# Re-running the newest tag finishes a release that stopped half-way. An older tag is refused.
+#   1. check      the tag, the version in the config and the order of releases; then types and tests
+#   2. installer  the installer at install.ownsend.dev is deployed with exactly this commit's Ownsend. The job waits
+#                 for the owner's approval (the `production` environment, which only v* tags may use and which alone
+#                 holds the Cloudflare token), then checks that the live installer reports the version.
+#   3. publish    the release branch moves to the tag (the Deploy to Cloudflare button and the install guide use it),
+#                 then the GitHub release is published, last: once it exists, everything that installs has the version
+# Re-running the newest tag finishes a release that stopped half-way. An older tag is refused, so an old run can never
+# put an older Ownsend back on the installer.
+# Everything that runs in the installer job (this file, the bundle script, the dependencies) can reach the installer,
+# and through it the access people grant it: a change to any of them is reviewed as such.
 name: release
 on:
   push:
@@ -40,8 +46,42 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-  publish:
+  installer:
     needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      V: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: The Ownsend the installer installs, built from this commit
+        run: |
+          set -euo pipefail
+          python3 scripts/build-installer-bundle.py
+          got="$(python3 -c 'import json; print(json.load(open("installer/public/install/bundle/manifest.json"))["version"])')"
+          [ "$got" = "$V" ] || { echo "::error::the bundle says $got, the tag says $V"; exit 1; }
+      - name: Deploy the installer
+        # The only step that sees the token.
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy -c installer/wrangler.jsonc
+      - name: The live installer reports this version
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 12); do
+            got="$(curl -fsS -m 10 https://install.ownsend.dev/install/version | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version"))' 2>/dev/null || true)"
+            [ "$got" = "$V" ] && { echo "install.ownsend.dev installs Ownsend $V"; exit 0; }
+            sleep 5
+          done
+          echo "::error::install.ownsend.dev says ${got:-nothing}, expected $V"; exit 1
+  publish:
+    needs: [check, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

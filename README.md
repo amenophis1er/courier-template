@@ -25,6 +25,8 @@ What a fresh Cloudflare account needs:
 
 Open [install.ownsend.dev/install](https://install.ownsend.dev/install/), sign in with Cloudflare and approve. The installer creates the Worker, the database, storage and queues and Ownsend's API token on the account, then you register a passkey on your new Ownsend and the first-run wizard takes over. No GitHub, nothing to paste. [The uninstall page](https://install.ownsend.dev/uninstall/) removes it the same way.
 
+The installer's source is in [`installer/`](installer/), so you can read what you approve when you sign in; it is deployed from this repository at each release.
+
 To update later, open the installer again and sign in: it recognises the Ownsend it made and offers **Update now**, which uploads the new release and applies its migrations. When a release is out, Ownsend's own **Update Ownsend** button (in the update banner and Settings › About) opens the installer with your account already picked. Data, passkeys, secrets and Ownsend's token are kept.
 
 Ownsend tells you when a release is out: once a day it fetches `https://ownsend.dev/version.json`, a public file holding the latest version number, and shows a banner and a line in Settings › System › About. Nothing about your Ownsend is sent. Turn it off there, and within a minute Ownsend makes no request outside Cloudflare for it.
@@ -129,6 +131,8 @@ npm run check
 `wrangler types` regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`.
 
 `scripts/demo.sh` serves the dashboard with made-up data on your machine, with no Cloudflare account: the quickest way to see a change to a screen.
+
+The installer at install.ownsend.dev is a separate Worker, in [`installer/`](installer/README.md). Its types and tests run with the rest.
 
 Changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

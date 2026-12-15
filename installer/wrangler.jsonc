@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // The installer at install.ownsend.dev: it signs a visitor in with Cloudflare and installs, updates or removes the
+  // Ownsend of their account, with the release this repository is at. Deployed by the release workflow only
+  // (.github/workflows/release.yml), which first writes public/install/bundle/ (scripts/build-installer-bundle.py).
+  // Not part of an Ownsend: nothing here runs in an owner's account.
+  // Secret: INSTALLER_KEY (base64, 32 bytes), which seals the visitor's grant into their own browser's cookie.
+  "name": "ownsend-installer",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "vars": {
+    // The installer's OAuth client at Cloudflare. Its redirect URI is PUBLIC_ORIGIN/install/callback.
+    "OAUTH_CLIENT_ID": "29f89cfb03dcc3991af38a924f19e605",
+    "PUBLIC_ORIGIN": "https://install.ownsend.dev",
+    "SITE_ORIGIN": "https://ownsend.dev"
+  },
+  "routes": [{ "pattern": "install.ownsend.dev", "custom_domain": true }]
+}

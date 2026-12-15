@@ -109,7 +109,8 @@ async function stepToken(setup, ctx) {
     try {
       const { data } = await post("/api/setup/token", payload);
       const perms = data.token?.permissions ?? [];
-      if (perms.every((p) => p.ok)) { ctx.navigate("/setup/3"); return; }
+      // A line "not confirmed yet" on a token this new is asked again by Ownsend: nothing for the owner to weigh here.
+      if (perms.every((p) => p.ok || p.pending)) { ctx.navigate("/setup/3"); return; }
       // Saved, with warnings: the owner sees what failed and what it costs before going on.
       mount(results, permissionList(perms, html`<a class="btn btn-primary" href="/app/setup/3">Continue</a>`));
       results.classList.remove("hidden"); busy(next, false, "Test and continue");
@@ -129,7 +130,7 @@ async function stepToken(setup, ctx) {
 }
 
 function permissionList(perms, action) {
-  const rows = perms.map((p) => html`<div class="perm"><span>${p.name}</span><span class="row"><span class="glyph ${p.ok ? "g-good" : "g-warning"}">${icon(p.ok ? "good" : "warning")}</span><span class="meta">${p.ok ? "passed" : `failed: ${p.effect ?? p.detail ?? "some features are unavailable"}`}</span></span></div>`);
+  const rows = perms.map((p) => html`<div class="perm"><span>${p.name}</span><span class="row"><span class="glyph ${p.ok ? "g-good" : p.pending ? "g-waiting" : "g-warning"}">${icon(p.ok ? "good" : p.pending ? "waiting" : "warning")}</span><span class="meta">${p.ok ? "passed" : p.pending ? "not confirmed yet on this new token; Ownsend asks again within 15 minutes" : `failed: ${p.effect ?? p.detail ?? "some features are unavailable"}`}</span></span></div>`);
   return html`<div class="stack"><span class="lbl">Token saved. Permissions</span><div class="col" style="gap: 0">${rows}</div>${action}</div>`;
 }
 

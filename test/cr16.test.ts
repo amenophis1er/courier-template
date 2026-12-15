@@ -138,7 +138,7 @@ describe("POST /app/api/setup/token", () => {
     expect(rec.account_id).toBe("acct1"); expect(rec.ciphertext).toBeTruthy(); expect(JSON.stringify(rec)).not.toContain(TOKEN);
     const st = await settings();
     expect(st.token_fingerprint).toBe(r.body.token.fingerprint);
-    expect(JSON.parse(st.token_permissions_json)).toEqual({ fingerprint: r.body.token.fingerprint, checks: expect.any(Array) });
+    expect(JSON.parse(st.token_permissions_json)).toEqual({ fingerprint: r.body.token.fingerprint, checks: expect.any(Array), token_set_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) }); // when the token was connected: a failed D1 line is asked again for an hour
     expect(JSON.parse(st.token_permissions_json).checks).toHaveLength(10);
     expect(await audits("token.set")).toBe(1);
     const s = await setup();

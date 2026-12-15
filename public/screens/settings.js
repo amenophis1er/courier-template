@@ -486,8 +486,10 @@ function tokenBody(t) {
   const perms = html`<div class="col" style="gap: 0"></div>`;
   if (!t.permissions) perms.append(html`<span class="meta">Not tested on this token yet. Re-test runs the permission checks.</span>`);
   for (const p of t.permissions ?? []) {
-    const why = p.ok ? "passed" : `failed: ${p.effect ?? (p.required ? "required; adding domains and sending will fail" : "some features are unavailable")}`;
-    perms.append(html`<div class="perm"><span title="${p.detail ?? ""}">${p.name}${p.required ? "" : html`<span class="meta"> · optional</span>`}</span><span class="row">${toneGlyph(p.ok ? "good" : "warning")}<span class="${p.ok ? "meta" : ""}" style="${p.ok ? "" : "color: var(--tone-warning-fg); font-size: 12px"}" title="${p.detail ?? ""}">${why}</span></span></div>`);
+    // pending: refused on a token connected within the hour. Cloudflare may not have accepted it there yet; Ownsend asks again by itself.
+    const quiet = p.ok || p.pending;
+    const why = p.ok ? "passed" : p.pending ? "not confirmed yet on this new token; Ownsend asks again within 15 minutes" : `failed: ${p.effect ?? (p.required ? "required; adding domains and sending will fail" : "some features are unavailable")}`;
+    perms.append(html`<div class="perm"><span title="${p.detail ?? ""}">${p.name}${p.required ? "" : html`<span class="meta"> · optional</span>`}</span><span class="row">${toneGlyph(p.ok ? "good" : p.pending ? "waiting" : "warning")}<span class="${quiet ? "meta" : ""}" style="${quiet ? "" : "color: var(--tone-warning-fg); font-size: 12px"}" title="${p.detail ?? ""}">${why}</span></span></div>`);
   }
   return html`<div class="stack">${dl([{ label: "Fingerprint", id: t.fingerprint, keep: 10 }, { label: "Account", value: html`<span class="mono" style="font-size: 12px">${t.account_id ?? "—"}</span>` }, { label: "Last tested", value: t.last_tested_at ? html`<span title="${absUtc(t.last_tested_at)}">${relTime(t.last_tested_at)}</span>` : html`<span class="meta">never</span>` }])}<div class="col" style="gap: 4px"><span class="lbl">Permissions</span>${perms}</div></div>`;
 }

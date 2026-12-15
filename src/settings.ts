@@ -6,7 +6,7 @@ import { nowIso } from "./ids";
 import { auditStatement } from "./access";
 import { invalid, str, parseAddress, type Body } from "./validate";
 import { tokenStatus, getCredentials } from "./token";
-import { connectToken, testPermissions, storedPermissions, type PermissionCheck } from "./setup";
+import { connectToken, testPermissions, storedPermissions, permissionsJson, type PermissionCheck } from "./setup";
 import { openAlert, resolveAlert, listAlerts, NOTICE_KINDS } from "./alerts";
 import { checkOutboundUrl } from "./urlpolicy";
 import { postAlertHook, hookPayload, systemAuthed, systemSender } from "./notices";
@@ -328,7 +328,7 @@ export async function testToken(env: Env, actor: { sub: string; ip: string }) {
   const failed = checks.filter((c) => c.required && !c.ok);
   const now = nowIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE settings SET token_checked_at = ?1, token_permissions_json = ?2, updated_at = ?1 WHERE id = 1").bind(now, JSON.stringify({ fingerprint: tok.fingerprint, checks })),
+    env.DB.prepare("UPDATE settings SET token_checked_at = ?1, token_permissions_json = ?2, updated_at = ?1 WHERE id = 1").bind(now, permissionsJson(tok.fingerprint, checks, tok.set_at)),
     auditStatement(env, actor.sub, "token.test", null, { failed: checks.filter((c) => !c.ok).map((c) => c.name) }, actor.ip),
   ]);
   if (failed.length) await openAlert(env, "token_failed", "token", { error: failed.map((c) => `${c.name}: ${c.detail ?? "refused"}`).join("; ").slice(0, 512) });

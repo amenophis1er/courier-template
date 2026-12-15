@@ -1,0 +1,26 @@
+# Every push to main and every pull request: types and tests. A pull request from a fork runs here with a read-only
+# token and no secrets; this workflow must never be changed to pull_request_target.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    # Not in a copy made by the Deploy to Cloudflare button, nor in a fork's own branches.
+    if: github.repository == 'ownsend-dev/ownsend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run check
+      - run: npm test

@@ -4,7 +4,7 @@ Transactional email for your own apps, on your own Cloudflare account. One Worke
 
 Single-tenant by design: you run your copy, nobody else's mail passes through it.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ownsend-dev/ownsend)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ownsend-dev/ownsend/tree/release)
 
 Site and install guide: [ownsend.dev](https://ownsend.dev).
 
@@ -49,7 +49,7 @@ No deploy button, no installer: wrangler in a terminal. About ten minutes.
 
 **1. Get the code and sign in**
 
-`git clone https://github.com/ownsend-dev/ownsend`, then from inside it:
+`git clone -b release https://github.com/ownsend-dev/ownsend` (the `release` branch is the latest release; `main` is where the next one is being made), then from inside it:
 
 ```sh
 cd ownsend
@@ -128,6 +128,10 @@ npm run check
 
 `wrangler types` regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`.
 
+`scripts/demo.sh` serves the dashboard with made-up data on your machine, with no Cloudflare account: the quickest way to see a change to a screen.
+
+Changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## MCP for agents
 
 Every app key also works as an MCP server: `POST /mcp`, stateless Streamable HTTP, with the tools `send_email`, `get_email`, `list_emails`, `reschedule_email`, `cancel_email`, `list_inbound` and `get_inbound`, scoped to that app.
@@ -142,3 +146,7 @@ The owner has a second server, `POST /mcp/owner`, that operates Ownsend itself: 
 - **A token** from Settings › Agents, shown once, sent as `Authorization: Bearer`.
 
 Connections are listed and revoked under Settings › Agents; every operate action is audited as `owner_token:<id>`. Owner tokens never open the dashboard or the app API, and app keys never open the owner server.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

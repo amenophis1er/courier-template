@@ -1,0 +1,33 @@
+{
+  // Local only: `wrangler dev` serves this for the demo dashboard (scripts/demo.sh), the one the site's screenshots come from.
+  // It is the real Worker behind worker.ts, which signs the owner in, seeds made-up data and answers for Cloudflare. Never deploy it:
+  // the ids below name nothing, and nothing in it has a sign-in.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ownsend-demo",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "../../public", "binding": "ASSETS", "run_worker_first": true },
+  "vars": {
+    "TEAM_DOMAIN": "https://acme.cloudflareaccess.com",
+    "POLICY_AUD": "demo-aud",
+    "COURIER_VERSION": "demo",
+    "WORKER_NAME": "courier",
+    "PUBLIC_HOST": "",
+    "D1_DATABASE_NAME": "courier",
+    // The test value of vitest.config.ts: it seals nothing real.
+    "ENCRYPTION_KEY": "lM9BUa2BYt/dN/L2ebI1Pxem+zXUfXm4NqdTa9TiJms="
+  },
+  "d1_databases": [{ "binding": "DB", "database_name": "courier", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../migrations" }],
+  "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
+  "r2_buckets": [{ "binding": "R2", "bucket_name": "demo" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "courier-jobs" }],
+    "consumers": [
+      { "queue": "courier-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
+      { "queue": "courier-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
+    ]
+  }
+}

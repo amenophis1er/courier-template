@@ -4,7 +4,7 @@ import { nowIso, plusMs } from "../ids";
 import type { Lease } from "./scheduled";
 import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, repairSubscription, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
 import { openAlert, resolveAlert, type AlertKind } from "../alerts";
-import { findDatabase, storedPermissions, confirmedJson, d1Detail, D1_READ, type D1Info } from "../setup";
+import { findDatabase, storedPermissions, confirmedJson, askedJson, recheckDue, providerDown, d1Detail, D1_READ, type D1Info } from "../setup";
 import { DB_ALERT_BYTES } from "../overview";
 import { syncSuppressions } from "../suppressions";
 
@@ -246,24 +246,34 @@ export async function keyGraceAlerts(env: Env, now = nowIso()): Promise<{ opened
 
 /**
  * Writes settings.db_size_bytes_last from Cloudflare's D1 metadata (the only place the size exists) and keeps the db_size
- * alert in step (opens at DB_ALERT_BYTES, resolves below). Skipped, with nothing written, unless the stored permission
- * results say the connected token has D1: Read, so a token without it never produces a 403 here.
- * The exception is a token connected within the hour whose D1 line failed (`pending`, see RECHECK_MS): Cloudflare may
- * simply not have accepted it for D1 yet, so the question is asked again. An answer makes the stored line pass; a
- * refusal is not an error, the next run asks again until the hour is over.
+ * alert in step (opens at DB_ALERT_BYTES, resolves below). With a stored test that says the token has D1: Read, every
+ * run measures. With one that says it has not, D1 is not called at every run, only asked again now and then, because
+ * the stored "failed" can be wrong:
+ *   - at every run while the token is less than an hour old (`pending`, see RECHECK_MS): Cloudflare may not have
+ *     accepted it for D1 yet;
+ *   - then about once a day (RECHECK_DAILY_MS), for a result recorded wrongly earlier, or a permission added since.
+ * An answer makes the stored line pass and the database is measured. A refusal is not an error and changes nothing but
+ * the time of the daily question; when Cloudflare is down, not even that, so the next run asks again.
+ * No stored test for the connected token: nothing is asked.
  */
 export async function measureDatabase(env: Env, now = nowIso()): Promise<{ measured: boolean; bytes: number | null; alert: "opened" | "resolved" | null }> {
   const s = await env.DB.prepare("SELECT token_permissions_json, token_fingerprint FROM settings WHERE id = 1").first<{ token_permissions_json: string | null; token_fingerprint: string | null }>();
-  const perms = storedPermissions(s?.token_permissions_json, s?.token_fingerprint ?? undefined);
+  const perms = storedPermissions(s?.token_permissions_json, s?.token_fingerprint ?? undefined, Date.parse(now));
   const d1 = perms?.find((p) => p.name === D1_READ);
-  if (!d1?.ok && !d1?.pending) return { measured: false, bytes: null, alert: null };
+  const skipped = { measured: false, bytes: null, alert: null } as const;
+  if (!d1) return skipped;
   let db: D1Info;
   if (d1.ok) db = await findDatabase(env);
   else {
-    try { db = await findDatabase(env); } catch { return { measured: false, bytes: null, alert: null }; }
-    const confirmed = confirmedJson(s?.token_permissions_json, D1_READ, d1Detail(db));
+    if (!d1.pending && !recheckDue(s?.token_permissions_json, Date.parse(now))) return skipped;
     // Only for the token the test was made on: a token connected meanwhile has its own results.
-    if (confirmed) await env.DB.prepare("UPDATE settings SET token_permissions_json = ?1, updated_at = ?2 WHERE id = 1 AND token_fingerprint = ?3").bind(confirmed, now, s?.token_fingerprint ?? null).run();
+    const store = (json: string | null) => json ? env.DB.prepare("UPDATE settings SET token_permissions_json = ?1, updated_at = ?2 WHERE id = 1 AND token_fingerprint = ?3").bind(json, now, s?.token_fingerprint ?? null).run() : null;
+    try { db = await findDatabase(env); }
+    catch (e) {
+      if (!d1.pending && !providerDown(e)) await store(askedJson(s?.token_permissions_json, now));
+      return skipped;
+    }
+    await store(confirmedJson(s?.token_permissions_json, D1_READ, d1Detail(db)));
   }
   await env.DB.prepare("UPDATE settings SET db_size_bytes_last = ?1, updated_at = ?2 WHERE id = 1").bind(db.file_size, now).run();
   const gb = `${(db.file_size / 1024 ** 3).toFixed(1)} GB`;

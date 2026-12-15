@@ -102,6 +102,13 @@ export const D1_READ = "D1: Read";
  * Cloudflare answers a missing permission with an authentication error too.
  */
 export const RECHECK_MS = 60 * 60_000;
+/**
+ * After that hour a failed D1 line is still asked again, about once a day, for as long as it is failed. The stored
+ * result can be wrong for good otherwise: an install that recorded the refusal of a new token before the hour existed,
+ * or an owner who adds D1: Read to the same token in Cloudflare's dashboard (same token, same fingerprint, so nothing
+ * tells Ownsend to test again). A token that really lacks the permission costs one refused call a day.
+ */
+export const RECHECK_DAILY_MS = 24 * 3_600_000;
 
 /** The stored result of a permission test: bound to the token by its fingerprint, with the time the token was connected. */
 export function permissionsJson(fingerprint: string | undefined, checks: PermissionCheck[], tokenSetAt: string | null | undefined): string {
@@ -118,11 +125,30 @@ export function markPending(checks: PermissionCheck[], tokenSetAt: string | null
 /** The stored test with one line now passing: what the sync writes when the D1 line answers at last. Null if there is no such stored line. */
 export function confirmedJson(json: string | null | undefined, name: string, detail: string): string | null {
   try {
-    const p = json ? (JSON.parse(json) as { checks?: PermissionCheck[] }) : null;
+    const p = json ? (JSON.parse(json) as { checks?: PermissionCheck[]; d1_asked_at?: string }) : null;
     const c = p?.checks?.find((x) => x.name === name);
     if (!p || !c) return null;
     c.ok = true; c.detail = detail;
+    delete p.d1_asked_at;
     return JSON.stringify(p);
+  } catch { return null; }
+}
+
+/** Whether the daily question about a failed D1 line is due: never asked on this stored test, or asked RECHECK_DAILY_MS ago or more. */
+export function recheckDue(json: string | null | undefined, now = Date.now()): boolean {
+  try {
+    const at = json ? (JSON.parse(json) as { d1_asked_at?: string }).d1_asked_at : undefined;
+    const t = at ? Date.parse(at) : NaN;
+    return !Number.isFinite(t) || now - t >= RECHECK_DAILY_MS;
+  } catch { return false; }
+}
+
+/** The stored test with the time its failed D1 line was last asked again (`d1_asked_at`). A new test of the token starts without it. */
+export function askedJson(json: string | null | undefined, at: string): string | null {
+  try {
+    const p = json ? (JSON.parse(json) as Record<string, unknown>) : null;
+    if (!p || !Array.isArray(p.checks)) return null;
+    return JSON.stringify({ ...p, d1_asked_at: at });
   } catch { return null; }
 }
 
@@ -250,7 +276,8 @@ interface Account { id: string; name: string }
 interface Zone { id: string; name: string }
 
 /** Cloudflare could not answer for the token: a 5xx, a 429 or no usable response. The token is not judged on that. */
-const providerDown = (e: unknown) => e instanceof CfTransportError || (e instanceof CfError && (e.status >= 500 || e.status === 429));
+/** Cloudflare did not answer, or answered that it cannot right now: nothing can be judged from it. */
+export const providerDown = (e: unknown) => e instanceof CfTransportError || (e instanceof CfError && (e.status >= 500 || e.status === 429));
 const unavailable = (e: unknown) => new HttpError(502, "provider_error", `Cloudflare did not answer properly, nothing was judged: ${describe(e)}`.slice(0, 1024));
 
 /**

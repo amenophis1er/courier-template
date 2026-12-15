@@ -1,0 +1,24 @@
+# Weekly: run the Resend compatibility tests (test/cr48-resend-sdk.test.ts) against the newest Resend Node SDK, not the
+# pinned one. A failure means Resend's SDK changed in a way Ownsend no longer matches: GitHub notifies on the failed run.
+# The pinned version (package.json) is what releases test; bump it once a run here is green on the new version.
+name: resend-sdk-drift
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  latest:
+    if: github.repository == 'ownsend-dev/ownsend'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Newest Resend SDK
+        # Not `npm ls`: it fails on the pinned version's mismatch before the tests run.
+        run: npm install --no-save resend@latest && node -p "'resend ' + JSON.parse(require('fs').readFileSync('node_modules/resend/package.json', 'utf8')).version"
+      - run: npx vitest run test/cr48-resend-sdk.test.ts

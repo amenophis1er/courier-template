@@ -8,7 +8,7 @@ ENCRYPTION_KEY=
 
 # Two more secrets exist but are not asked for here, because their values only exist once the Cloudflare Access
 # application protecting the dashboard has been created: TEAM_DOMAIN (https://<team>.cloudflareaccess.com) and
-# POLICY_AUD (that application's audience tag). Courier's first page explains where to add them. For `wrangler dev`,
+# POLICY_AUD (that application's audience tag). Ownsend's first page explains where to add them. For `wrangler dev`,
 # add both lines to .dev.vars.
 #
 # Without Access, the dashboard can be protected by a passkey instead. The first page then shows a claim code; set

@@ -36,7 +36,7 @@
   "cloudflare": {
     "bindings": {
       "DB": {
-        "description": "Courier's database: apps, keys, the send log, rules, suppressions."
+        "description": "Ownsend's database: apps, keys, the send log, rules, suppressions."
       },
       "KV": {
         "description": "Small caches and the encrypted Cloudflare API token."
@@ -57,7 +57,7 @@
         "description": "Must match the Worker's name above: inbound mail is routed to the Worker by this name. Change it only if you rename the Worker."
       },
       "PUBLIC_HOST": {
-        "description": "Leave empty: Courier remembers the address the dashboard is opened on and uses it in webhook links. Set it only to pin one hostname."
+        "description": "Leave empty: Ownsend remembers the address the dashboard is opened on and uses it in webhook links. Set it only to pin one hostname."
       }
     }
   }

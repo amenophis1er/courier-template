@@ -88,7 +88,43 @@ export interface SetupState {
 const EMPTY: SetupState = { claimed_at: null, domain: null, tests: {}, current: null, claim: null, lock_until: null, app: null, app_key_id: null, app_skipped_at: null, completed_at: null };
 const hashFor = async (domainId: string, address: string) => (await sha256Hex(`${domainId}|${address}`)).slice(0, 24);
 
-export interface PermissionCheck { name: string; ok: boolean; required: boolean; detail: string | null; effect?: string }
+/** `pending`: failed, but on a token too new for the failure to mean anything yet (see RECHECK_MS). Never stored. */
+export interface PermissionCheck { name: string; ok: boolean; required: boolean; detail: string | null; effect?: string; pending?: boolean }
+
+/** The line of the permission test that the scheduled sync asks again (measureDatabase). */
+export const D1_READ = "D1: Read";
+/**
+ * Cloudflare does not accept a new token everywhere at once: D1's API has refused, with an authentication error, a token
+ * made seconds earlier that every other product already took, and accepted it a few minutes later. The installer makes
+ * the token and hands it over at once, so a fresh install met exactly that. For an hour after a token is connected, a
+ * failed D1 line is therefore "not confirmed yet", not "missing": the sync asks again every 15 minutes, and the Overview
+ * does not warn. After the hour the line is what it says. The error's status is not used to tell the two apart:
+ * Cloudflare answers a missing permission with an authentication error too.
+ */
+export const RECHECK_MS = 60 * 60_000;
+
+/** The stored result of a permission test: bound to the token by its fingerprint, with the time the token was connected. */
+export function permissionsJson(fingerprint: string | undefined, checks: PermissionCheck[], tokenSetAt: string | null | undefined): string {
+  return JSON.stringify({ fingerprint, checks: checks.map(({ pending: _pending, ...c }) => c), token_set_at: tokenSetAt ?? null });
+}
+
+/** Marks the D1 line `pending` while the token is younger than RECHECK_MS. A result stored without the token's time is taken as old. */
+export function markPending(checks: PermissionCheck[], tokenSetAt: string | null | undefined, now = Date.now()): PermissionCheck[] {
+  const age = tokenSetAt ? now - Date.parse(tokenSetAt) : NaN;
+  const fresh = Number.isFinite(age) && age < RECHECK_MS;
+  return checks.map(({ pending: _pending, ...c }) => (fresh && c.name === D1_READ && !c.ok ? { ...c, pending: true } : c));
+}
+
+/** The stored test with one line now passing: what the sync writes when the D1 line answers at last. Null if there is no such stored line. */
+export function confirmedJson(json: string | null | undefined, name: string, detail: string): string | null {
+  try {
+    const p = json ? (JSON.parse(json) as { checks?: PermissionCheck[] }) : null;
+    const c = p?.checks?.find((x) => x.name === name);
+    if (!p || !c) return null;
+    c.ok = true; c.detail = detail;
+    return JSON.stringify(p);
+  } catch { return null; }
+}
 
 async function load(env: Env): Promise<SetupState> {
   const s = await env.KV.get<Partial<SetupState>>(KEY, "json");
@@ -134,6 +170,8 @@ async function testOutcome(env: Env, rec: TestRec | undefined): Promise<Outcome 
 const currentTest = (s: SetupState): TestRec | undefined => (s.current ? s.tests[s.current] : undefined);
 
 export interface D1Info { uuid: string; name: string; file_size: number }
+/** What the D1 line of the permission test says when it passes. */
+export const d1Detail = (db: D1Info) => `${db.name}: ${(db.file_size / 1024 ** 2).toFixed(1)} MB`;
 /** Ownsend's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "courier") is looked up on the account. */
 export async function findDatabase(env: Env, creds?: Credentials): Promise<D1Info> {
   const name = env.D1_DATABASE_NAME || "courier";
@@ -153,10 +191,10 @@ export async function findDatabase(env: Env, creds?: Credentials): Promise<D1Inf
 }
 
 /** The permission results stored with the token, only when they were measured on the token that is connected now. */
-export function storedPermissions(json: string | null | undefined, fingerprint: string | undefined): PermissionCheck[] | null {
+export function storedPermissions(json: string | null | undefined, fingerprint: string | undefined, now = Date.now()): PermissionCheck[] | null {
   try {
-    const p = json ? (JSON.parse(json) as { fingerprint?: string; checks?: PermissionCheck[] }) : null;
-    return p && p.fingerprint === fingerprint && Array.isArray(p.checks) ? p.checks : null;
+    const p = json ? (JSON.parse(json) as { fingerprint?: string; checks?: PermissionCheck[]; token_set_at?: string | null }) : null;
+    return p && p.fingerprint === fingerprint && Array.isArray(p.checks) ? markPending(p.checks, p.token_set_at, now) : null;
   } catch { return null; }
 }
 
@@ -286,9 +324,10 @@ export async function connectToken(env: Env, body: Body, actor: { sub: string; i
   if (failed.length) throw new HttpError(422, "token_permissions", `${failed.length === 1 ? "One permission group failed" : `${failed.length} permission groups failed`}: ${failed.map((c) => `${c.name}: ${c.detail}`).join("; ")}`.slice(0, 2048));
 
   const fingerprint = (await sha256Hex(token)).slice(0, 16);
-  const stored = await storeToken(env, token, account.id, actor, JSON.stringify({ fingerprint, checks }));
+  const at = nowIso();
+  const stored = await storeToken(env, token, account.id, actor, permissionsJson(fingerprint, checks, at));
   await resolveAlert(env, "token_failed", "token"); // every required group passed on this token
-  return { token: { fingerprint: stored.fingerprint, account_id: account.id, account_name: account.name, permissions: checks } };
+  return { token: { fingerprint: stored.fingerprint, account_id: account.id, account_name: account.name, permissions: markPending(checks, at) } };
 }
 
 /**
@@ -343,10 +382,7 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
       const ev = pickEventsQueue(q, await ownNames(env));
       return ev ? `${ev.queue_name} found` : "readable; Ownsend's events queue not found yet (deploying the Worker creates it)";
     }),
-    run("D1: Read", false, async () => {
-      const db = await findDatabase(env, creds);
-      return `${db.name}: ${(db.file_size / 1024 ** 2).toFixed(1)} MB`;
-    }, "database size not measured; the storage guard stays off"),
+    run(D1_READ, false, async () => d1Detail(await findDatabase(env, creds)), "database size not measured; the storage guard stays off"),
     run("Account Analytics: Read", false, async () => {
       const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
       try {

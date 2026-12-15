@@ -4,7 +4,7 @@ import { nowIso, plusMs } from "../ids";
 import type { Lease } from "./scheduled";
 import { loadRow, verify, ensureProbeSuppression, systemGrantsSync, describe, listEventSubscriptions, subscriptionHealthy, silentSince, requeueStaleProbe, repairSubscription, dns, isDropDriftReason, DROP_DRIFT_REASON, stageIndex, type DomainRow } from "../domains";
 import { openAlert, resolveAlert, type AlertKind } from "../alerts";
-import { findDatabase, storedPermissions } from "../setup";
+import { findDatabase, storedPermissions, confirmedJson, d1Detail, D1_READ, type D1Info } from "../setup";
 import { DB_ALERT_BYTES } from "../overview";
 import { syncSuppressions } from "../suppressions";
 
@@ -248,12 +248,23 @@ export async function keyGraceAlerts(env: Env, now = nowIso()): Promise<{ opened
  * Writes settings.db_size_bytes_last from Cloudflare's D1 metadata (the only place the size exists) and keeps the db_size
  * alert in step (opens at DB_ALERT_BYTES, resolves below). Skipped, with nothing written, unless the stored permission
  * results say the connected token has D1: Read, so a token without it never produces a 403 here.
+ * The exception is a token connected within the hour whose D1 line failed (`pending`, see RECHECK_MS): Cloudflare may
+ * simply not have accepted it for D1 yet, so the question is asked again. An answer makes the stored line pass; a
+ * refusal is not an error, the next run asks again until the hour is over.
  */
 export async function measureDatabase(env: Env, now = nowIso()): Promise<{ measured: boolean; bytes: number | null; alert: "opened" | "resolved" | null }> {
   const s = await env.DB.prepare("SELECT token_permissions_json, token_fingerprint FROM settings WHERE id = 1").first<{ token_permissions_json: string | null; token_fingerprint: string | null }>();
   const perms = storedPermissions(s?.token_permissions_json, s?.token_fingerprint ?? undefined);
-  if (!perms?.some((p) => p.name === "D1: Read" && p.ok)) return { measured: false, bytes: null, alert: null };
-  const db = await findDatabase(env);
+  const d1 = perms?.find((p) => p.name === D1_READ);
+  if (!d1?.ok && !d1?.pending) return { measured: false, bytes: null, alert: null };
+  let db: D1Info;
+  if (d1.ok) db = await findDatabase(env);
+  else {
+    try { db = await findDatabase(env); } catch { return { measured: false, bytes: null, alert: null }; }
+    const confirmed = confirmedJson(s?.token_permissions_json, D1_READ, d1Detail(db));
+    // Only for the token the test was made on: a token connected meanwhile has its own results.
+    if (confirmed) await env.DB.prepare("UPDATE settings SET token_permissions_json = ?1, updated_at = ?2 WHERE id = 1 AND token_fingerprint = ?3").bind(confirmed, now, s?.token_fingerprint ?? null).run();
+  }
   await env.DB.prepare("UPDATE settings SET db_size_bytes_last = ?1, updated_at = ?2 WHERE id = 1").bind(db.file_size, now).run();
   const gb = `${(db.file_size / 1024 ** 3).toFixed(1)} GB`;
   const changed = db.file_size >= DB_ALERT_BYTES ? await openAlert(env, "db_size", "db", { size: gb, bytes: db.file_size, name: db.name }) : await resolveAlert(env, "db_size", "db");

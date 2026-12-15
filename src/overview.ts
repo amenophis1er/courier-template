@@ -99,8 +99,8 @@ export async function needsAttention(env: Env, now = Date.now()): Promise<Attent
   if (n(orphans)) out.push({ kind: "orphan_events", chip: ["events", "orphan"], text: `${plural(n(orphans), "event")} from Cloudflare refer to messages Ownsend does not know.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   if (n(dl)) out.push({ kind: "dead_letters", chip: ["queue", "dead"], text: `${plural(n(dl), "background task")} could not be done; Diagnostics lists ${n(dl) === 1 ? "it" : "them"}.`, href: "/app/settings/system#diagnostics", destination: "Settings › Diagnostics" });
   const st = settings.results[0] as { db_size_bytes_last: number | null; token_permissions_json: string | null; token_fingerprint: string | null } | undefined;
-  // A connected token whose test found no D1: Read: the size is never measured (measureDatabase skips), so the limits below never act.
-  // Not said of a token connected within the hour, whose D1 line the sync still asks again (RECHECK_MS).
+  // A connected token whose test found no D1: Read: the size is not measured (measureDatabase only asks D1 again once a day), so the limits below never act.
+  // Not said of a token connected within the hour, whose D1 line the sync asks again at every run (RECHECK_MS).
   const perms = storedPermissions(st?.token_permissions_json, st?.token_fingerprint ?? undefined);
   const d1 = perms?.find((p) => p.name === D1_READ);
   if (perms && !d1?.ok && !d1?.pending) out.push({ kind: "db_unmeasured", chip: ["storage", "unmeasured"], text: `Ownsend cannot measure its database: its Cloudflare token has no D1: Read. Until it has, the storage limits (alert at 7 GB, bodies stop at 8, sends at 9) ${st?.db_size_bytes_last == null ? "do not apply" : `keep using the last size measured, ${(st.db_size_bytes_last / 1024 ** 3).toFixed(1)} GB`}.`, href: "/app/settings/account#token", destination: "Settings › Cloudflare token" });

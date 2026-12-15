@@ -28,12 +28,18 @@ beforeEach(async () => {
 });
 
 describe("D1 size", () => {
-  it("a token without D1: Read: sync measures nothing, writes nothing, calls nothing on /d1", async () => {
+  it("a token without D1: Read: nothing is measured or written to the size; D1 is asked once, then not again that day", async () => {
     await connectWith(false);
-    const m = await measureDatabase(E);
+    cf.fail(/\/d1\/database/, 403, 10000, "Authentication error", 10);
+    const t0 = Date.now();
+    const m = await measureDatabase(E, new Date(t0).toISOString());
     expect(m).toEqual({ measured: false, bytes: null, alert: null });
     expect(await sizeRow()).toBeNull();
+    expect(cf.calls.filter((c) => c.path.includes("/d1/")).length).toBe(1);
+    cf.calls.length = 0;
+    expect(await measureDatabase(E, new Date(t0 + 15 * 60_000).toISOString())).toEqual({ measured: false, bytes: null, alert: null });
     expect(cf.calls.some((c) => c.path.includes("/d1/"))).toBe(false);
+    expect(await sizeRow()).toBeNull();
   });
   it("with D1: Read: sync writes db_size_bytes_last, the Settings view and the account panel show it; the alert opens at 7 GB and resolves below", async () => {
     await connectWith(true);

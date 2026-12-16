@@ -9,6 +9,7 @@ import { SYSTEM_APP_ID, type Actor } from "./apps";
 import { RESPONSE_STATUS, RECHECK_MS, RANK } from "./send/apply";
 import type { SendResult } from "./cf";
 import { resolveAlert } from "./alerts";
+import { SEEN_COALESCE_MS } from "./events";
 
 /**
  * Sending domains (spec §3.2, W2, screens 5.1–5.3). Onboarding is a resumable pipeline of stages; `onboarding_stage` is
@@ -865,12 +866,23 @@ export async function continueAfterProbe(env: Env, id: string) {
 /**
  * The one "events silent" predicate (sync and detail): the newest app send with a message id that is already more than an
  * hour old (within 24 h), when no event has been seen since it. Probes do not count: they go out before the subscription exists.
+ * `events_last_seen_at` is written at most once per SEEN_COALESCE_MS, so it can be up to that much older than the last event: when
+ * it falls in that window before the send, the events themselves say whether one came after it.
  */
 export async function silentSince(env: Env, r: DomainRow, now = nowIso()): Promise<string | null> {
   const last = await env.DB.prepare("SELECT max(created_at) AS at FROM attempts WHERE domain_id = ?1 AND cf_message_id IS NOT NULL AND sandbox = 0 AND request_ip <> 'probe' AND created_at >= ?2 AND created_at < ?3")
     .bind(r.id, plusMs(now, -24 * 60 * 60_000), plusMs(now, -60 * 60_000)).first<{ at: string | null }>();
   if (!last?.at) return null;
-  return !r.events_last_seen_at || r.events_last_seen_at < last.at ? last.at : null;
+  const seen = r.events_last_seen_at;
+  if (seen && seen >= last.at) return null;
+  // An event the stored time skipped arrived no later than SEEN_COALESCE_MS after it. Reconciliation's own rows are not Cloudflare's events.
+  const skippedUntil = seen ? plusMs(seen, SEEN_COALESCE_MS) : null;
+  if (skippedUntil && skippedUntil >= last.at) {
+    const later = await env.DB.prepare("SELECT 1 AS x FROM events e JOIN attempts a ON a.id = e.attempt_id WHERE a.domain_id = ?1 AND e.received_at >= ?2 AND e.received_at <= ?3 AND e.type NOT LIKE 'reconciliation.%' LIMIT 1")
+      .bind(r.id, last.at, skippedUntil).first();
+    if (later) return null;
+  }
+  return last.at;
 }
 
 export interface Detail extends StageOut {

@@ -7,7 +7,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	JOBS: Queue;
 	ASSETS: Fetcher;
-	OWNSEND_VERSION: "0.1.39";
+	OWNSEND_VERSION: "0.1.40";
 	WORKER_NAME: "ownsend";
 	D1_DATABASE_NAME: "ownsend";
 }

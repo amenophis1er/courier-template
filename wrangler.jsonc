@@ -14,7 +14,7 @@
   "keep_vars": true,
   "vars": {
     // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). OWNSEND_VERSION is stamped by the release.
-    "OWNSEND_VERSION": "0.1.39",
+    "OWNSEND_VERSION": "0.1.40",
     // The Worker's own name: the Email Routing catch-all Ownsend creates points at it.
     "WORKER_NAME": "ownsend",
     "D1_DATABASE_NAME": "ownsend"

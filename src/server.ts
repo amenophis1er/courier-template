@@ -24,7 +24,7 @@ server.get("/healthz", async (c) => {
   // Public: version and ok/degraded, no counts (spec §1).
   let db = "ok";
   try { await c.env.DB.prepare("SELECT 1").first(); } catch { db = "degraded"; }
-  return c.json({ status: db === "ok" ? "ok" : "degraded", version: c.env.COURIER_VERSION }, db === "ok" ? 200 : 503);
+  return c.json({ status: db === "ok" ? "ok" : "degraded", version: c.env.OWNSEND_VERSION }, db === "ok" ? 200 : 503);
 });
 server.get("/", (c) => c.redirect("/app/", 302));
 server.route("/api", api);

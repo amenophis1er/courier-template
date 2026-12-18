@@ -14,7 +14,7 @@ const regOk = (id = "cred-1") => vReg.mockResolvedValueOnce({ verified: true, re
 const authOk = (newCounter = 1) => vAuth.mockResolvedValueOnce({ verified: true, authenticationInfo: { newCounter } } as any);
 
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
-const HOST = "https://courier.x.workers.dev";
+const HOST = "https://ownsend.x.workers.dev";
 const fresh = (over: Partial<Env> = {}) => ({ ...env, TEAM_DOMAIN: "", POLICY_AUD: "", ...over }) as Env;
 
 /** A browser: keeps cookies between requests, sends Origin on POST. */
@@ -46,7 +46,7 @@ describe("fresh install without Access (mode undecided)", () => {
     const b = browser(fresh());
     expect((await b.req("GET", "/app/")).text).toContain("How do you want to sign in?");
     const st = await b.req("GET", "/app/auth/state");
-    expect(st.json).toMatchObject({ mode: null, access_configured: false, has_owner: false, logged_in: false, host: "courier.x.workers.dev" });
+    expect(st.json).toMatchObject({ mode: null, access_configured: false, has_owner: false, logged_in: false, host: "ownsend.x.workers.dev" });
     expect(st.json).not.toHaveProperty("claim_code_set");
     expect((await b.req("GET", "/app/auth.js")).status).toBe(200);
     expect((await b.req("GET", "/app/api/whoami")).status).toBe(503);
@@ -56,7 +56,7 @@ describe("fresh install without Access (mode undecided)", () => {
   it("claim: a browser-bound code, proven when the Worker's CLAIM_CODE equals it; a typed code works too; Origin is required", async () => {
     const b = browser(fresh());
     const c = await b.req("POST", "/app/auth/claim/code");
-    expect(c.status).toBe(200); expect(c.json.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/); expect(b.jar.has("courier_claim")).toBe(true);
+    expect(c.status).toBe(200); expect(c.json.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/); expect(b.jar.has("ownsend_claim")).toBe(true);
     let r = await b.req("POST", "/app/auth/claim");
     expect(r.status).toBe(409); expect(r.json.name).toBe("claim_code_unset");
     r = await browser(fresh({ CLAIM_CODE: "AAAA-BBBB-CCCC" })).req("POST", "/app/auth/claim", { code: "zzzz" });
@@ -64,11 +64,11 @@ describe("fresh install without Access (mode undecided)", () => {
     // The same browser (cookie jar) against a Worker whose variable is its code.
     const b2 = browser(fresh({ CLAIM_CODE: c.json.code.toLowerCase() })); for (const [k, v] of b.jar) b2.jar.set(k, v);
     r = await b2.req("POST", "/app/auth/claim");
-    expect(r.status).toBe(200); expect(b2.jar.has("courier_ticket")).toBe(true);
+    expect(r.status).toBe(200); expect(b2.jar.has("ownsend_ticket")).toBe(true);
     // Typed code, no cookie.
     const b3 = browser(fresh({ CLAIM_CODE: "QQQQ-RRRR-SSSS" }));
     r = await b3.req("POST", "/app/auth/claim", { code: "qqqqrrrrssss" });
-    expect(r.status).toBe(200); expect(b3.jar.has("courier_ticket")).toBe(true);
+    expect(r.status).toBe(200); expect(b3.jar.has("ownsend_ticket")).toBe(true);
     // The same browser gets the same code back on a reload (it set the variable to that one); a stranger gets another.
     const again = await b.req("POST", "/app/auth/claim/code");
     expect(again.status).toBe(200); expect(again.json.code).toBe(c.json.code); expect(again.json.reused).toBe(true);
@@ -85,7 +85,7 @@ describe("fresh install without Access (mode undecided)", () => {
     expect((await b3.req("POST", "/app/auth/register/verify", { response: { id: "cred-a" }, name: "A", email: "a@example.com" })).status).toBe(200);
     expect((await b4.req("POST", "/app/auth/register/options")).status).toBe(401);
     // The winner's ticket cookie, presented again, opens nothing.
-    const replay = browser(fresh({ CLAIM_CODE: "QQQQ-RRRR-SSSS" })); replay.jar.set("courier_ticket", b3.jar.get("courier_ticket") ?? "x");
+    const replay = browser(fresh({ CLAIM_CODE: "QQQQ-RRRR-SSSS" })); replay.jar.set("ownsend_ticket", b3.jar.get("ownsend_ticket") ?? "x");
     expect((await replay.req("POST", "/app/auth/register/options")).status).toBe(401);
     // A different browser presenting nothing: the Worker's code is not its code.
     r = await browser(fresh({ CLAIM_CODE: c.json.code })).req("POST", "/app/auth/claim");
@@ -97,7 +97,7 @@ describe("fresh install without Access (mode undecided)", () => {
     const b = browser(e);
     await b.req("POST", "/app/auth/claim", { code: "QQQQ-RRRR-SSSS" });
     let r = await b.req("POST", "/app/auth/register/options");
-    expect(r.status).toBe(200); expect(r.json.options.rp.id).toBe("courier.x.workers.dev"); expect(b.jar.has("courier_wa")).toBe(true);
+    expect(r.status).toBe(200); expect(r.json.options.rp.id).toBe("ownsend.x.workers.dev"); expect(b.jar.has("ownsend_wa")).toBe(true);
     // Without an email the owner cannot be created.
     regOk();
     r = await b.req("POST", "/app/auth/register/verify", { response: { id: "cred-1" }, name: "Laptop" });
@@ -107,14 +107,14 @@ describe("fresh install without Access (mode undecided)", () => {
     regOk();
     r = await b.req("POST", "/app/auth/register/verify", { response: { id: "cred-1" }, name: "Laptop", email: "Owner@Example.com" });
     expect(r.status).toBe(200); expect(r.json).toMatchObject({ ok: true, bootstrapped: true, mode: "passkey", name: "Laptop" });
-    expect(b.jar.has("courier_session")).toBe(true); expect(b.jar.has("courier_ticket")).toBe(false);
+    expect(b.jar.has("ownsend_session")).toBe(true); expect(b.jar.has("ownsend_ticket")).toBe(false);
     // The challenge was consumed by the verification: the same cookie verifies nothing again.
-    const chal = b.jar.get("courier_wa");
+    const chal = b.jar.get("ownsend_wa");
     regOk("cred-x");
-    const again = browser(e); again.jar.set("courier_wa", chal!); again.jar.set("courier_session", b.jar.get("courier_session")!);
+    const again = browser(e); again.jar.set("ownsend_wa", chal!); again.jar.set("ownsend_session", b.jar.get("ownsend_session")!);
     r = await again.req("POST", "/app/auth/register/verify", { response: { id: "cred-x" }, name: "Replay" });
     expect(r.status).toBe(400); expect(r.json.name).toBe("challenge_expired");
-    expect(vReg.mock.calls[1][0]).toMatchObject({ expectedOrigin: HOST, expectedRPID: "courier.x.workers.dev" });
+    expect(vReg.mock.calls[1][0]).toMatchObject({ expectedOrigin: HOST, expectedRPID: "ownsend.x.workers.dev" });
     const s = await env.DB.prepare("SELECT owner_sub, owner_email, auth_mode FROM settings WHERE id = 1").first<any>();
     expect(s.owner_sub).toMatch(/^pk_/); expect(s.owner_email).toBe("owner@example.com"); expect(s.auth_mode).toBe("passkey");
     expect(await env.KV.get("owner:v1", "json")).toMatchObject({ sub: s.owner_sub, email: "owner@example.com" });
@@ -161,23 +161,23 @@ describe("passkey mode", () => {
     await b.req("POST", "/app/auth/login/options");
     vAuth.mockRejectedValueOnce(new Error("bad signature"));
     r = await b.req("POST", "/app/auth/login/verify", { response: { id: "cred-1" } });
-    expect(r.status).toBe(401); expect(r.json.name).toBe("login_invalid"); expect(b.jar.has("courier_session")).toBe(false);
+    expect(r.status).toBe(401); expect(r.json.name).toBe("login_invalid"); expect(b.jar.has("ownsend_session")).toBe(false);
     await b.req("POST", "/app/auth/login/options");
     authOk(7);
     r = await b.req("POST", "/app/auth/login/verify", { response: { id: "cred-1" } });
-    expect(r.status).toBe(200); expect(b.jar.has("courier_session")).toBe(true);
+    expect(r.status).toBe(200); expect(b.jar.has("ownsend_session")).toBe(true);
     expect((await env.DB.prepare("SELECT counter, last_used_at FROM passkeys WHERE id = 'cred-1'").first<any>())).toMatchObject({ counter: 7 });
     expect((await b.req("GET", "/app/api/whoami")).status).toBe(200);
     expect((await env.DB.prepare("SELECT count(*) AS n FROM sessions").first<any>()).n).toBe(2); // the install's and this one
     r = await b.req("POST", "/app/auth/logout");
-    expect(r.status).toBe(200); expect(b.jar.has("courier_session")).toBe(false);
+    expect(r.status).toBe(200); expect(b.jar.has("ownsend_session")).toBe(false);
     expect((await b.req("GET", "/app/api/whoami")).status).toBe(401);
     expect((await env.DB.prepare("SELECT count(*) AS n FROM sessions").first<any>()).n).toBe(1);
   });
 
   it("a forged or expired session cookie is nothing; the challenge cookie is one-use and purpose-bound", async () => {
     const { e, b } = await passkeyInstall();
-    const forged = browser(e); forged.jar.set("courier_session", "A".repeat(43));
+    const forged = browser(e); forged.jar.set("ownsend_session", "A".repeat(43));
     expect((await forged.req("GET", "/app/api/whoami")).status).toBe(401);
     await env.DB.prepare("UPDATE sessions SET expires_at = '2020-01-01T00:00:00.000Z'").run();
     expect((await b.req("GET", "/app/api/whoami")).status).toBe(401);
@@ -199,8 +199,8 @@ describe("passkey mode", () => {
   it("management behind the gate: list, rename, remove (never the last one), sign out everywhere else; recovery with a new code adds a passkey to the same owner", async () => {
     const { e, b } = await passkeyInstall();
     let r = await b.req("GET", "/app/api/passkeys");
-    expect(r.status).toBe(200); expect(r.json).toMatchObject({ mode: "passkey", host: "courier.x.workers.dev", sessions: 1, this_session: true });
-    expect(r.json.passkeys).toHaveLength(1); expect(r.json.passkeys[0]).toMatchObject({ id: "cred-1", name: "Laptop", current: true, backed_up: true, rp_id: "courier.x.workers.dev" });
+    expect(r.status).toBe(200); expect(r.json).toMatchObject({ mode: "passkey", host: "ownsend.x.workers.dev", sessions: 1, this_session: true });
+    expect(r.json.passkeys).toHaveLength(1); expect(r.json.passkeys[0]).toMatchObject({ id: "cred-1", name: "Laptop", current: true, backed_up: true, rp_id: "ownsend.x.workers.dev" });
     expect(JSON.stringify(r.json)).not.toContain("public_key");
     r = await b.req("POST", "/app/api/passkeys/cred-1/remove");
     expect(r.status).toBe(409); expect(r.json.name).toBe("last_passkey");
@@ -267,7 +267,7 @@ describe("Access installs", () => {
   it("in the layered mode a passkey of another owner does not sign in, and Access alone does not register one", async () => {
     const { loginVerify, registerGrant } = await import("../src/passkeys");
     await env.DB.prepare("UPDATE settings SET owner_sub = ?1, owner_email = ?2, auth_mode = 'both' WHERE id = 1").bind(OWNER.sub, OWNER.email).run();
-    await env.DB.prepare("INSERT INTO passkeys (id, owner_sub, public_key, counter, rp_id, name, created_at) VALUES ('mine', ?1, 'AQID', 0, 'courier.x.workers.dev', 'Key', ?2), ('theirs', 'sub-other', 'AQID', 0, 'courier.x.workers.dev', 'Key', ?2)").bind(OWNER.sub, new Date().toISOString()).run();
+    await env.DB.prepare("INSERT INTO passkeys (id, owner_sub, public_key, counter, rp_id, name, created_at) VALUES ('mine', ?1, 'AQID', 0, 'ownsend.x.workers.dev', 'Key', ?2), ('theirs', 'sub-other', 'AQID', 0, 'ownsend.x.workers.dev', 'Key', ?2)").bind(OWNER.sub, new Date().toISOString()).run();
     const mk = (body: unknown, cookie = "") => new Request(`${HOST}/app/auth/login/verify`, { method: "POST", headers: { Origin: HOST, "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body) });
     // No challenge cookie: 400 before anything; a passkey of another owner, with the Access owner present: 401 (unknown to this owner).
     await expect(loginVerify(env as Env, mk({ response: { id: "theirs" } }), "1.1.1.1", OWNER)).rejects.toMatchObject({ name: "challenge_expired" });
@@ -283,7 +283,7 @@ describe("Access installs", () => {
     expect(r.status).toBe(409); expect(r.body.name).toBe("passkey_required");
     r = await dash("GET", "/api/passkeys");
     expect(r.body).toMatchObject({ mode: "access", access_configured: true, passkeys: [], this_session: false });
-    await env.DB.prepare("INSERT INTO passkeys (id, owner_sub, public_key, counter, rp_id, name, created_at) VALUES ('c', ?1, 'AQID', 0, 'courier.example.com', 'Key', ?2)").bind(OWNER.sub, new Date().toISOString()).run();
+    await env.DB.prepare("INSERT INTO passkeys (id, owner_sub, public_key, counter, rp_id, name, created_at) VALUES ('c', ?1, 'AQID', 0, 'ownsend.example.com', 'Key', ?2)").bind(OWNER.sub, new Date().toISOString()).run();
     r = await dash("POST", "/api/auth/mode", { mode: "both" });
     expect(r.status).toBe(200); expect(r.body.mode).toBe("both");
     expect((await env.DB.prepare("SELECT auth_mode FROM settings WHERE id = 1").first<any>()).auth_mode).toBe("both");

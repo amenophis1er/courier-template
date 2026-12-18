@@ -28,12 +28,12 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response {
   if (path === "/zones") return ok([{ id: "zone1", name: "example.com" }]);
   if (/\/subdomains\/preview$/.test(path)) return ok({ status: "unconfigured", records: [], errors: [] });
   if (/^\/zones\/[^/]+\/email\/routing$/.test(path)) return err(404, 10001, "not configured");
-  if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok([{ queue_id: "q0", queue_name: "courier-events" }, { queue_id: "q1", queue_name: "courier-jobs" }]);
+  if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok([{ queue_id: "q0", queue_name: "ownsend-events" }, { queue_id: "q1", queue_name: "ownsend-jobs" }]);
   if (/\/d1\/database/.test(path)) {
     d1Calls++;
     if (d1Down > 0) { d1Down--; return err(503, 10001, "Service unavailable"); }
     if (d1Refuses > 0) { d1Refuses--; return err(401, 10000, "Authentication error"); }
-    return path.endsWith("/d1/database") ? ok([{ uuid: "d1-courier", name: "courier" }]) : ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
+    return path.endsWith("/d1/database") ? ok([{ uuid: "d1-ownsend", name: "ownsend" }]) : ok({ uuid: "d1-ownsend", name: "ownsend", file_size: 4_194_304 });
   }
   return ok([]);
 }
@@ -82,7 +82,7 @@ describe("the D1 line of the token test, on a token connected moments ago", () =
     // The sync asks again, and this time Cloudflare answers.
     const m = await measureDatabase(E);
     expect(m).toMatchObject({ measured: true, bytes: 4_194_304 });
-    expect(await shown()).toEqual(expect.objectContaining({ ok: true, detail: "courier: 4.0 MB" }));
+    expect(await shown()).toEqual(expect.objectContaining({ ok: true, detail: "ownsend: 4.0 MB" }));
     expect(await shown()).not.toHaveProperty("pending");
     expect((await row())!.db_size_bytes_last).toBe(4_194_304);
     expect(await warned()).toBe(false);
@@ -137,7 +137,7 @@ describe("the D1 line of the token test, on a token connected moments ago", () =
     expect(await shown()).not.toHaveProperty("pending");
     expect(await warned()).toBe(true);
     expect(await measureDatabase(E)).toMatchObject({ measured: true, bytes: 4_194_304 });
-    expect(await shown()).toEqual(expect.objectContaining({ ok: true, detail: "courier: 4.0 MB" }));
+    expect(await shown()).toEqual(expect.objectContaining({ ok: true, detail: "ownsend: 4.0 MB" }));
     expect(await warned()).toBe(false);
     expect((await row())!.db_size_bytes_last).toBe(4_194_304);
   });

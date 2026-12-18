@@ -15,7 +15,7 @@ import { FakeCloudflare } from "../../../test/cf-fake";
 import { mime, mail } from "../../../test/inbound-fake";
 
 const OWNER = { sub: "sub-owner", email: "owner@example.com" };
-const ORIGIN = "https://courier.example.com";
+const ORIGIN = "https://ownsend.example.com";
 
 /** What was handed to Cloudflare's send endpoint, in order. */
 const sent: unknown[] = [];

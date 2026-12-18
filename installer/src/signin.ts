@@ -16,7 +16,6 @@ export const SIGNIN_SCOPES = ["user-details.read", "account-settings.read", "wor
 /** The first Ownsend with POST /app/auth/once (0.1.15): older ones are updated through the installer first. */
 export const SIGNIN_MIN = [0, 1, 15];
 /** Installs made before names could be chosen are all this one. */
-const LEGACY_WORKER = "courier";
 
 interface Binding { type: string; name: string; text?: string }
 /** What the page holds between calls, sealed: the Ownsend found, and the secret put on it. */
@@ -48,9 +47,9 @@ async function locate(a: Api, host: string): Promise<{ account_id: string; worke
     let bindings: Binding[];
     try { bindings = (await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/${worker}/settings`))?.bindings ?? []; }
     catch (e) { if (e instanceof CfError && (e.status === 404 || e.status === 403)) continue; throw e; }
-    const version = bindings.find((b) => b.type === "plain_text" && b.name === "COURIER_VERSION")?.text ?? null;
-    // Only a Worker that is a Ownsend gets the secret; `courier` as before (an older one is sent to update).
-    if (version === null && worker !== LEGACY_WORKER) continue;
+    const version = bindings.find((b) => b.type === "plain_text" && b.name === "OWNSEND_VERSION")?.text ?? null;
+    // Only a Worker that is a Ownsend gets the secret.
+    if (version === null) continue;
     return { account_id: id, worker, dev: `${worker}${suffix}`, version };
   }
   throw new StepError("not_found", `No Ownsend at ${host} runs on the account${accounts.length === 1 ? "" : "s"} you picked. Sign in again and pick the account that runs it.`);

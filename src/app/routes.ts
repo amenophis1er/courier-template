@@ -29,7 +29,7 @@ export const RECOVERY = {
   message: "Ownsend stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
   steps: [
     "wrangler kv key delete owner:v1 --binding KV",
-    "wrangler d1 execute courier --remote --command \"UPDATE settings SET owner_sub = NULL\"",
+    "wrangler d1 execute ownsend --remote --command \"UPDATE settings SET owner_sub = NULL\"",
     "Reload this page and sign in. The first identity that passes Access becomes the owner.",
   ],
 };
@@ -56,7 +56,7 @@ routes.get("/api/whoami", async (c) => {
   const st = await passkeys.authState(c.env);
   const session = st.mode === "access" ? null : await passkeys.sessionOf(c.env, c.req.raw);
   return c.json({
-    email: c.get("identity").email, sub: c.get("identity").sub, team: st.mode === "passkey" ? null : setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.COURIER_VERSION, setup_step: await setup.currentStep(c.env),
+    email: c.get("identity").email, sub: c.get("identity").sub, team: st.mode === "passkey" ? null : setup.teamHost(c.env.TEAM_DOMAIN), version: c.env.OWNSEND_VERSION, setup_step: await setup.currentStep(c.env),
     // A "just this once" session (12 hours, no passkey behind it) is marked so the header can say when it ends.
     auth: { mode: st.mode, session: !!session, session_expires_at: session?.expires_at ?? null, temporary: !!session && passkeys.isTemporary(session) },
   });
@@ -169,7 +169,7 @@ routes.get("/api/jobs", async (c) => c.json(await jobsView(c.env)));
 routes.get("/api/dead-letters", async (c) => c.json(await deadLetters(c.env)));
 routes.get("/api/diagnostics", async (c) => {
   const d = await diagnostics(c.env, new URL(c.req.url).host);
-  return new Response(JSON.stringify(d, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": attachmentDisposition(`courier-diagnostics-${d.generated_at.slice(0, 19).replace(/[:T]/g, "-")}.json`), "Cache-Control": "private, no-store" } });
+  return new Response(JSON.stringify(d, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": attachmentDisposition(`ownsend-diagnostics-${d.generated_at.slice(0, 19).replace(/[:T]/g, "-")}.json`), "Cache-Control": "private, no-store" } });
 });
 
 // Alerts.
@@ -265,7 +265,7 @@ routes.get("/api/log", async (c) => {
   const direction = q.direction;
   if (direction && direction !== "out" && direction !== "in" && direction !== "rejected") throw new HttpError(400, "invalid_parameter", "direction is out, in or rejected.");
   const qt = q.q_type;
-  if (qt && !["recipient", "sender", "courier_id", "message_id", "subject"].includes(qt)) throw new HttpError(400, "invalid_parameter", "q_type is not valid.");
+  if (qt && !["recipient", "sender", "ownsend_id", "message_id", "subject"].includes(qt)) throw new HttpError(400, "invalid_parameter", "q_type is not valid.");
   const limit = q.limit ? Number(q.limit) : undefined;
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw new HttpError(400, "invalid_parameter", "limit is 1 to 200.");
   return c.json(await queryLog(c.env, { direction: direction as "out" | "in" | "rejected" | undefined, app: list(q.app), domain: list(q.domain), attempt: list(q.attempt), recipient_outcome: list(q.recipient_outcome), inbound_outcome: list(q.inbound_outcome), from: q.from, to: q.to, q_type: qt as never, q: q.q, cursor: q.cursor, limit, sandbox: (q.sandbox || null) as never }));

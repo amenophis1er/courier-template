@@ -65,7 +65,7 @@ export async function openConnection<T extends { statements: D1PreparedStatement
     ...t.statements,
   ]);
   const row = (await env.DB.prepare("SELECT * FROM owner_tokens WHERE id = ?1").bind(id).first<OwnerTokenRow>())!;
-  return { row, tokens: { access_token: t.access, token_type: "Bearer", expires_in: 3600, refresh_token: t.refresh, scope: o.scope === "operate" ? "courier.read courier.operate" : "courier.read" } };
+  return { row, tokens: { access_token: t.access, token_type: "Bearer", expires_in: 3600, refresh_token: t.refresh, scope: o.scope === "operate" ? "ownsend.read ownsend.operate" : "ownsend.read" } };
 }
 
 /** Ends a connection: revoked, and every OAuth token it had is gone. Idempotent. */

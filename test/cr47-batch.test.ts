@@ -173,7 +173,7 @@ describe("POST /api/emails/batch", () => {
       };
       const v = (t as any)[p]; return typeof v === "function" ? v.bind(t) : v;
     } });
-    const req = new Request("https://courier.example.com/api/emails/batch", { method: "POST", headers: { "Idempotency-Key": "race", "Content-Type": "application/json" }, body: JSON.stringify([msg({ to: "a1@example.org" }), msg({ to: "a2@example.org" })]) });
+    const req = new Request("https://ownsend.example.com/api/emails/batch", { method: "POST", headers: { "Idempotency-Key": "race", "Content-Type": "application/json" }, body: JSON.stringify([msg({ to: "a1@example.org" }), msg({ to: "a2@example.org" })]) });
     await expect(sendBatch({ ...E, DB } as typeof E, authed, req, IP)).rejects.toMatchObject({ statusCode: 409, name: "invalid_idempotent_request", message: expect.stringMatching(/^emails\[1\]: .*Nothing in this batch was sent\.$/) });
     expect(enqueued).toHaveLength(0);
     expect(await jobs()).toBe(0);
@@ -186,7 +186,7 @@ describe("POST /api/emails/batch", () => {
   });
 
   it("an email stopped while it waits (kill switch) fails at the queue, refunded, with an email.failed record", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { daily_budget_recipients: 10, webhook_url: "https://hooks.example.com/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { daily_budget_recipients: 10, webhook_url: "https://hooks.example.com/ownsend" });
     const r = await batch([msg({ to: "a1@example.org" })]);
     await E.DB.prepare("UPDATE settings SET kill_switch = 1 WHERE id = 1").run();
     await drain();
@@ -221,7 +221,7 @@ describe("POST /api/emails/batch", () => {
       if (p === "batch") return async (stmts: D1PreparedStatement[]) => { if (++n >= 2) throw new Error("D1 went away"); return t.batch(stmts); };
       const v = (t as any)[p]; return typeof v === "function" ? v.bind(t) : v;
     } });
-    const req = new Request("https://courier.example.com/api/emails/batch", { method: "POST", headers: { "Idempotency-Key": "dies", "Content-Type": "application/json" }, body: JSON.stringify([msg({ to: "a1@example.org" }), msg({ to: "a2@example.org" })]) });
+    const req = new Request("https://ownsend.example.com/api/emails/batch", { method: "POST", headers: { "Idempotency-Key": "dies", "Content-Type": "application/json" }, body: JSON.stringify([msg({ to: "a1@example.org" }), msg({ to: "a2@example.org" })]) });
     await expect(sendBatch({ ...E, DB } as typeof E, authed, req, IP)).rejects.toThrow("D1 went away");
     expect(enqueued).toHaveLength(0);
     // D1 is gone for the undo too: the admitted email stays held, which no consumer or reconciliation sends.
@@ -282,7 +282,7 @@ describe("POST /api/emails/batch", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("the courier-jobs consumer sends an email.send message and acks it", async () => {
+  it("the ownsend-jobs consumer sends an email.send message and acks it", async () => {
     const r = await batch([msg()]);
     let acked = 0, retried = 0;
     await onJob({ body: { kind: "email.send", attempt_id: r.body.data[0].id }, ack() { acked++; }, retry() { retried++; } } as any, E);

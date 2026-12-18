@@ -13,21 +13,21 @@
   "vars": {
     "TEAM_DOMAIN": "https://acme.cloudflareaccess.com",
     "POLICY_AUD": "demo-aud",
-    "COURIER_VERSION": "demo",
-    "WORKER_NAME": "courier",
+    "OWNSEND_VERSION": "demo",
+    "WORKER_NAME": "ownsend",
     "PUBLIC_HOST": "",
-    "D1_DATABASE_NAME": "courier",
+    "D1_DATABASE_NAME": "ownsend",
     // The test value of vitest.config.ts: it seals nothing real.
     "ENCRYPTION_KEY": "lM9BUa2BYt/dN/L2ebI1Pxem+zXUfXm4NqdTa9TiJms="
   },
-  "d1_databases": [{ "binding": "DB", "database_name": "courier", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "ownsend", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../migrations" }],
   "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
   "r2_buckets": [{ "binding": "R2", "bucket_name": "demo" }],
   "queues": {
-    "producers": [{ "binding": "JOBS", "queue": "courier-jobs" }],
+    "producers": [{ "binding": "JOBS", "queue": "ownsend-jobs" }],
     "consumers": [
-      { "queue": "courier-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
-      { "queue": "courier-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
+      { "queue": "ownsend-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
+      { "queue": "ownsend-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
     ]
   }
 }

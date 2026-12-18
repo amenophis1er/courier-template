@@ -82,7 +82,7 @@ app.use("*", async (c, next) => {
     if (path === "/install.json") {
       c.executionCtx.waitUntil(rememberHost(c.env, new URL(c.req.url).host).catch(() => {}));
       const pf = await preflight(c.env);
-      return c.json({ installer: await bootstrapped(c.env), finish_url: UPDATE_URL, host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: await workerName(c.env, new URL(c.req.url).host), version: c.env.COURIER_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
+      return c.json({ installer: await bootstrapped(c.env), finish_url: UPDATE_URL, host: c.env.PUBLIC_HOST || new URL(c.req.url).host, worker_name: await workerName(c.env, new URL(c.req.url).host), version: c.env.OWNSEND_VERSION, checks: pf.checks.filter((x) => !/TEAM_DOMAIN|POLICY_AUD/.test(x.item)) });
     }
     const r = await authEndpoint(c, path, ip, null);
     if (r) return r;

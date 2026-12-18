@@ -39,7 +39,7 @@ describe("suppressions: sync", () => {
   it("maps Cloudflare's entries (reason, scope, source, read-only, probe) and pages with the cursor", async () => {
     for (let i = 0; i < 2 * SYNC_PER_PAGE + 5; i++) cf.suppressions.push(cfSup({ email: `u${i}@example.org`, reason: ["hard_bounce", "soft_bounce", "complaint", "manual", "policy"][i % 5], read_only: i % 5 !== 3, expires_at: i % 5 === 1 ? "2027-01-01T00:00:00Z" : null }));
     cf.suppressions.push(cfSup({ email: "Dom.Scoped@Example.org", scope: { type: "sending_domain", value: "A.Example.com." }, reason: "manual", read_only: false }));
-    cf.suppressions.push(cfSup({ email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    cf.suppressions.push(cfSup({ email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "ownsend_probe" }));
     const r = await syncSuppressions(E);
     expect(r).toMatchObject({ seen: 2 * SYNC_PER_PAGE + 7, deleted: 0, partial: false, as_of: expect.stringMatching(ISO) });
     const pages = cf.calls.filter((c) => c.path.includes("/email/sending/suppressions"));
@@ -53,11 +53,11 @@ describe("suppressions: sync", () => {
     expect(by["u3@example.org|account"]).toMatchObject({ reason: "manual", source: "owner", read_only: 0 });
     expect(by["u4@example.org|account"]).toMatchObject({ reason: "policy", source: "cloudflare" });
     expect(by["dom.scoped@example.org|a.example.com"]).toMatchObject({ reason: "manual", source: "owner" });
-    expect(by["suppressed-probe@a.example.com|account"]).toMatchObject({ reason: "courier_probe", source: "courier", read_only: 0 });
+    expect(by["suppressed-probe@a.example.com|account"]).toMatchObject({ reason: "ownsend_probe", source: "ownsend", read_only: 0 });
     expect(await E.KV.get(AS_OF_KEY, "json")).toMatchObject({ at: r.as_of, count: r.seen, partial: false });
     // Pure mapping: an unknown reason is kept (cut), a probe by address without the note is still the probe.
     expect(mapSuppression({ id: "x", email: "A@B.co", reason: "something_new" }).reason).toBe("something_new");
-    expect(mapSuppression({ id: "x", email: "suppressed-probe@m.example", reason: "manual" })).toMatchObject({ reason: "courier_probe", source: "courier" });
+    expect(mapSuppression({ id: "x", email: "suppressed-probe@m.example", reason: "manual" })).toMatchObject({ reason: "ownsend_probe", source: "ownsend" });
   });
 
   it("a row missing from two consecutive syncs is deleted; one miss keeps it; reappearing resets the count; a partial read counts no misses", async () => {
@@ -218,7 +218,7 @@ describe("suppressions: sync", () => {
 describe("suppressions: API", () => {
   it("GET lists the cache with filters (comma lists, address substring with escaping), total unfiltered, as_of from the last sync", async () => {
     cf.suppressions.push(cfSup({ email: "ana@example.com" }), cfSup({ email: "lee@example.org", reason: "complaint" }), cfSup({ email: "kim_x@example.co", reason: "soft_bounce", expires_at: "2027-01-01T00:00:00Z" }),
-      cfSup({ email: "manual@example.net", reason: "manual", read_only: false }), cfSup({ email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+      cfSup({ email: "manual@example.net", reason: "manual", read_only: false }), cfSup({ email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "ownsend_probe" }));
     expect((await dash("GET", "/api/suppressions")).body).toEqual({ suppressions: [], total: 0, as_of: null });
     await dash("POST", "/api/suppressions/refresh");
     const all = await dash("GET", "/api/suppressions");
@@ -228,7 +228,7 @@ describe("suppressions: API", () => {
     expect(all.body.suppressions).toHaveLength(5);
     const ana = all.body.suppressions.find((s: any) => s.address === "ana@example.com");
     expect(ana).toEqual({ id: "cf_ana_example_com", address: "ana@example.com", scope: "account", reason: "bounce_hard", source: "cloudflare", expires_at: null, last_hit: null, synced_at: expect.stringMatching(ISO), read_only: true });
-    expect(all.body.suppressions.find((s: any) => s.address.startsWith("suppressed-probe@"))).toMatchObject({ reason: "courier_probe", source: "courier", probe: true, read_only: false });
+    expect(all.body.suppressions.find((s: any) => s.address.startsWith("suppressed-probe@"))).toMatchObject({ reason: "ownsend_probe", source: "ownsend", probe: true, read_only: false });
     expect((await dash("GET", "/api/suppressions?reason=complaint,bounce_soft")).body.suppressions.map((s: any) => s.address).sort()).toEqual(["kim_x@example.co", "lee@example.org"]);
     expect((await dash("GET", "/api/suppressions?source=owner")).body.suppressions.map((s: any) => s.address)).toEqual(["manual@example.net"]);
     expect((await dash("GET", "/api/suppressions?scope=account&reason=manual")).body).toMatchObject({ total: 5 });
@@ -274,7 +274,7 @@ describe("suppressions: API", () => {
   });
 
   it("DELETE removes at Cloudflare and in the cache with an audit row; 404 unknown; 409 read_only; 409 for the probe; a 404 from Cloudflare is tolerated", async () => {
-    cf.suppressions.push(cfSup({ id: "cf_ro", email: "ro@example.org" }), cfSup({ id: "cf_probe", email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    cf.suppressions.push(cfSup({ id: "cf_ro", email: "ro@example.org" }), cfSup({ id: "cf_probe", email: "suppressed-probe@a.example.com", reason: "manual", read_only: false, note: "ownsend_probe" }));
     await dash("POST", "/api/suppressions/refresh");
     const added = (await dash("POST", "/api/suppressions", { address: "bye@example.org" })).body.suppression;
     expect(await live()).toBe(3);
@@ -293,12 +293,12 @@ describe("suppressions: API", () => {
     expect([pr.status, pr.body.name]).toEqual([409, "probe_address"]);
     expect(await live()).toBe(2);
     // the test address of a domain Ownsend no longer has is a leftover, said so in the list, and can be removed.
-    cf.suppressions.push(cfSup({ id: "cf_left", email: "suppressed-probe@gone.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    cf.suppressions.push(cfSup({ id: "cf_left", email: "suppressed-probe@gone.example.com", reason: "manual", read_only: false, note: "ownsend_probe" }));
     await seedDomain("dom_gone", "removed.example.com");
     await E.DB.prepare("UPDATE domains SET removed_at = ?1 WHERE id = 'dom_gone'").bind(new Date().toISOString()).run();
-    cf.suppressions.push(cfSup({ id: "cf_left2", email: "suppressed-probe@removed.example.com", reason: "manual", read_only: false, note: "courier_probe" }));
+    cf.suppressions.push(cfSup({ id: "cf_left2", email: "suppressed-probe@removed.example.com", reason: "manual", read_only: false, note: "ownsend_probe" }));
     await dash("POST", "/api/suppressions/refresh");
-    const probes = (await dash("GET", "/api/suppressions?reason=courier_probe")).body.suppressions.map((x: any) => [x.address, x.probe ?? false, x.leftover ?? false]).sort();
+    const probes = (await dash("GET", "/api/suppressions?reason=ownsend_probe")).body.suppressions.map((x: any) => [x.address, x.probe ?? false, x.leftover ?? false]).sort();
     expect(probes).toEqual([["suppressed-probe@a.example.com", true, false], ["suppressed-probe@gone.example.com", true, true], ["suppressed-probe@removed.example.com", true, true]]);
     for (const id of ["cf_left", "cf_left2"]) expect((await dash("DELETE", `/api/suppressions/${id}`)).body, id).toEqual({ ok: true });
     expect(cf.suppressions.filter((x) => /^suppressed-probe@/.test(x.email)).map((x) => x.email)).toEqual(["suppressed-probe@a.example.com"]);
@@ -551,31 +551,31 @@ async function systemReady() { await systemGrantsSync(E); await E.DB.prepare("UP
 describe("alert notices", () => {
   it("an opened alert sends one notice through the system app (idempotent, logged), a resolved one a recovery notice; nothing twice", async () => {
     await systemReady();
-    expect(await systemSender(E)).toBe("courier@a.example.com");
+    expect(await systemSender(E)).toBe("ownsend@a.example.com");
     await openAlert(E, "domain_failed", "dom_a", { domain: "a.example.com", failed_stage: "dns_ready", error: "DNS not ready" });
-    let r = await sendAlertNotices(E, "courier.example.com");
+    let r = await sendAlertNotices(E, "ownsend.example.com");
     expect(r).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     const mails = sentMails();
     expect(mails).toHaveLength(1);
-    expect(mails[0]).toMatchObject({ from: { address: "courier@a.example.com", name: "Ownsend" }, to: [{ address: "alerts@example.net" }], subject: "[Ownsend] a.example.com: adding it stopped at “Verify DNS”: DNS not ready" });
-    expect(mails[0].text).toContain("https://courier.example.com/app/domains/dom_a");
+    expect(mails[0]).toMatchObject({ from: { address: "ownsend@a.example.com", name: "Ownsend" }, to: [{ address: "alerts@example.net" }], subject: "[Ownsend] a.example.com: adding it stopped at “Verify DNS”: DNS not ready" });
+    expect(mails[0].text).toContain("https://ownsend.example.com/app/domains/dom_a");
     expect(mails[0].text).toContain("Kind: domain_failed");
     const [al] = await alertRows();
     expect(al.last_notified_at).toMatch(ISO); expect(al.recovery_notified_at).toBeNull();
     // On the normal path: an attempt of the system app with the idempotency claim.
     const att = await E.DB.prepare("SELECT app_id, key_id, from_addr, state, idem_key FROM attempts").first<any>();
-    expect(att).toEqual({ app_id: "app_system", key_id: null, from_addr: "courier@a.example.com", state: "sent", idem_key: expect.stringMatching(new RegExp(`^alert:${al.id}:open:\\d{4}-\\d{2}-\\d{2}T\\d{2}$`)) });
+    expect(att).toEqual({ app_id: "app_system", key_id: null, from_addr: "ownsend@a.example.com", state: "sent", idem_key: expect.stringMatching(new RegExp(`^alert:${al.id}:open:\\d{4}-\\d{2}-\\d{2}T\\d{2}$`)) });
     expect(await sendAlertNotices(E)).toEqual({ sent: 0, held: 0, skipped: 0, errors: [] });
     expect(sentMails()).toHaveLength(1);
     // A crash before the stamp: the retry in the same hour replays the idempotent send, no second mail; even when the detail changed meanwhile (409 on the key = already sent).
     const bucket = att.idem_key.split(":").pop()!;
     await E.DB.prepare("UPDATE alerts SET last_notified_at = NULL WHERE id = ?1").bind(al.id).run();
-    expect(await sendAlertNotices(E, "courier.example.com", `${bucket}`)).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
+    expect(await sendAlertNotices(E, "ownsend.example.com", `${bucket}`)).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     expect(sentMails()).toHaveLength(1);
     expect((await alertRows())[0].last_notified_at).toMatch(ISO);
     await E.DB.prepare("UPDATE alerts SET last_notified_at = NULL WHERE id = ?1").bind(al.id).run();
     await openAlert(E, "domain_failed", "dom_a", { domain: "a.example.com", failed_stage: "dns_ready", error: "DNS still not ready" });
-    expect(await sendAlertNotices(E, "courier.example.com", `${bucket}`)).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
+    expect(await sendAlertNotices(E, "ownsend.example.com", `${bucket}`)).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
     expect(sentMails()).toHaveLength(1);
     expect((await alertRows())[0].last_notified_at).toMatch(ISO);
     // Resolve → one recovery notice.
@@ -590,14 +590,14 @@ describe("alert notices", () => {
     // The key taken by a *refused* earlier attempt is not "sent": a 5xx refusal leaves the row for the next hour, even when the detail changed since.
     cfPlan({ status: 400, errors: [{ code: 1000, message: "boom" }] }); // an unmapped 4xx from Cloudflare is a 502 provider_error for the caller
     await openAlert(E, "db_size", "db-x", { size: "7 GB" });
-    r = await sendAlertNotices(E, "courier.example.com", `${bucket}`);
+    r = await sendAlertNotices(E, "ownsend.example.com", `${bucket}`);
     expect(r.sent).toBe(0); expect(r.errors).toEqual([expect.stringMatching(/502 provider_error/)]);
     resetFake();
     await E.DB.prepare("UPDATE alerts SET detail_json = ?1 WHERE scope = 'db-x'").bind(JSON.stringify({ size: "7.5 GB" })).run();
-    r = await sendAlertNotices(E, "courier.example.com", `${bucket}`);
+    r = await sendAlertNotices(E, "ownsend.example.com", `${bucket}`);
     expect(r.sent).toBe(0); expect(r.errors).toEqual([expect.stringMatching(/502 notice_refused_earlier/)]);
     expect((await alertRows()).find((x) => x.scope === "db-x").last_notified_at).toBeNull();
-    expect(await sendAlertNotices(E, "courier.example.com", "2027-01-01T00")).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
+    expect(await sendAlertNotices(E, "ownsend.example.com", "2027-01-01T00")).toEqual({ sent: 1, held: 0, skipped: 0, errors: [] });
       });
 
   it("cooldown per (kind, scope): a re-open within alert_cooldown_hours is held (no mail, no recovery later); another scope is not; after the cooldown it mails again", async () => {
@@ -725,7 +725,7 @@ describe("system app on the public API", () => {
   it("a key row planted for the system app is refused as invalid_api_key: only notices and probes carry the system identity", async () => {
     const { systemKey } = await import("./send");
     const k = await systemKey();
-    const r = await call(k, msg({ from: "courier@a.example.com" }));
+    const r = await call(k, msg({ from: "ownsend@a.example.com" }));
     expect([r.status, r.body.name]).toEqual([401, "invalid_api_key"]);
   });
 });

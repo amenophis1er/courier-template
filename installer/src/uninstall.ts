@@ -8,7 +8,7 @@ import { seal, unseal } from "./session";
  *
  * Two kinds of install:
  *  - installer: proven by the installer's marker (bootstrap:v1) in its KV, under any name.
- *  - deploy: a deploy-button install under any Worker name, proven by its shape: Ownsend's COURIER_VERSION variable, its
+ *  - deploy: a deploy-button install under any Worker name, proven by its shape: Ownsend's OWNSEND_VERSION variable, its
  *    database bound as DB holding Ownsend's tables, its KV bound as KV. The person also types the Worker's name.
  *
  * Safety, server-side, never on the browser's word:
@@ -36,11 +36,10 @@ export interface UPlan {
   problems: { code: string; message: string; link?: string; blocking: boolean }[]; sealed: string | null;
 }
 
-const INSTALLER_WORKER = "courier";
-// Kept from before the rename: the installer names its token after the Worker this way, so it must not change.
-export const tokenName = (worker: string) => `Courier (${worker}, installer)`;
-export const TOKEN_NAME = tokenName(INSTALLER_WORKER);
-const ANY_TOKEN = /^Courier \([a-z0-9][a-z0-9_-]*, installer\)$/;
+// The installer names its token after the Worker this way: uninstall finds it by this name.
+export const tokenName = (worker: string) => `Ownsend (${worker}, installer)`;
+export const TOKEN_NAME = tokenName(DEFAULT_WORKER);
+const ANY_TOKEN = /^Ownsend \([a-z0-9][a-z0-9_-]*, installer\)$/;
 export const MARKER = "bootstrap:v1";
 /** What removal calls, and nothing more, by the permissions Cloudflare's API lists per endpoint:
  *  /user and /accounts; Workers Admin for the Worker's settings and deletion, its workers.dev subdomain and custom domains
@@ -52,8 +51,8 @@ export const UNINSTALL_REQUIRED = ["user-details.read", "account-settings.read",
 /** Optional: removes an Access application in front of this Ownsend. Without it the plan lists the application to delete by hand. */
 export const ACCESS_SCOPE = "access-app.write";
 export const UNINSTALL_SCOPES = [...UNINSTALL_REQUIRED, ACCESS_SCOPE];
-const TEMPLATE = { d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] };
-const COURIER_TABLES = ["settings", "domains", "apps", "attempts"];
+const TEMPLATE = { d1: "ownsend", kv: "ownsend", r2: "ownsend", queues: ["ownsend-events", "ownsend-jobs", "ownsend-events-dlq", "ownsend-jobs-dlq"] };
+const OWNSEND_TABLES = ["settings", "domains", "apps", "attempts"];
 const SEAL_TTL_S = 3600;
 const MAX_SCAN = 25;
 const MAX_SHARED_SCAN = 200;
@@ -76,15 +75,15 @@ const varOf = (b: Binding[], name: string) => b.find((y) => (y.type === "plain_t
 
 async function hasMarker(d: Deps, token: string, A: string, kvId: string): Promise<boolean> {
   // KV values are raw bodies, not the JSON envelope: read directly.
-  const r = await d.fetch(`https://api.cloudflare.com/client/v4${A}/storage/kv/namespaces/${kvId}/values/${encodeURIComponent(MARKER)}`, { headers: { Authorization: `Bearer ${token}`, "User-Agent": "courier-installer/1 (+https://install.ownsend.dev/install/)" } });
+  const r = await d.fetch(`https://api.cloudflare.com/client/v4${A}/storage/kv/namespaces/${kvId}/values/${encodeURIComponent(MARKER)}`, { headers: { Authorization: `Bearer ${token}`, "User-Agent": "ownsend-installer/1 (+https://install.ownsend.dev/install/)" } });
   if (r.status === 404) return false;
   if (!r.ok) throw new CfError(r.status, null, `Could not read the installer's marker (HTTP ${r.status})`, `${A}/storage/kv`);
   return true;
 }
 
-async function hasCourierTables(a: Api, A: string, dbId: string): Promise<boolean> {
-  const r = await a.call<{ results: { n: number }[] }[]>("POST", `${A}/d1/database/${dbId}/query`, { sql: `SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN (${COURIER_TABLES.map((t) => `'${t}'`).join(", ")})` });
-  return (r?.[0]?.results?.[0]?.n ?? 0) === COURIER_TABLES.length;
+async function hasOwnsendTables(a: Api, A: string, dbId: string): Promise<boolean> {
+  const r = await a.call<{ results: { n: number }[] }[]>("POST", `${A}/d1/database/${dbId}/query`, { sql: `SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN (${OWNSEND_TABLES.map((t) => `'${t}'`).join(", ")})` });
+  return (r?.[0]?.results?.[0]?.n ?? 0) === OWNSEND_TABLES.length;
 }
 
 /** Every host an Access application protects, lower-cased, without paths. What cannot be read as a public host (a
@@ -125,7 +124,7 @@ async function guard(a: Api, A: string, inv: Inventory, dbDone = false, workerDo
   }
   const qs = await pages<QueueRow>(a, `${A}/queues`);
   const others = [...new Set(qs.filter((q) => inv.queues.includes(q.queue_id)).flatMap((q) => (q.consumers ?? []).map((c) => c.script ?? c.script_name)).filter((s): s is string => !!s && s !== inv.worker))];
-  if (others.length) throw new StepError("other_courier", `The queues are also used by the Worker ${others.join(", ")}, another Ownsend. Nothing is removed.`);
+  if (others.length) throw new StepError("other_ownsend", `The queues are also used by the Worker ${others.join(", ")}, another Ownsend. Nothing is removed.`);
 }
 
 /** Other Workers binding what the inventory deletes: its database, KV, bucket, or a queue it produces to. Re-run before
@@ -141,17 +140,17 @@ async function sharedUse(a: Api, A: string, inv: Pick<Inventory, "worker" | "db_
   return out;
 }
 
-/** Workers on the account that look like a Ownsend (they carry COURIER_VERSION), for the page to offer. */
-async function courierWorkers(a: Api, A: string): Promise<string[]> {
+/** Workers on the account that look like a Ownsend (they carry OWNSEND_VERSION), for the page to offer. */
+async function ownsendWorkers(a: Api, A: string): Promise<string[]> {
   const scripts = (await pages<{ id: string }>(a, `${A}/workers/scripts`, 20)).map((s) => s.id);
   // The installer's names first, then names that look like one, then the rest.
-  const looks = (s: string) => /courier|ownsend/i.test(s);
-  const preferred = [...new Set([INSTALLER_WORKER, DEFAULT_WORKER, ...scripts.filter(looks), ...scripts.filter((s) => !looks(s))])].filter((s) => scripts.includes(s));
+  const looks = (s: string) => /ownsend/i.test(s);
+  const preferred = [...new Set([DEFAULT_WORKER, ...scripts.filter(looks), ...scripts.filter((s) => !looks(s))])].filter((s) => scripts.includes(s));
   const out: string[] = [];
   for (const s of preferred.slice(0, MAX_SCAN)) {
     const b = await workerBindings(a, A, s).catch(() => null);
     // The installer's own Worker is always offered (its marker proves it later); any other needs Ownsend's variable and a DB.
-    if (b && (s === INSTALLER_WORKER || (varOf(b, "COURIER_VERSION") !== null && dbOf(b)))) out.push(s);
+    if (b && (s === DEFAULT_WORKER || (varOf(b, "OWNSEND_VERSION") !== null && dbOf(b)))) out.push(s);
   }
   return out;
 }
@@ -176,7 +175,7 @@ export async function uninstallPlan(d: Deps, g: Grant, accountId?: string, worke
   const dash = `https://dash.cloudflare.com/${account.id}`;
 
   // Which Worker: the one named (Ownsend's Settings link names it), else the only Ownsend-shaped one, else ask.
-  out.candidates = await courierWorkers(a, A);
+  out.candidates = await ownsendWorkers(a, A);
   const worker = workerArg !== undefined ? (validWorker(workerArg) ? workerArg : null) : out.candidates.length === 1 ? out.candidates[0] : null;
   if (workerArg !== undefined && !worker) { problem("bad_worker", "That is not a Worker name."); return out; }
   if (!worker) {
@@ -205,14 +204,14 @@ export async function uninstallPlan(d: Deps, g: Grant, accountId?: string, worke
   // Provenance.
   const dbId = dbOf(bindings), kvId = kvOf(bindings);
   if (!dbId) { problem("no_database", `The Worker ${worker} has no database bound as ${DB_BINDING}, so it is not a Ownsend this page can check. Nothing is removed.`); return out; }
-  if (!kvId) { problem("not_courier", `The Worker ${worker} has no KV bound as ${KV_BINDING}: it is not a Ownsend. Nothing is removed.`); return out; }
+  if (!kvId) { problem("not_ownsend", `The Worker ${worker} has no KV bound as ${KV_BINDING}: it is not a Ownsend. Nothing is removed.`); return out; }
   let mode: Mode;
   // The installer's marker in its KV proves it, under any name.
-  if (varOf(bindings, "COURIER_VERSION") !== null && (await hasMarker(d, g.access_token, A, kvId))) mode = "installer";
+  if (varOf(bindings, "OWNSEND_VERSION") !== null && (await hasMarker(d, g.access_token, A, kvId))) mode = "installer";
   else {
     let tables = false;
-    try { tables = varOf(bindings, "COURIER_VERSION") !== null && (await hasCourierTables(a, A, dbId)); } catch (e) { if (!is404(e)) throw e; }
-    if (!tables) { problem("not_courier", `The Worker ${worker} is not a Ownsend (no COURIER_VERSION, or its database lacks Ownsend's tables). Nothing is removed.`); return out; }
+    try { tables = varOf(bindings, "OWNSEND_VERSION") !== null && (await hasOwnsendTables(a, A, dbId)); } catch (e) { if (!is404(e)) throw e; }
+    if (!tables) { problem("not_ownsend", `The Worker ${worker} is not a Ownsend (no OWNSEND_VERSION, or its database lacks Ownsend's tables). Nothing is removed.`); return out; }
     mode = "deploy";
   }
   out.mode = mode;
@@ -277,7 +276,7 @@ export async function uninstallPlan(d: Deps, g: Grant, accountId?: string, worke
   if (bucket) out.items.push(`R2 bucket ${bucket}, emptied first: stored message bodies and attachments`);
   if (mode === "deploy") {
     out.manual.push(
-      `The personal API token you made for Ownsend, named "Ownsend (${out.host ?? host ?? worker})" or, before the rename, "Courier (${out.host ?? host ?? worker})" (My Profile › API Tokens): personal tokens cannot be deleted with this sign-in.`,
+      `The personal API token you made for Ownsend, named "Ownsend (${out.host ?? host ?? worker})" (My Profile › API Tokens): personal tokens cannot be deleted with this sign-in.`,
       `If you made it with the deploy button: the token "${worker} build token" (same page), and your GitHub copy of the Ownsend template (usually github.com/<you>/${worker}: Settings › Danger Zone › Delete this repository; nothing deploys it once the Worker is gone). From a clone, your local copy is all that is left.`,
     );
   }

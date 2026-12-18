@@ -19,7 +19,7 @@ What a fresh Cloudflare account needs:
 - **Workers Paid, to reach real recipients.** On Workers Free, Email Sending delivers only to addresses verified on the account (Cloudflare refuses the rest with `10208 recipient_plan_restricted`, which Ownsend reports as an upgrade instruction), so Ownsend can be tried there but not used. Paid is 5 USD a month with an allowance of outbound messages; see [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/).
 - **R2 enabled.** Add the R2 plan once (free within the allowance: R2 Object Storage → Purchase R2 Plan). The installer checks it and links there; the Deploy button stops with "uses R2 which is only available with an R2 subscription" until it is on.
 - **A zone on Cloudflare** for the domain you will send from.
-- **Deploy button only:** Cloudflare creates a repository named after the project, so if you already have one called `courier`, rename the project in the form. After the deploy, check that the Worker's `workers.dev` address is on (Worker → Settings → Domains & Routes) and switch it on if not. The installer needs no repository and turns the address on itself.
+- **Deploy button only:** Cloudflare creates a repository named after the project, so if you already have one called `ownsend`, rename the project in the form. After the deploy, check that the Worker's `workers.dev` address is on (Worker → Settings → Domains & Routes) and switch it on if not. The installer needs no repository and turns the address on itself.
 
 ### With Cloudflare (recommended)
 
@@ -38,7 +38,7 @@ Ownsend tells you when a release is out: once a day it fetches `https://ownsend.
    Or protect it with a **passkey** instead, with no Zero Trust at all: the page gives you a claim code; set the Worker variable `CLAIM_CODE` to it (Settings → Variables and Secrets, then Deploy) to prove you control the Worker, and register your passkey (Touch ID, Windows Hello, a security key, a password manager). Access brings single sign-on, device rules and more users without code; a passkey brings nothing to manage. Both can be layered later (Settings › Account › Passkeys: "Cloudflare Access, then a passkey").
 3. Open `/app/` again, sign in through Access or with the passkey: you are the owner, and the first-run page takes over (claim, Cloudflare API token, first sending domain, first app and key, a test send with that key). It is one card without the dashboard around it; once complete, everything it set up is managed in the dashboard.
 
-A custom domain (`courier.<your zone>`) can be added any time under the Worker's Settings → Domains & Routes; update the Access application's domain to match. A passkey is bound to the address it was made on: on the new domain, the sign-in page's recovery (a new claim code in `CLAIM_CODE`) registers one there. The same recovery covers lost devices.
+A custom domain (`ownsend.<your zone>`) can be added any time under the Worker's Settings → Domains & Routes; update the Access application's domain to match. A passkey is bound to the address it was made on: on the new domain, the sign-in page's recovery (a new claim code in `CLAIM_CODE`) registers one there. The same recovery covers lost devices.
 
 ### From a clone
 
@@ -64,10 +64,10 @@ With access to several accounts, choose one for every command below: `export CLO
 **2. Create the storage and queues**
 
 ```sh
-npx wrangler d1 create courier
-npx wrangler kv namespace create courier
-npx wrangler r2 bucket create courier
-for q in courier-events courier-jobs; do npx wrangler queues create "$q"; done
+npx wrangler d1 create ownsend
+npx wrangler kv namespace create ownsend
+npx wrangler r2 bucket create ownsend
+for q in ownsend-events ownsend-jobs; do npx wrangler queues create "$q"; done
 ```
 
 After each of the first three, wrangler asks *"Would you like Wrangler to add it on your behalf?"*: answer **No**. The bindings are already in `wrangler.jsonc` under Ownsend's names; yes adds a second, wrong one.
@@ -77,7 +77,7 @@ After each of the first three, wrangler asks *"Would you like Wrangler to add it
 - `"database_id": "00000000-0000-0000-0000-000000000000"` → the `database_id` that `d1 create` printed.
 - `"id": "00000000000000000000000000000000"` (under `kv_namespaces`) → the `id` that `kv namespace create` printed.
 
-Keep the names `courier`, `courier-events`, … as they are. To use other names, change them everywhere in `wrangler.jsonc`, including the `WORKER_NAME` and `D1_DATABASE_NAME` variables.
+Keep the names `ownsend`, `ownsend-events`, … as they are. To use other names, change them everywhere in `wrangler.jsonc`, including the `WORKER_NAME` and `D1_DATABASE_NAME` variables.
 
 **4. Deploy, then set the encryption key**
 
@@ -86,7 +86,7 @@ npm run deploy                                          # applies the D1 migrati
 openssl rand -base64 32 | npx wrangler secret put ENCRYPTION_KEY
 ```
 
-The deploy prints the Worker's address, `https://courier.<your subdomain>.workers.dev`. Keep the key: changing it later locks the stored Cloudflare token and the webhook signing secrets.
+The deploy prints the Worker's address, `https://ownsend.<your subdomain>.workers.dev`. Keep the key: changing it later locks the stored Cloudflare token and the webhook signing secrets.
 
 **5. Protect the dashboard and finish in the browser**
 
@@ -100,7 +100,7 @@ To update later: pull the new template release and run `npm run deploy` again. T
 
 ### One Ownsend per account
 
-Ownsend manages account-wide things: the suppression list, Email Routing rules, DNS records, the API token. Run one Ownsend per Cloudflare account. The deploy form pre-selects existing resources whose names match (`courier`, `courier-events`, …), so a second install on the same account would share the first one's database and queues. For a development instance, use a second Cloudflare account.
+Ownsend manages account-wide things: the suppression list, Email Routing rules, DNS records, the API token. Run one Ownsend per Cloudflare account. The deploy form pre-selects existing resources whose names match (`ownsend`, `ownsend-events`, …), so a second install on the same account would share the first one's database and queues. For a development instance, use a second Cloudflare account.
 
 ### Uninstall
 
@@ -109,7 +109,7 @@ Ownsend cannot delete itself: its token is scoped to email and DNS. In order:
 1. In Ownsend, remove every domain (Domains → domain → Remove). The removal plan lists what goes and what stays: Ownsend deletes only what it created (the DNS records it added, Email Routing records, the sending domain at Cloudflare, the event subscription, the catch-all and zone routing once no other Ownsend domain needs them). Suppressions belong to the account and stay.
 2. Open [the uninstall page](https://install.ownsend.dev/uninstall/) (Settings › System links to it) and sign in with Cloudflare. It finds the Ownsend however it was installed, shows what it will delete, and removes the Worker, its queues, database, KV, bucket and Access application. Then it lists what is left for you: a personal API token you made for Ownsend, and for a deploy-button install its build token and your GitHub copy.
 
-By hand instead: delete the Access application, revoke Ownsend's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the queues (`courier-events`, `courier-jobs`, and on installs from before 0.1.18 their `-dlq` twins). Verified destination addresses stay; they are harmless.
+By hand instead: delete the Access application, revoke Ownsend's API token (Profile → API Tokens), then delete the Worker, the D1 database, the KV namespace, the R2 bucket and the queues (`ownsend-events`, `ownsend-jobs`, and on installs from before 0.1.18 their `-dlq` twins). Verified destination addresses stay; they are harmless.
 
 ### What Ownsend needs from Cloudflare
 
@@ -141,12 +141,12 @@ Changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnera
 Every app key also works as an MCP server: `POST /mcp`, stateless Streamable HTTP, with the tools `send_email`, `get_email`, `list_emails`, `reschedule_email`, `cancel_email`, `list_inbound` and `get_inbound`, scoped to that app.
 
 ```
-claude mcp add --transport http courier https://<your host>/mcp --header "Authorization: Bearer <app key>"
+claude mcp add --transport http ownsend https://<your host>/mcp --header "Authorization: Bearer <app key>"
 ```
 
 The owner has a second server, `POST /mcp/owner`, that operates Ownsend itself: the dashboard as read tools (overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, webhook deliveries) and, with the `operate` scope, everything the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains, receiving and inbound rules, create and configure apps, keys and webhook secrets, archive. Removals and archives return a plan first; keys and secrets are returned once. Two ways in:
 
-- **OAuth**, the way MCP clients expect: add the server with no token and the client opens Ownsend's consent page (behind Access, so it is you who approves), where you choose read-only or read-and-operate. `claude mcp add --transport http courier-owner https://<your host>/mcp/owner`.
+- **OAuth**, the way MCP clients expect: add the server with no token and the client opens Ownsend's consent page (behind Access, so it is you who approves), where you choose read-only or read-and-operate. `claude mcp add --transport http ownsend-owner https://<your host>/mcp/owner`.
 - **A token** from Settings › Agents, shown once, sent as `Authorization: Bearer`.
 
 Connections are listed and revoked under Settings › Agents; every operate action is audited as `owner_token:<id>`. Owner tokens never open the dashboard or the app API, and app keys never open the owner server.

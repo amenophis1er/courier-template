@@ -26,7 +26,7 @@ export interface Grant { access_token: string; scope?: string }
 export interface Ctx {
   account_id: string; worker: string; email: string;
   db_id?: string; kv_id?: string; queues?: Record<string, string>; assets_jwt?: string;
-  secret?: string; courier_token?: string; host?: string; enroll?: string; tries?: number;
+  secret?: string; ownsend_token?: string; host?: string; enroll?: string; tries?: number;
   /** A hostname on one of the account's zones, chosen on the page; checked at Cloudflare before it is used (hostCheck). */
   custom_host?: string;
   /** "update": the Ownsend on the account was made by this installer and is replaced with this bundle.
@@ -39,7 +39,7 @@ export interface Ctx {
 
 /** Ownsend's own token: what its token check (src/setup.ts testPermissions) and its jobs need. The OAuth grant can only
  *  mint groups whose scopes it holds, so the installer's client asks for each of these (see SCOPES). */
-export const COURIER_GROUPS = ["Email Sending Write", "Email Routing Rules Write", "Email Routing Addresses Write", "Zone Settings Write", "Queues Write", "DNS Write", "Zone Read", "Account Analytics Read", "D1 Read"];
+export const OWNSEND_GROUPS = ["Email Sending Write", "Email Routing Rules Write", "Email Routing Addresses Write", "Zone Settings Write", "Queues Write", "DNS Write", "Zone Read", "Account Analytics Read", "D1 Read"];
 
 /** The OAuth scopes: building the install, plus one per group of Ownsend's token. */
 export const SCOPES = [
@@ -94,20 +94,25 @@ export async function preflight(d: Deps, g: Grant, accountId?: string): Promise<
     if (missing.length) problem("scope_declined", `The sign-in did not grant ${missing.join(", ")}. On Cloudflare's screen, switch on "Account API Tokens Write" under Sensitive scopes (it starts off), then sign in again.`);
   }
   // The Ownsend already here, under whatever name it was given: the Worker consuming Ownsend's queues, else one
-  // named `courier` (installs made before names could be chosen, or one interrupted before its consumers were attached).
+  // interrupted before its consumers were attached.
   const queueNames = new Set(m.queues.consumers.map((c) => c.queue));
   const consumers = [...new Set((await pages<{ queue_name: string; consumers?: { script?: string; script_name?: string }[] }>(a, `${A}/queues`))
     .filter((q) => queueNames.has(q.queue_name)).flatMap((q) => (q.consumers ?? []).map((c) => c.script ?? c.script_name)).filter((s): s is string => !!s))];
   const exists = async (w: string) => { try { await a.call("GET", `${A}/workers/scripts/${w}/settings`); return true; } catch (e) { if (e instanceof CfError && e.status === 404) return false; throw e; } };
-  // A consumer whose Worker is gone is stale, not an install; among live ones, `courier` first.
+  // A consumer whose Worker is gone is stale, not an install; among live ones, the default name first.
   const live: string[] = [];
-  for (const c of [...consumers].sort((x, y) => Number(y === "courier") - Number(x === "courier"))) if (await exists(c)) live.push(c);
+  for (const c of [...consumers].sort((x, y) => Number(y === DEFAULT_WORKER) - Number(x === DEFAULT_WORKER))) if (await exists(c)) live.push(c);
   let existing: string | null = live[0] ?? null;
   if (!existing) {
-    // An install stopped before its consumers were attached: the name its KV recorded, else `courier`.
+    // An install stopped before its consumers were attached: the name its KV recorded, else a Worker under the default
+    // name that is bound the way Ownsend is. Any other Worker of that name only takes the name.
     const kv = (await pages<{ id: string; title: string }>(a, `${A}/storage/kv/namespaces`)).find((x) => x.title === m.kv.title);
     const recorded = kv ? await kvValue(d, g.access_token, A, kv.id, NAME_KEY) : null;
-    existing = recorded && validWorkerName(recorded) && (await exists(recorded)) ? recorded : (await exists("courier")) ? "courier" : null;
+    const shaped = async () => {
+      const b = await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/${DEFAULT_WORKER}/settings`).then((x) => x?.bindings ?? [], (e) => { if (e instanceof CfError && e.status === 404) return [] as Binding[]; throw e; });
+      return b.some((y) => (y.type === "d1" && y.name === m.d1.binding) || (y.type === "plain_text" && y.name === "OWNSEND_VERSION") || (y.type === "secret_text" && y.name === "INSTALL_SECRET"));
+    };
+    existing = recorded && validWorkerName(recorded) && (await exists(recorded)) ? recorded : (await shaped()) ? DEFAULT_WORKER : null;
   }
   if (existing) { out.worker = existing; out.worker_fixed = true; }
   else {
@@ -125,18 +130,18 @@ export async function preflight(d: Deps, g: Grant, accountId?: string): Promise<
     else if (row && !row.owner_sub && (await madeByInstaller(d, g.access_token, A, bindings))) {
       // Made by this installer, set up, but nobody registered a passkey (the link expired, or the address was not
       // reachable in time): finish it with a fresh link rather than an update.
-      const installed = varOf(bindings, "COURIER_VERSION");
-      out.finish = { host: await courierHost(a, A, out.worker), needs_update: installed !== m.version, installed };
+      const installed = varOf(bindings, "OWNSEND_VERSION");
+      out.finish = { host: await ownsendHost(a, A, out.worker), needs_update: installed !== m.version, installed };
       out.problems.push({ code: "finish", blocking: false, message: `Ownsend is installed here${out.finish.host ? ` at ${out.finish.host}` : ""}, but nobody has registered a passkey yet. The installer ${out.finish.needs_update ? `first updates it to ${m.version} (your data and secrets are kept), then gets` : "gets"} Ownsend a fresh passkey link.` });
     }
     else if (await madeByInstaller(d, g.access_token, A, bindings)) {
       // A Ownsend this installer made: offered for update. Anything else is updated the way it was installed.
-      const installed = varOf(bindings, "COURIER_VERSION");
+      const installed = varOf(bindings, "OWNSEND_VERSION");
       // The address shown is the one Ownsend is opened on: its custom domain when one is attached, else workers.dev.
       // As the update step does, the database is the one the Worker is bound to (for the passkey's address).
       const bound = bindings.find((y) => y.type === "d1" && y.name === m.d1.binding);
-      out.update = { installed, host: await courierHost(a, A, out.worker, undefined, bound?.id ?? bound?.database_id) };
-      // Passkeys lost, or a new address: the same sign-in adds one for the owner (Access-protected Couriers use Access).
+      out.update = { installed, host: await ownsendHost(a, A, out.worker, undefined, bound?.id ?? bound?.database_id) };
+      // Passkeys lost, or a new address: the same sign-in adds one for the owner (Access-protected Ownsends use Access).
       if (row?.owner_sub && row.auth_mode !== "access") out.recover = { needs_update: installed !== m.version };
       out.problems.push({ code: "update", blocking: false, message: installed === m.version
         ? `Ownsend ${m.version} is installed here, made by this installer, and is up to date. Updating uploads the same version again.`
@@ -146,7 +151,7 @@ export async function preflight(d: Deps, g: Grant, accountId?: string): Promise<
   } catch (e) { if (!(e instanceof CfError && e.status === 404)) throw e; }
   // A second Worker on Ownsend's queues (a deploy-button install beside this one) shares its queues, database and bucket.
   const busy = live.filter((s) => s !== out.worker);
-  if (busy.length) problem("other_courier", `Another Ownsend runs on this account (Worker ${busy.join(", ")}) and uses the same queues, database and bucket. One Ownsend per account: remove it first, or use another account.`);
+  if (busy.length) problem("other_ownsend", `Another Ownsend runs on this account (Worker ${busy.join(", ")}) and uses the same queues, database and bucket. One Ownsend per account: remove it first, or use another account.`);
   try { out.subdomain = (await a.call<{ subdomain?: string }>("GET", `${A}/workers/subdomain`))?.subdomain ?? null; }
   catch (e) { if (!(e instanceof CfError && (e.status === 404 || e.code === 10007))) throw e; }
   try { await a.call("GET", `${A}/r2/buckets?per_page=1`); }
@@ -159,7 +164,7 @@ export async function preflight(d: Deps, g: Grant, accountId?: string): Promise<
 
 // ---- Custom domain -------------------------------------------------------------------------------------------------------------
 
-/** New installs are named this unless the owner chooses another name. Installs made before keep `courier`. */
+/** New installs are named this unless the owner chooses another name. It is also the template's name, which a deploy-button install keeps. */
 export const DEFAULT_WORKER = "ownsend";
 /** A Worker name the installer gives: also the workers.dev label, so lowercase letters, digits and inner hyphens, ≤ 63. */
 export const validWorkerName = (w: unknown): w is string => typeof w === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(w);
@@ -179,7 +184,7 @@ export async function hostCheck(a: Api, accountId: string, hostname: string, wor
   if (!validHost(hostname)) return no("That is not a valid hostname: letters, digits and hyphens, separated by dots.");
   const zones = await pages<{ id: string; name: string }>(a, `/zones?account.id=${accountId}`, 10, 50);
   // A zone's own name is refused even when a parent zone also matches (shop.example.com beside example.com).
-  if (zones.some((z) => z.name === hostname)) return no(`${hostname} is the domain itself; give Ownsend a subdomain of it, such as courier.${hostname}.`);
+  if (zones.some((z) => z.name === hostname)) return no(`${hostname} is the domain itself; give Ownsend a subdomain of it, such as ownsend.${hostname}.`);
   const zone = zones.filter((z) => hostname.endsWith(`.${z.name}`)).sort((x, y) => y.name.length - x.name.length)[0];
   if (!zone) return no(`${hostname} is not on a domain of this account.`);
   const attached = (await pages<{ hostname?: string; service?: string }>(a, `/accounts/${accountId}/workers/domains?hostname=${encodeURIComponent(hostname)}`))
@@ -200,7 +205,7 @@ async function devHost(a: Api, A: string, worker: string): Promise<string | null
 
 /** The address Ownsend is opened on: its custom domain when Cloudflare says one is attached to it, else workers.dev. Read at
  *  Cloudflare, never taken from the browser's context. */
-async function courierHost(a: Api, A: string, worker: string, wanted?: string, dbId?: string): Promise<string | null> {
+async function ownsendHost(a: Api, A: string, worker: string, wanted?: string, dbId?: string): Promise<string | null> {
   const custom = (await pages<{ hostname?: string; service?: string; enabled?: boolean }>(a, `${A}/workers/domains?service=${encodeURIComponent(worker)}`).catch(() => []))
     .filter((x) => x.service === worker && x.enabled !== false && x.hostname).map((x) => x.hostname!.toLowerCase());
   const sub = (await a.call<{ subdomain?: string }>("GET", `${A}/workers/subdomain`).catch(() => null))?.subdomain;
@@ -231,8 +236,8 @@ interface Binding { type: string; name: string; id?: string; database_id?: strin
 const varOf = (b: Binding[], name: string) => b.find((y) => (y.type === "plain_text" || y.type === "json") && y.name === name)?.text ?? null;
 
 /** Proof that this installer made the Ownsend: its marker (bootstrap:v1, written at hand-over) in the Worker's own KV. */
-/** The name a new install chose, kept in Ownsend's KV by the kv step: how the installer knows a Worker other than
- *  `courier` as its own, finished or not (a deploy-button Ownsend's KV has no such key). */
+/** The name a new install chose, kept in Ownsend's KV by the kv step: how the installer knows a Worker
+ *  as its own, finished or not (a deploy-button Ownsend's KV has no such key). */
 const NAME_KEY = "installer:worker";
 async function kvValue(d: Deps, token: string, A: string, kvId: string, key: string): Promise<string | null> {
   const r = await d.fetch(`${API}${A}/storage/kv/namespaces/${kvId}/values/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}`, "User-Agent": UA } });
@@ -241,15 +246,14 @@ async function kvValue(d: Deps, token: string, A: string, kvId: string, key: str
   return (await r.text()).trim();
 }
 /**
- * This installer's Worker: the name its KV records (every install since names could be chosen), or, for `courier`, a Worker
- * that carries INSTALL_SECRET, which this installer's worker step puts on with the upload (an install interrupted before
- * 0.1.30). A deploy-button Ownsend keeps the template's name `courier` too, but has neither, so it is not taken for an
- * unfinished install. (Sign in with Cloudflare also puts INSTALL_SECRET on, briefly, and removes it once Ownsend
+ * This installer's Worker: the name its KV records, or, under the default name, a Worker that carries INSTALL_SECRET, which
+ * this installer's worker step puts on with the upload, or the installer's marker. A deploy-button Ownsend has the same
+ * name but none of the three, so it is not taken for an unfinished install. (Sign in with Cloudflare also puts INSTALL_SECRET on, briefly, and removes it once Ownsend
  * answers: a deploy-button Ownsend with no owner and no token could keep one after an abandoned sign-in.)
  */
 async function installerWorker(d: Deps, token: string, A: string, worker: string, bindings: Binding[]): Promise<boolean> {
   // INSTALL_SECRET until finish removes it; the installer's marker (bootstrap:v1) from the bootstrap step on.
-  if (worker === "courier" && (bindings.some((y) => y.type === "secret_text" && y.name === "INSTALL_SECRET") || (await madeByInstaller(d, token, A, bindings)))) return true;
+  if (worker === DEFAULT_WORKER && (bindings.some((y) => y.type === "secret_text" && y.name === "INSTALL_SECRET") || (await madeByInstaller(d, token, A, bindings)))) return true;
   const kvId = bindings.find((y) => y.type === "kv_namespace" && y.name === "KV")?.namespace_id;
   return !!kvId && (await kvValue(d, token, A, kvId, NAME_KEY)) === worker;
 }
@@ -289,7 +293,7 @@ async function madeByInstaller(d: Deps, token: string, A: string, bindings: Bind
  * The Ownsend an update acts on, read from Cloudflare at every step and never from the browser: the Worker's own D1 and
  * KV bindings, after its KV proves this installer made it. Nothing is migrated, created or uploaded before that proof.
  */
-async function installedCourier(d: Deps, a: Api, token: string, A: string, m: Manifest, worker: string): Promise<{ db: string; kv: string }> {
+async function installedOwnsend(d: Deps, a: Api, token: string, A: string, m: Manifest, worker: string): Promise<{ db: string; kv: string }> {
   const settings = await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/${worker}/settings`).catch((e) => { if (e instanceof CfError && e.status === 404) return null; throw e; });
   const bindings = settings?.bindings ?? [];
   const d1 = bindings.find((y) => y.type === "d1" && y.name === m.d1.binding);
@@ -325,13 +329,13 @@ async function noOtherInstall(d: Deps, token: string, a: Api, A: string, m: Mani
     .flatMap((q) => (q.consumers ?? []).map((c) => c.script ?? c.script_name)).filter((s): s is string => !!s && s !== worker);
   const kv = (await pages<{ id: string; title: string }>(a, `${A}/storage/kv/namespaces`)).find((x) => x.title === m.kv.title);
   const recorded = kv ? await kvValue(d, token, A, kv.id, NAME_KEY) : null;
-  // A `courier` bound to Ownsend's database (a deploy-button install, or one from before names) is that Ownsend too, even
+  // A Worker with the template's name bound to Ownsend's database (a deploy-button install) is that Ownsend too, even
   // before it consumes the queues.
   const db = (await pages<{ uuid: string; name: string }>(a, `${A}/d1/database?name=${encodeURIComponent(m.d1.name)}`)).find((x) => x.name === m.d1.name);
-  if (worker !== "courier" && db) {
-    const b = await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/courier/settings`).then((x) => x?.bindings ?? [], (e) => { if (e instanceof CfError && e.status === 404) return [] as Binding[]; throw e; });
+  if (worker !== DEFAULT_WORKER && db) {
+    const b = await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/${DEFAULT_WORKER}/settings`).then((x) => x?.bindings ?? [], (e) => { if (e instanceof CfError && e.status === 404) return [] as Binding[]; throw e; });
     const bound = b.find((y) => y.type === "d1" && y.name === m.d1.binding);
-    if ((bound?.id ?? bound?.database_id) === db.uuid) throw new StepError("other_install", "Ownsend already runs on this account as courier. Start again from the checks: it is updated or completed, not installed beside.");
+    if ((bound?.id ?? bound?.database_id) === db.uuid) throw new StepError("other_install", `Ownsend already runs on this account as ${DEFAULT_WORKER}. Start again from the checks: it is updated or completed, not installed beside.`);
   }
   for (const other of new Set([...others, ...(recorded && recorded !== worker && validWorkerName(recorded) ? [recorded] : [])]))
     if (await exists(other)) throw new StepError("other_install", `Ownsend already runs on this account as ${other}. Start again from the checks: it is updated or completed, not installed beside.`);
@@ -397,7 +401,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       }
       if (updating(ctx)) {
         // The database the running Ownsend is bound to, not one found by name; and only once the marker proves it is ours.
-        const c = await installedCourier(d, a, g.access_token, A, m, ctx.worker);
+        const c = await installedOwnsend(d, a, g.access_token, A, m, ctx.worker);
         return { ctx: { ...ctx, db_id: c.db, kv_id: c.kv }, note: "Database found" };
       }
       const id = found?.uuid ?? (await a.call<{ uuid: string }>("POST", `${A}/d1/database`, { name: m.d1.name })).uuid;
@@ -412,7 +416,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       return { ctx: { ...ctx, db_id: id }, note: found ? "Database found (an earlier attempt)" : "Database created" };
     }
     case "migrate": {
-      const dbId = updating(ctx) ? (await installedCourier(d, a, g.access_token, A, m, ctx.worker)).db : await ownDb(a, A, m, ctx.db_id);
+      const dbId = updating(ctx) ? (await installedOwnsend(d, a, g.access_token, A, m, ctx.worker)).db : await ownDb(a, A, m, ctx.db_id);
       const q = (sql: string) => a.call<{ results: any[] }[]>("POST", `${A}/d1/database/${dbId}/query`, { sql });
       await q("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)");
       const applied = new Set(((await q("SELECT name FROM d1_migrations"))?.[0]?.results ?? []).map((r) => r.name));
@@ -426,7 +430,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
     }
     case "kv": {
       // An update keeps the namespace Ownsend is bound to, whatever it is called now.
-      if (updating(ctx)) return { ctx: { ...ctx, kv_id: (await installedCourier(d, a, g.access_token, A, m, ctx.worker)).kv }, note: "KV namespace found" };
+      if (updating(ctx)) return { ctx: { ...ctx, kv_id: (await installedOwnsend(d, a, g.access_token, A, m, ctx.worker)).kv }, note: "KV namespace found" };
       const found = (await pages<{ id: string; title: string }>(a, `${A}/storage/kv/namespaces`)).find((x) => x.title === m.kv.title);
       const id = found?.id ?? (await a.call<{ id: string }>("POST", `${A}/storage/kv/namespaces`, { title: m.kv.title })).id;
       if (!linking(ctx)) await a.raw("PUT", `${A}/storage/kv/namespaces/${id}/values/${encodeURIComponent(NAME_KEY)}`, ctx.worker); // how the installer knows it again
@@ -512,7 +516,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       let sub: string | undefined;
       try { sub = (await a.call<{ subdomain?: string }>("GET", `${A}/workers/subdomain`))?.subdomain; } catch (e) { if (!(e instanceof CfError && (e.status === 404 || e.code === 10007))) throw e; }
       if (!sub) {
-        const want = `courier-${random(4).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6) || "x"}`;
+        const want = `ownsend-${random(4).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6) || "x"}`;
         sub = (await a.call<{ subdomain: string }>("PUT", `${A}/workers/subdomain`, { subdomain: want })).subdomain;
       }
       await a.call("POST", `${A}/workers/scripts/${ctx.worker}/subdomain`, { enabled: true, previews_enabled: false });
@@ -535,17 +539,17 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       return { ctx: { ...ctx, tries: undefined }, note: `${h.hostname} attached and answering` };
     }
     case "token": {
-      if (ctx.courier_token) return { ctx, note: "Ownsend's token already made" };
+      if (ctx.ownsend_token) return { ctx, note: "Ownsend's token already made" };
       // A stale run (another tab finished this install) would delete the running Ownsend's token: the marker says it has one.
       const live = (await a.call<{ bindings?: Binding[] }>("GET", `${A}/workers/scripts/${ctx.worker}/settings`).catch(() => null))?.bindings ?? [];
       if (await madeByInstaller(d, g.access_token, A, live)) throw new StepError("already_installed", "Ownsend is already installed on this account (another tab or an earlier run finished it). Check the account again: it offers the update instead.");
       // A retry after a lost answer would leave the first token behind: tokens from an earlier attempt (same name) go first.
-      const name = `Courier (${ctx.worker}, installer)`; // the name uninstall finds it by: kept from before the rename
+      const name = `Ownsend (${ctx.worker}, installer)`; // the name uninstall finds it by
       const earlier = await pages<{ id: string; name: string }>(a, `${A}/tokens`).catch(() => [] as { id: string; name: string }[]);
       for (const t of earlier.filter((t) => t.name === name)) await a.call("DELETE", `${A}/tokens/${t.id}`).catch(() => {});
       const groups = await a.call<{ id: string; name: string; scopes: string[] }[]>("GET", `${A}/tokens/permission_groups?per_page=500`);
-      const pick = (scope: string) => COURIER_GROUPS.map((n) => groups.find((g) => g.name === n)).filter((g): g is { id: string; name: string; scopes: string[] } => !!g && g.scopes.includes(scope)).map((g) => ({ id: g.id }));
-      const missing = COURIER_GROUPS.filter((n) => !groups.some((g) => g.name === n));
+      const pick = (scope: string) => OWNSEND_GROUPS.map((n) => groups.find((g) => g.name === n)).filter((g): g is { id: string; name: string; scopes: string[] } => !!g && g.scopes.includes(scope)).map((g) => ({ id: g.id }));
+      const missing = OWNSEND_GROUPS.filter((n) => !groups.some((g) => g.name === n));
       if (missing.length) throw new StepError("groups_missing", `Cloudflare does not list these permission groups: ${missing.join(", ")}.`);
       const made = await a.call<{ id: string; value: string }>("POST", `${A}/tokens`, {
         name,
@@ -557,11 +561,11 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
         if (e instanceof CfError && /does not include the scopes/i.test(e.message)) throw new StepError("scope_declined", `Cloudflare refused to make Ownsend's token: ${e.message}. Sign in again and switch on "Account API Tokens Write" under Sensitive scopes.`);
         throw e;
       });
-      return { ctx: { ...ctx, courier_token: await seal(d.key, `courier-token:${ctx.account_id}`, made.value, 3600) }, note: "Ownsend's own API token made (account-owned)" };
+      return { ctx: { ...ctx, ownsend_token: await seal(d.key, `ownsend-token:${ctx.account_id}`, made.value, 3600) }, note: "Ownsend's own API token made (account-owned)" };
     }
     case "bootstrap": {
       const secret = await unseal<string>(d.key, `install-secret:${ctx.account_id}`, ctx.secret);
-      const token = await unseal<string>(d.key, `courier-token:${ctx.account_id}`, ctx.courier_token);
+      const token = await unseal<string>(d.key, `ownsend-token:${ctx.account_id}`, ctx.ownsend_token);
       // The address comes from Cloudflare, never from the browser's context: the secret and the token go to this
       // account's own Worker and nowhere else.
       const sub = (await a.call<{ subdomain?: string }>("GET", `${A}/workers/subdomain`).catch(() => null))?.subdomain;
@@ -576,12 +580,12 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       // A token minted seconds ago can fail Ownsend's checks until it propagates: retry those for about a minute.
       if (r.status === 422 && j?.name === "token_permissions" && (ctx.tries ?? 0) < 12) return { ctx: { ...ctx, tries: (ctx.tries ?? 0) + 1 }, note: "Waiting for Ownsend's new token to take effect", retry_in_s: 5 };
       if (!r.ok) throw new StepError(typeof j?.name === "string" ? j.name.slice(0, 40) : "bootstrap_failed", `Ownsend refused the setup (HTTP ${r.status}${typeof j?.name === "string" ? `, ${j.name.slice(0, 40)}` : ""}). Open https://${host}/app/ to see its state.`);
-      return { ctx: { ...ctx, host, enroll: await seal(d.key, `enroll:${ctx.account_id}`, j.enroll, 600), courier_token: undefined, tries: undefined }, note: "Ownsend set up: token checked, alerts to " + ctx.email };
+      return { ctx: { ...ctx, host, enroll: await seal(d.key, `enroll:${ctx.account_id}`, j.enroll, 600), ownsend_token: undefined, tries: undefined }, note: "Ownsend set up: token checked, alerts to " + ctx.email };
     }
     case "reenroll": {
       // "Finish with Cloudflare": the proof is this sign-in, as at install. A fresh INSTALL_SECRET goes on the Worker the
       // marker says we made, and Ownsend (on its workers.dev address, the account's own) answers with a new ticket.
-      await installedCourier(d, a, g.access_token, A, m, ctx.worker);
+      await installedOwnsend(d, a, g.access_token, A, m, ctx.worker);
       // The address first: nothing is put on the Worker if Ownsend cannot be reached to use it.
       const sub = (await a.call<{ subdomain?: string }>("GET", `${A}/workers/subdomain`).catch(() => null))?.subdomain;
       if (!sub) throw new StepError("address_missing", "The account's workers.dev address could not be read. Try again.");
@@ -616,13 +620,13 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
         await a.call("DELETE", `${A}/workers/scripts/${ctx.worker}/secrets/INSTALL_SECRET`).catch(() => {});
         const enroll = await unseal<string>(d.key, `enroll:${ctx.account_id}`, ctx.enroll);
         if (!enroll) throw new StepError("enroll_expired", "The passkey link expired. Check the account again for a new one.");
-        const { db } = await installedCourier(d, a, g.access_token, A, m, ctx.worker);
+        const { db } = await installedOwnsend(d, a, g.access_token, A, m, ctx.worker);
         const dev = await devHost(a, A, ctx.worker);
         // Recovery returns to the address the owner came from, if it is this Worker's (workers.dev or one of its custom
         // domains; anything else falls back to Ownsend's own choice): the ticket is never handed to another host.
-        const back = ctx.mode === "recover" && ctx.return_host ? (ctx.return_host === dev ? dev : await courierHost(a, A, ctx.worker, ctx.return_host)) : null;
+        const back = ctx.mode === "recover" && ctx.return_host ? (ctx.return_host === dev ? dev : await ownsendHost(a, A, ctx.worker, ctx.return_host)) : null;
         const returned = !!back && back === ctx.return_host;
-        const host = returned ? back : await courierHost(a, A, ctx.worker, undefined, db);
+        const host = returned ? back : await ownsendHost(a, A, ctx.worker, undefined, db);
         if (!host) throw new StepError("address_missing", "The account's workers.dev address could not be read. Try again.");
         // The owner just came from a returned address, so it is reachable: no workers.dev fallback for it.
         const fallback = dev && dev !== host && !returned ? { fallback_url: `https://${dev}/app/install/enroll` } : {};
@@ -630,8 +634,8 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       }
       if (ctx.mode === "update") {
         // The database is the one the Worker is bound to (read at Cloudflare), never the context's db_id.
-        const { db } = await installedCourier(d, a, g.access_token, A, m, ctx.worker);
-        const host = await courierHost(a, A, ctx.worker, undefined, db);
+        const { db } = await installedOwnsend(d, a, g.access_token, A, m, ctx.worker);
+        const host = await ownsendHost(a, A, ctx.worker, undefined, db);
         return { ctx: { account_id: ctx.account_id, worker: ctx.worker, email: ctx.email, mode: "update", ...(host ? { host } : {}) }, note: `Ownsend ${m.version} is running` };
       }
       // The bootstrap secret has done its job; the grant too. Either failing leaves nothing usable: the secret is refused
@@ -640,7 +644,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
       const enroll = await unseal<string>(d.key, `enroll:${ctx.account_id}`, ctx.enroll);
       if (!enroll) throw new StepError("enroll_expired", `The passkey link expired. Ownsend is installed: open its /app/ page on workers.dev and finish with a claim code instead.`);
       // The passkey is bound to the host it is registered on: the custom domain when one was chosen and Cloudflare has it.
-      const host = await courierHost(a, A, ctx.worker, ctx.custom_host);
+      const host = await ownsendHost(a, A, ctx.worker, ctx.custom_host);
       if (!host) throw new StepError("address_missing", "The account's workers.dev address could not be read. Try again.");
       // workers.dev too, for a browser that cannot see a new custom domain yet (its DNS cache): the ticket works on either.
       const dev = await devHost(a, A, ctx.worker);
@@ -656,7 +660,7 @@ export async function runStep(d: Deps, g: Grant, step: Step, ctx: Ctx): Promise<
  * everything Ownsend stored unreadable. Variables are the bundle's, as for a wrangler deploy.
  */
 async function update(d: Deps, a: Api, token: string, A: string, m: Manifest, ctx: Ctx): Promise<string> {
-  const c = await installedCourier(d, a, token, A, m, ctx.worker);
+  const c = await installedOwnsend(d, a, token, A, m, ctx.worker);
   // The new code goes up only over the schema it expects: every migration of this bundle applied to the bound database.
   const applied = new Set(((await a.call<{ results: { name: string }[] }[]>("POST", `${A}/d1/database/${c.db}/query`, { sql: "SELECT name FROM d1_migrations" }).catch(() => null))?.[0]?.results ?? []).map((r) => r.name));
   const pending = m.migrations.filter((x) => !applied.has(x.name)).map((x) => x.name);

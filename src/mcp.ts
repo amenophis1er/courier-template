@@ -135,7 +135,7 @@ async function runTool(env: Env, authed: Authed, name: ToolName, args: Record<st
 
 export const mcp = mcpServer<Authed>({
   authenticate: (env, req) => authenticateKey(env, req.headers.get("Authorization") ?? undefined, req.headers.get("CF-Connecting-IP") ?? ""),
-  serverInfo: (a, env) => ({ name: "ownsend", title: `Ownsend (${a.app.name})`, version: env.COURIER_VERSION }),
+  serverInfo: (a, env) => ({ name: "ownsend", title: `Ownsend (${a.app.name})`, version: env.OWNSEND_VERSION }),
   instructions: (a, ctx) => `Transactional email for the app "${a.app.name}" on ${ctx.ownHost}. send_email sends from this app's granted domains, with its own body or a published template (list_templates), now or at a scheduled_at (reschedule_email and cancel_email change it until it leaves); get_email, list_emails, list_inbound and get_inbound read what this app sent or received (list_inbound with after= polls for new mail). Nothing outside this app is visible.`,
   tools: () => TOOLS,
   run: (env, a, name, args, ctx) => runTool(env, a, name as ToolName, args, ctx.ip, ctx.ownHost),

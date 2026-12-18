@@ -1,4 +1,4 @@
--- (owner side): what lets an agent operate Courier. A row in owner_tokens is a connection: either a manual token
+-- (owner side): what lets an agent operate Ownsend. A row in owner_tokens is a connection: either a manual token
 -- issued from Settings (shown once, stored hashed) or an OAuth connection approved on the consent page. OAuth clients,
 -- one-time codes and access/refresh tokens follow the MCP authorization spec (OAuth 2.1, PKCE, RFC 7591/8414/9728).
 CREATE TABLE owner_tokens (

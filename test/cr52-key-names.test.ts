@@ -8,7 +8,7 @@ import { keyName } from "../src/apps";
 let appId: string; let op: string;
 const audit = async (action: string) => (await E.DB.prepare("SELECT detail_json FROM audit WHERE action = ?1 ORDER BY created_at, id").bind(action).all<{ detail_json: string }>()).results.map((r) => JSON.parse(r.detail_json));
 async function mcp(name: string, args: Record<string, unknown>) {
-  const res = await server.request("https://courier.example.com/mcp/owner", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${op}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }, E);
+  const res = await server.request("https://ownsend.example.com/mcp/owner", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${op}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }, E);
   return (JSON.parse(await res.text())).result as { isError: boolean; structuredContent: any };
 }
 
@@ -93,7 +93,7 @@ describe("dashboard API", () => {
 
   it("a named key still authenticates sends the same way", async () => {
     const created = (await dash("POST", `/api/apps/${appId}/keys`, { name: "Production" })).body;
-    const res = await server.request("https://courier.example.com/api/emails/nope", { headers: { Authorization: `Bearer ${created.key}` } }, E);
+    const res = await server.request("https://ownsend.example.com/api/emails/nope", { headers: { Authorization: `Bearer ${created.key}` } }, E);
     expect(res.status).toBe(404); // authenticated, then not found; a bad key would be 401
   });
 });

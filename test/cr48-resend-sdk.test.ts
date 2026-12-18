@@ -7,7 +7,7 @@ import { dispatchQueued } from "../src/send/queued";
 
 /**
  * Resend compatibility, checked with Resend's own Node SDK (pinned in package.json; a weekly CI job tries the newest
- * release). Only the base URL and the key change: `new Resend(key, { baseUrl: "https://<courier>/api" })`.
+ * release). Only the base URL and the key change: `new Resend(key, { baseUrl: "https://<ownsend>/api" })`.
  * The SDK's requests reach Ownsend's real router in-process, so this is the same code a deployed Ownsend runs.
  * The "Tested with Resend's SDK" table on /vs/resend/ mirrors the describe blocks below: keep them in step.
  */
@@ -83,7 +83,7 @@ describe("supported: emails.get", () => {
 
 describe("supported: errors in Resend's shape", () => {
   it("the SDK reads statusCode, name and message from Ownsend's errors", async () => {
-    const bad = await sdk("re_not_a_courier_key_123").emails.send({ from: FROM, to: "a@example.org", subject: "x", text: "x" });
+    const bad = await sdk("re_not_a_ownsend_key_123").emails.send({ from: FROM, to: "a@example.org", subject: "x", text: "x" });
     expect(bad).toMatchObject({ data: null, error: { statusCode: 401, name: "invalid_api_key" } });
     const missing = await sdk().emails.send({ from: FROM, to: "a@example.org", subject: "x" } as never);
     expect(missing.error).toMatchObject({ statusCode: 422, name: "validation_error" });

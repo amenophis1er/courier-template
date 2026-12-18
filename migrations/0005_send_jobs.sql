@@ -1,4 +1,4 @@
--- POST /emails/batch admits in the request and sends from the courier-jobs queue.
+-- POST /emails/batch admits in the request and sends from the ownsend-jobs queue.
 -- queued_at: the attempt waits for the queue (set at admission). dispatched_at: the consumer claimed it and called Cloudflare
 -- (at most once: the claim is a conditional UPDATE). send_jobs holds the message until it is sent (payload ids-only rule: the
 -- queue message carries the attempt id; the body stays in D1, deleted once sent or abandoned).

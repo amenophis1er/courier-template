@@ -11,7 +11,7 @@ import { INSTALL_TOKEN_PERMISSIONS } from "../src/install";
  */
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 const fresh = { ...env, TEAM_DOMAIN: "", POLICY_AUD: "" } as Env;
-const HOST = "courier.acme.workers.dev";
+const HOST = "ownsend.acme.workers.dev";
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
 const ACCT = "acct0123456789abcdef";
 const IP = "203.0.113.9";
@@ -35,15 +35,15 @@ function fakeCf() {
     if (path === "/accounts") return ok([{ id: ACCT, name: "Acme" }], { result_info: { total_count: 1, page: 1, per_page: 50 } });
     if (path === "/user/tokens/verify") return ok({ id: "tok1", status: "active" });
     // The real script GET answers with the raw bundle (multipart/javascript), never JSON; only the secrets list is JSON.
-    if (path === `/accounts/${ACCT}/workers/scripts/courier`) return cfg.noWorker ? err(404, 10007, "workers.api.error.script_not_found") : new Response("var __defProp = Object.defineProperty;", { headers: { "content-type": "application/javascript" } });
-    if (path === `/accounts/${ACCT}/workers/scripts/courier/secrets` && method === "GET") return cfg.noWorker ? err(404, 10007, "workers.api.error.script_not_found") : ok([{ name: "ENCRYPTION_KEY", type: "secret_text" }]);
+    if (path === `/accounts/${ACCT}/workers/scripts/ownsend`) return cfg.noWorker ? err(404, 10007, "workers.api.error.script_not_found") : new Response("var __defProp = Object.defineProperty;", { headers: { "content-type": "application/javascript" } });
+    if (path === `/accounts/${ACCT}/workers/scripts/ownsend/secrets` && method === "GET") return cfg.noWorker ? err(404, 10007, "workers.api.error.script_not_found") : ok([{ name: "ENCRYPTION_KEY", type: "secret_text" }]);
     if (path === `/accounts/${ACCT}/access/organizations`) return cfg.noOrg ? err(404, 12130, "access.api.error.not_found") : ok({ name: "Acme", auth_domain: "acme.cloudflareaccess.com" });
     if (path === `/accounts/${ACCT}/access/apps` && method === "GET") { const dom = u.searchParams.get("domain"); const list = cfg.apps!.filter((a) => !dom || a.domain === dom || (a.self_hosted_domains ?? []).includes(dom)); return ok(list, { result_info: { total_count: list.length } }); }
     if (path === `/accounts/${ACCT}/access/apps` && method === "POST") { const app = { id: `app_${cfg.apps!.length + 1}`, aud: "a".repeat(64), ...body }; cfg.apps!.push(app); return ok(app, {}); }
     const pm = path.match(new RegExp(`^/accounts/${ACCT}/access/apps/([^/]+)/policies$`));
     if (pm && method === "GET") { const all = cfg.policies![pm[1]] ?? []; const per = Number(u.searchParams.get("per_page") ?? 100), page = Number(u.searchParams.get("page") ?? 1); return ok(all.slice((page - 1) * per, page * per), { result_info: { total_count: all.length } }); }
     if (pm && method === "POST") { (cfg.policies![pm[1]] ??= []).push({ id: `pol_${Date.now()}`, ...body }); return ok({ id: "pol", ...body }); }
-    if (path === `/accounts/${ACCT}/workers/scripts/courier/secrets` && method === "PUT") return ok({ name: body.name, type: "secret_text" });
+    if (path === `/accounts/${ACCT}/workers/scripts/ownsend/secrets` && method === "PUT") return ok({ name: body.name, type: "secret_text" });
     return err(404, 7000, `no route ${path}`);
   });
   onOther(async () => new Response("no", { status: 404 }));
@@ -75,9 +75,9 @@ describe("set up Access for me", () => {
     expect(secretsPut()).toEqual([{ name: "TEAM_DOMAIN", text: "https://acme.cloudflareaccess.com", type: "secret_text" }, { name: "POLICY_AUD", text: "a".repeat(64), type: "secret_text" }]);
     // The Worker was checked to belong to the token's account before anything was created.
     const order = log.map((l) => l.path);
-    const w = order.indexOf(`/accounts/${ACCT}/workers/scripts/courier/secrets`), o = order.indexOf(`/accounts/${ACCT}/access/organizations`);
+    const w = order.indexOf(`/accounts/${ACCT}/workers/scripts/ownsend/secrets`), o = order.indexOf(`/accounts/${ACCT}/access/organizations`);
     expect(w).toBeGreaterThanOrEqual(0); expect(o).toBeGreaterThan(w);
-    expect(log.some((l) => l.path === `/accounts/${ACCT}/workers/scripts/courier`)).toBe(false); // the raw-bundle endpoint is never asked
+    expect(log.some((l) => l.path === `/accounts/${ACCT}/workers/scripts/ownsend`)).toBe(false); // the raw-bundle endpoint is never asked
     const rows = await auditRows();
     expect(rows).toHaveLength(1); expect(rows[0].target).toBe("app_1");
     expect(JSON.parse(rows[0].detail_json)).toMatchObject({ host: HOST, email: "owner@example.com", account_id: ACCT, reused_app: false });
@@ -88,18 +88,18 @@ describe("set up Access for me", () => {
 
   it("a renamed project: the script name comes from the workers.dev host, not from WORKER_NAME", async () => {
     const { workerNameFromHost } = await import("../src/attlinks");
-    expect(workerNameFromHost("courier-acme.acme-1a2.workers.dev")).toBe("courier-acme");
-    expect(workerNameFromHost("courier.example.com")).toBeUndefined();
-    expect(workerNameFromHost("abc1234-courier.acme.workers.dev")).toBe("abc1234-courier"); // a preview host names the preview, which is why the template turns previews off
-    cfg.noWorker = true; // the fake account has only a script named "courier"
-    const r = await worker.fetch(new Request(`https://courier-acme.acme.workers.dev/app/install/access`, { method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": IP }, body: JSON.stringify({ email: "o@example.com", token: TOKEN }) }), fresh, ctx);
+    expect(workerNameFromHost("ownsend-acme.acme-1a2.workers.dev")).toBe("ownsend-acme");
+    expect(workerNameFromHost("ownsend.example.com")).toBeUndefined();
+    expect(workerNameFromHost("abc1234-ownsend.acme.workers.dev")).toBe("abc1234-ownsend"); // a preview host names the preview, which is why the template turns previews off
+    cfg.noWorker = true; // the fake account has only a script named "ownsend"
+    const r = await worker.fetch(new Request(`https://ownsend-acme.acme.workers.dev/app/install/access`, { method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": IP }, body: JSON.stringify({ email: "o@example.com", token: TOKEN }) }), fresh, ctx);
     const body = await r.json() as any;
-    expect(r.status).toBe(422); expect(body.message).toContain("no Worker named courier-acme");
-    expect(log.some((l) => l.path === `/accounts/${ACCT}/workers/scripts/courier-acme/secrets`)).toBe(true);
+    expect(r.status).toBe(422); expect(body.message).toContain("no Worker named ownsend-acme");
+    expect(log.some((l) => l.path === `/accounts/${ACCT}/workers/scripts/ownsend-acme/secrets`)).toBe(true);
     // The install page's JSON names it too, and the name is remembered for requests on other hosts.
-    const j = await (await worker.fetch(new Request(`https://courier-acme.acme.workers.dev/app/install.json`), fresh, ctx)).json() as any;
-    expect(j.worker_name).toBe("courier-acme");
-    expect(await fresh.KV.get("worker:v1")).toBe("courier-acme");
+    const j = await (await worker.fetch(new Request(`https://ownsend-acme.acme.workers.dev/app/install.json`), fresh, ctx)).json() as any;
+    expect(j.worker_name).toBe("ownsend-acme");
+    expect(await fresh.KV.get("worker:v1")).toBe("ownsend-acme");
   });
 
   it("a fresh account where Zero Trust was never enabled: says so, not that the token lacks a permission", async () => {
@@ -116,7 +116,7 @@ describe("set up Access for me", () => {
     const r = await post({ email: "o@example.com", token: TOKEN });
     expect(r.status).toBe(422);
     expect(r.body).toMatchObject({ name: "worker_not_found", failure: { step: "worker" } });
-    expect(r.body.message).toContain("no Worker named courier");
+    expect(r.body.message).toContain("no Worker named ownsend");
     expect(log.some((l) => l.path.includes("/access/"))).toBe(false);
     expect(secretsPut()).toEqual([]);
     expect(await auditRows()).toEqual([]);
@@ -248,8 +248,8 @@ describe("set up Access for me", () => {
   });
 
   it("the page carries the form and the same permission list as the server; install.json names PUBLIC_HOST when set", async () => {
-    const st = await worker.fetch(new Request(`https://${HOST}/app/install.json`), { ...fresh, PUBLIC_HOST: "courier.acme.example" } as Env, ctx);
-    expect(((await st.json()) as { host: string }).host).toBe("courier.acme.example");
+    const st = await worker.fetch(new Request(`https://${HOST}/app/install.json`), { ...fresh, PUBLIC_HOST: "ownsend.acme.example" } as Env, ctx);
+    expect(((await st.json()) as { host: string }).host).toBe("ownsend.acme.example");
     const page = await worker.fetch(new Request(`https://${HOST}/app/`), fresh, ctx);
     const html = await page.text();
     expect(html).toContain('id="form"'); expect(html).toContain("/app/install/access");

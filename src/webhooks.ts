@@ -160,7 +160,7 @@ export async function deliverWebhook(env: Env, deliveryId: string, ownHost?: str
   try {
     const res = await outbound.fetch(url, {
       method: "POST", redirect: "manual", signal: ctrl.signal, body,
-      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.COURIER_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload(secrets, body), "Ownsend-Event-Id": row.event_id, "Ownsend-Delivery-Id": row.id },
+      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.OWNSEND_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload(secrets, body), "Ownsend-Event-Id": row.event_id, "Ownsend-Delivery-Id": row.id },
     });
     status = res.status;
     await readCapped(res, RESPONSE_READ_CAP);

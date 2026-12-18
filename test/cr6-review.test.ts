@@ -64,13 +64,13 @@ describe("events.ts survivors", () => {
   });
 
   it("E11: dead-letter bodies are capped at 64 KiB", async () => {
-    await deadLetterStatement(E, "courier-events", { junk: "x".repeat(100_000) }, "malformed: test").run();
+    await deadLetterStatement(E, "ownsend-events", { junk: "x".repeat(100_000) }, "malformed: test").run();
     const dl = await E.DB.prepare("SELECT length(body_json) AS n FROM dead_letters").first<any>();
     expect(dl.n).toBeLessThanOrEqual(65536);
   });
 
   it("E13/S2: webhook payloads list only the To recipients; cc and bcc addresses never appear in another recipient's payload", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     const id = await sent({ to: ["ann@example.org"], cc: ["bob@example.org"], bcc: ["cat@example.org"] });
     const batchC = await deliveries();
     expect(batchC).toHaveLength(3);
@@ -84,7 +84,7 @@ describe("events.ts survivors", () => {
   });
 
   it("E14: the payload's email.from carries the display name", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     await sent();
     const [d] = await deliveries();
     expect(JSON.parse(d.payload_json).data.email.from).toBe("Shop <orders@a.example.com>");
@@ -97,7 +97,7 @@ describe("webhooks.ts survivors", () => {
   beforeEach(async () => {
     hits = []; answer = () => new Response("ok", { status: 200 });
     onOther(async (input, init) => { hits.push({ url: String(input), headers: new Headers(init?.headers as HeadersInit), body: String(init?.body), init }); return answer(); });
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
   });
 
   it("W2/W3: deliveryInsert writes nothing for an app whose webhook is off or that is archived, even with a URL", async () => {
@@ -264,7 +264,7 @@ describe("reconcile.ts survivors", () => {
   });
 
   it("R12: evidence found by reconciliation produces a webhook delivery", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     const id = await sent();
     onOther(async () => Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive: [{ datetime: "2026-12-06T03:00:00Z", status: "delivered", to: "ann@example.org", errorCause: null, errorDetail: null, isLastEvent: 1 }] }] } } }));
     await E.DB.prepare("UPDATE recipients SET next_check_at = ?2 WHERE attempt_id = ?1").bind(id, ago(1000)).run();
@@ -288,10 +288,10 @@ describe("queue.ts survivors", () => {
 
   it("Q5: queues renamed by the deploy form dispatch by kind, and dead letters keep the real queue's name", async () => {
     const bad = fakeMessage({} as never);
-    await queue({ queue: "courier-acme-jobs", messages: [bad], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+    await queue({ queue: "ownsend-acme-jobs", messages: [bad], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
     expect(bad.acked).toBe(true);
     const dl = await E.DB.prepare("SELECT queue FROM dead_letters ORDER BY rowid DESC").first<any>();
-    expect(dl.queue).toBe("courier-acme-jobs");
+    expect(dl.queue).toBe("ownsend-acme-jobs");
   });
 
   it("a failing message is retried, and on its last delivery recorded as a dead letter and acked; no DLQ in the config", async () => {
@@ -305,20 +305,20 @@ describe("queue.ts survivors", () => {
     try {
       for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
         const m = failing(); (m as any).attempts = attempt;
-        await queue({ queue: "courier-acme-jobs", messages: [m], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+        await queue({ queue: "ownsend-acme-jobs", messages: [m], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
         expect([m.retried, m.acked]).toEqual([true, false]);
       }
       expect(await E.DB.prepare("SELECT count(*) AS n FROM dead_letters").first<number>("n")).toBe(0);
       const last = failing(); (last as any).attempts = MAX_RETRIES + 1;
-      await queue({ queue: "courier-acme-jobs", messages: [last], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+      await queue({ queue: "ownsend-acme-jobs", messages: [last], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
       expect([last.retried, last.acked]).toEqual([false, true]);
       const dl = await E.DB.prepare("SELECT queue, app_id, error, body_json FROM dead_letters").first<any>();
-      expect(dl).toMatchObject({ queue: "courier-acme-jobs", app_id: appId, error: `failed after ${MAX_RETRIES + 1} attempts: D1 is down` });
+      expect(dl).toMatchObject({ queue: "ownsend-acme-jobs", app_id: appId, error: `failed after ${MAX_RETRIES + 1} attempts: D1 is down` });
       expect(JSON.parse(dl.body_json)).toEqual({ kind: "domain.probe", domain_id: "dom_missing", app_id: appId });
       // When the dead letter cannot be written either, the message is retried rather than acked and lost silently.
       (E.DB as any).prepare = (sql: string) => { if (/FROM domains|INSERT INTO dead_letters/.test(sql)) throw new Error("D1 is down"); return realPrepare(sql); };
       const worst = failing(); (worst as any).attempts = MAX_RETRIES + 1;
-      await queue({ queue: "courier-acme-jobs", messages: [worst], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+      await queue({ queue: "ownsend-acme-jobs", messages: [worst], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
       expect([worst.retried, worst.acked]).toEqual([true, false]);
     } finally { broken = false; (E.DB as any).prepare = realPrepare; }
   });
@@ -328,7 +328,7 @@ describe("queue.ts survivors", () => {
     (E.DB as any).prepare = (sql: string) => { if (/INSERT INTO dead_letters/.test(sql)) throw new Error("D1 is down"); return realPrepare(sql); };
     const bad = fakeMessage(null);
     const good = fakeMessage({ kind: "nonsense" });
-    try { await queue({ queue: "courier-jobs", messages: [bad, good], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E); }
+    try { await queue({ queue: "ownsend-jobs", messages: [bad, good], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E); }
     finally { (E.DB as any).prepare = realPrepare; }
     expect([bad.retried, bad.acked]).toEqual([true, false]);
     expect(good.retried || good.acked).toBe(true);
@@ -337,10 +337,10 @@ describe("queue.ts survivors", () => {
   it("Q4: DLQ batches are recorded under the source queue's name, with the app id, and acked", async () => {
     const m = fakeMessage({ kind: "webhook.deliver", delivery_id: "dl_x", app_id: appId });
     (m as any).attempts = 3;
-    await queue({ queue: "courier-jobs-dlq", messages: [m], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
+    await queue({ queue: "ownsend-jobs-dlq", messages: [m], ackAll() {}, retryAll() {} } as unknown as MessageBatch<unknown>, E);
     expect(m.acked).toBe(true);
     const dl = await E.DB.prepare("SELECT * FROM dead_letters").first<any>();
-    expect(dl).toMatchObject({ queue: "courier-jobs", app_id: appId, error: "attempts=3" });
+    expect(dl).toMatchObject({ queue: "ownsend-jobs", app_id: appId, error: "attempts=3" });
   });
 });
 
@@ -379,7 +379,7 @@ describe("log.ts / routes.ts survivors", () => {
   });
 
   it("L17: the dashboard detail lists only this email's deliveries", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     const id1 = await sent();
     const id2 = await sent({ to: ["bob@example.org"] });
     const r = await dash("GET", `/api/emails/${id1}`);
@@ -416,7 +416,7 @@ describe("log.ts / routes.ts survivors", () => {
 
 describe("scheduled.ts / parseEvent / routes (untested surfaces)", () => {
   it("SC1/SC2: the cron runners: reconcile records its cursor and surfaces a GraphQL failure as the job error; outbox enqueues pending rows", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     const id = await sent();
     const lease = { name: "reconcile", token: "t", until: now(), stopAt: Date.now() + 60_000 };
     await E.DB.prepare("UPDATE recipients SET next_check_at = ?2 WHERE attempt_id = ?1").bind(id, ago(1000)).run();
@@ -440,7 +440,7 @@ describe("scheduled.ts / parseEvent / routes (untested surfaces)", () => {
   });
 
   it("routes: a dead delivery can be replayed (201, new row queued); deliveries of an unknown app → 404", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     await sent();
     const d = (await E.DB.prepare("SELECT id FROM deliveries").first<any>()).id;
     await E.DB.prepare("UPDATE deliveries SET state = 'dead', dead_at = ?1 WHERE id = ?2").bind(now(), d).run();
@@ -452,7 +452,7 @@ describe("scheduled.ts / parseEvent / routes (untested surfaces)", () => {
   });
 
   it("D18: replay-dead replays each event whose latest delivery is dead, once; skips events delivered since; unknown app → 404", async () => {
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     await sent({ subject: "one" }); await sent({ subject: "two", to: ["bob@example.org"] });
     const ds = (await E.DB.prepare("SELECT id, event_id FROM deliveries ORDER BY created_at, id").all<any>()).results;
     expect(ds.length).toBeGreaterThanOrEqual(2);

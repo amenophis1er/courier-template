@@ -22,7 +22,7 @@ export async function render(ctx) {
   const page = html`<div class="stack"></div>`;
   if (ctx.params.id) { await resume(ctx, page, ctx.params.id); return page; }
   // A fresh start not sent here by the add-app wizard (?return=1) forgets any return path it left behind.
-  if (!ctx.query.return) { try { sessionStorage.removeItem("courier:return-to"); } catch { /* private mode */ } }
+  if (!ctx.query.return) { try { sessionStorage.removeItem("ownsend:return-to"); } catch { /* private mode */ } }
   // Stage 0: name the domain, preview the records. With the account's zones known, a subdomain field in front of a zone
   // list (nothing to mistype); without them (zones not readable), one free-text field.
   let zones = [];
@@ -87,7 +87,7 @@ export async function render(ctx) {
 /** Where Done leads back to: the first run while it is open, else the page that linked here (the add-app wizard), read once. */
 function returnTo(ctx) {
   if (ctx.whoami?.setup_step) return "/app/setup/3";
-  try { const v = sessionStorage.getItem("courier:return-to"); if (v && v.startsWith("/app/")) { return v; } } catch { /* private mode */ }
+  try { const v = sessionStorage.getItem("ownsend:return-to"); if (v && v.startsWith("/app/")) { return v; } } catch { /* private mode */ }
   return null;
 }
 

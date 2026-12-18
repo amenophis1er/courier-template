@@ -5,7 +5,7 @@ import { FakeCloudflare } from "./cf-fake";
 import { server } from "../src/server";
 
 /** the audit log read back, in Settings › Activity (GET /api/audit) and the owner MCP's search_audit. */
-const ORIGIN = "https://courier.example.com";
+const ORIGIN = "https://ownsend.example.com";
 let appId: string;
 let appKey: string;
 

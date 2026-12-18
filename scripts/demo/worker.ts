@@ -105,7 +105,7 @@ function event(type: "delivered" | "bounced" | "deferred", messageId: string, re
 
 async function seed(env: Env, ctx: ExecutionContext) {
   if (await env.DB.prepare("SELECT 1 AS x FROM domains LIMIT 1").first()) throw new Error("seed: already seeded; start from an empty state directory");
-  version = env.COURIER_VERSION;
+  version = env.OWNSEND_VERSION;
   const rnd = random(7);
   const pick = <T>(list: T[]) => list[Math.floor(rnd() * list.length)]!;
   const now = Date.now();

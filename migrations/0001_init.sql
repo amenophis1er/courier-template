@@ -1,4 +1,4 @@
--- Courier schema, from the functional spec (docs/design/03-functional-spec.md) §3, §10 A3/A5.
+-- Ownsend schema, from the functional spec (docs/design/03-functional-spec.md) §3, §10 A3/A5.
 -- Times are ISO 8601 UTC text. Ids are ULIDs unless stated. Booleans are 0/1.
 
 -- 3.1 Settings and identity (single row, id = 1)
@@ -406,5 +406,5 @@ CREATE INDEX audit_created ON audit (created_at);
 -- Seeds
 INSERT INTO settings (id, created_at, updated_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 INSERT INTO apps (id, name, description, is_system, body_retention, created_at, updated_at)
-  VALUES ('app_system', 'courier', 'System app: wizard test sends and alert emails. No key, every sendable domain, unlimited budget.', 1, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+  VALUES ('app_system', 'ownsend', 'System app: wizard test sends and alert emails. No key, every sendable domain, unlimited budget.', 1, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 INSERT INTO jobs (name) VALUES ('reconcile'), ('outbox'), ('sync'), ('retention');

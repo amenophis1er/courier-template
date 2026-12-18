@@ -44,9 +44,9 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined 
   if (/^\/zones\/[^/]+\/email\/routing\/rules$/.test(path)) return ok([]);
   if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
   if (/\/dns_records$/.test(path)) return ok([]);
-  if (/^\/accounts\/[^/]+\/queues$/.test(path)) { const acct = path.split("/")[2]; return ok((cfg.queues ?? ["courier-events", "courier-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n, consumers: cfg.consumers?.[acct] && (!cfg.consumed?.[acct] || cfg.consumed[acct].test(n)) ? [{ script: cfg.consumers[acct] }] : [] }))); }
-  if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok(url.searchParams.get("name") === "courier" ? [{ uuid: "d1-courier", name: "courier" }] : []);
-  if (/^\/accounts\/[^/]+\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
+  if (/^\/accounts\/[^/]+\/queues$/.test(path)) { const acct = path.split("/")[2]; return ok((cfg.queues ?? ["ownsend-events", "ownsend-jobs"]).map((n, i) => ({ queue_id: `q${i}`, queue_name: n, consumers: cfg.consumers?.[acct] && (!cfg.consumed?.[acct] || cfg.consumed[acct].test(n)) ? [{ script: cfg.consumers[acct] }] : [] }))); }
+  if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok(url.searchParams.get("name") === "ownsend" ? [{ uuid: "d1-ownsend", name: "ownsend" }] : []);
+  if (/^\/accounts\/[^/]+\/d1\/database\/d1-ownsend$/.test(path)) return ok({ uuid: "d1-ownsend", name: "ownsend", file_size: 4_194_304 });
   return err(404, 7000, `no route ${path}`);
 }
 
@@ -130,7 +130,7 @@ describe("POST /app/api/setup/token", () => {
     expect(r.body.token.permissions.map((p: any) => p.name)).toEqual(NAMES);
     expect(r.body.token.permissions.filter((p: any) => !p.ok)).toEqual([]);
     expect(log).toContain("GET /accounts"); expect(log).toContain("GET /user/tokens/verify"); expect(log).toContain("POST /zones/zone1/email/sending/subdomains/preview"); expect(log).toContain("GET /zones/zone1/email/routing/rules"); expect(log).toContain("POST /graphql");
-    expect(bodies.find((b) => b.path.endsWith("/preview"))!.body).toEqual({ name: "courier-token-check.example.com" });
+    expect(bodies.find((b) => b.path.endsWith("/preview"))!.body).toEqual({ name: "ownsend-token-check.example.com" });
     const gql = bodies.find((b) => b.path === "/graphql")!.body;
     expect(gql.query).toContain("emailSendingAdaptive"); expect(gql.query).toContain("datetime_geq"); expect(gql.query).toContain("$start: Time!");
     expect(gql.variables.accountTag).toBe("acct1");
@@ -183,17 +183,17 @@ describe("POST /app/api/setup/token", () => {
     expect((await post({ token: TOKEN, account_id: "acct2" })).body.name).toBe("account_required");
   });
 
-  it("several accounts: a jobs queue renamed by the deploy form (courier-acme-jobs) still tells which account runs this Worker", async () => {
+  it("several accounts: a jobs queue renamed by the deploy form (ownsend-acme-jobs) still tells which account runs this Worker", async () => {
     cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
-    cfg.queues = ["courier-acme-events", "courier-acme-jobs"];
-    cfg.consumers = { acct2: "courier" };
+    cfg.queues = ["ownsend-acme-events", "ownsend-acme-jobs"];
+    cfg.consumers = { acct2: "ownsend" };
     const r = await post({ token: TOKEN });
     expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
   });
 
-  it("several accounts: the one whose courier-jobs queue this Worker consumes is picked without asking, then remembered", async () => {
+  it("several accounts: the one whose ownsend-jobs queue this Worker consumes is picked without asking, then remembered", async () => {
     cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
-    cfg.consumers = { acct1: "courier-live", acct2: "courier" }; // this Worker's name is the default "courier"
+    cfg.consumers = { acct1: "ownsend-live", acct2: "ownsend" }; // this Worker's name is the default "ownsend"
     let r = await post({ token: TOKEN });
     expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
     expect(await E.KV.get("account:v1")).toBe("acct2");
@@ -202,7 +202,7 @@ describe("POST /app/api/setup/token", () => {
     r = await post({ token: TOKEN });
     expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
     // Both accounts run a Worker by this name: ambiguous, the owner is asked.
-    await E.KV.delete("account:v1"); cfg.consumers = { acct1: "courier", acct2: "courier" };
+    await E.KV.delete("account:v1"); cfg.consumers = { acct1: "ownsend", acct2: "ownsend" };
     r = await post({ token: TOKEN });
     expect(r.status).toBe(422); expect(r.body.name).toBe("account_required");
     // The setup view hands the remembered account to the token link.
@@ -289,7 +289,7 @@ describe("POST /app/api/setup/token", () => {
     let r = await post({ token: TOKEN });
     expect(r.status).toBe(200);
     const row = r.body.token.permissions.find((p: any) => p.name === "D1: Read");
-    expect(row).toMatchObject({ ok: true, required: false }); expect(row.detail).toBe("courier: 4.0 MB");
+    expect(row).toMatchObject({ ok: true, required: false }); expect(row.detail).toBe("ownsend: 4.0 MB");
     cfg.fail = /\/d1\/database/;
     r = await post({ token: TOKEN });
     expect(r.status).toBe(200);
@@ -297,20 +297,20 @@ describe("POST /app/api/setup/token", () => {
     expect(r.body.token.permissions.filter((p: any) => p.required).every((p: any) => p.ok)).toBe(true);
   });
   it("a renamed events queue this Worker consumes is found by Queues: Read", async () => {
-    cfg.queues = ["courier-acme-events", "courier-acme-jobs"]; cfg.consumers = { acct1: "courier" };
+    cfg.queues = ["ownsend-acme-events", "ownsend-acme-jobs"]; cfg.consumers = { acct1: "ownsend" };
     const r = await post({ token: TOKEN });
-    expect(r.body.token.permissions.find((p: any) => p.name === "Queues: Read").detail).toBe("courier-acme-events found");
+    expect(r.body.token.permissions.find((p: any) => p.name === "Queues: Read").detail).toBe("ownsend-acme-events found");
   });
 
   it("several accounts: only a consumed jobs queue tells the account, not another queue", async () => {
     cfg.accounts = [{ id: "acct1", name: "Live" }, { id: "acct2", name: "Test" }];
-    cfg.queues = ["acme-events", "acme-jobs"]; cfg.consumers = { acct1: "courier", acct2: "courier" };
+    cfg.queues = ["acme-events", "acme-jobs"]; cfg.consumers = { acct1: "ownsend", acct2: "ownsend" };
     cfg.consumed = { acct1: /events$/, acct2: /jobs$/ }; // acct1's Worker consumes only an events queue: not enough
     const r = await post({ token: TOKEN });
     expect(r.status).toBe(200); expect(r.body.token.account_id).toBe("acct2");
   });
 
-  it("a missing courier-events queue passes Queues: Read with a note", async () => {
+  it("a missing ownsend-events queue passes Queues: Read with a note", async () => {
     cfg.queues = ["something-else"];
     const r = await post({ token: TOKEN });
     expect(r.status).toBe(200);
@@ -348,7 +348,7 @@ describe("steps 3 to 5", () => {
     expect(await audits("setup.domain")).toBe(1);
   });
 
-  it("step 5 without a first app sends through the system app from courier@<domain> with a derived key, locks 60 s, and the outcome is the log's", async () => {
+  it("step 5 without a first app sends through the system app from ownsend@<domain> with a derived key, locks 60 s, and the outcome is the log's", async () => {
     let r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect(r.status).toBe(409); expect(r.body.name).toBe("domain_required");
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
@@ -357,9 +357,9 @@ describe("steps 3 to 5", () => {
     r = await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect(r.status).toBe(200);
     expect(calls).toHaveLength(1);
-    expect(calls[0].body.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
+    expect(calls[0].body.from).toEqual({ address: "ownsend@a.example.com", name: "Ownsend" });
     expect(calls[0].body.subject).toBe("Ownsend test message");
-    expect(calls[0].body.text).not.toContain("courier.example.com"); // no host in the body: a replay from another host must match
+    expect(calls[0].body.text).not.toContain("ownsend.example.com"); // no host in the body: a replay from another host must match
     const t = r.body.setup.test;
     expect(t.to).toBe("owner@example.org"); expect(t.idempotency_key).toMatch(/^setup-test-[0-9a-f]{24}-0$/); expect(t.received_confirmed).toBe(false);
     expect(t.lock_until).toBeTruthy();
@@ -400,9 +400,9 @@ describe("steps 3 to 5", () => {
 
   it("a replay across hosts is still a replay, and a 202 unknown is retried with a new generation", async () => {
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
-    await sendTest(E, { to: "owner@example.org" }, actor, "a.courier.test");
+    await sendTest(E, { to: "owner@example.org" }, actor, "a.ownsend.test");
     await unlock();
-    await sendTest(E, { to: "owner@example.org" }, actor, "b.courier.test");
+    await sendTest(E, { to: "owner@example.org" }, actor, "b.ownsend.test");
     expect(calls).toHaveLength(1);
     // Cloudflare never answers: 202 unknown; the next send is a new message, not a replay of the unknown.
     cfPlan({ status: 500 });
@@ -594,7 +594,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     expect(r.status).toBe(409); expect(r.body.name).toBe("domain_required");
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
     expect((await setup()).step).toBe(4);
-    expect((await dash("POST", "/api/setup/app", { name: "courier" })).status).toBe(422);
+    expect((await dash("POST", "/api/setup/app", { name: "ownsend" })).status).toBe(422);
     r = await dash("POST", "/api/setup/app", { name: "Billing" });
     expect(r.status).toBe(200);
     expect(r.body.key).toMatch(/^os_live_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/);
@@ -619,7 +619,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     await dash("POST", "/api/setup/domain", { domain_id: "dom_a" });
     const r = await skipApp();
     expect(r.body.setup.step).toBe(5); expect(r.body.setup.app).toBeNull(); expect(r.body.setup.app_skipped).toBe(true);
-    expect(r.body.setup.test.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
+    expect(r.body.setup.test.from).toEqual({ address: "ownsend@a.example.com", name: "Ownsend" });
     await dash("POST", "/api/setup/test", { to: "owner@example.org" });
     expect((await attemptRows())[0]).toMatchObject({ app_id: "app_system", key_id: null });
   });
@@ -657,7 +657,7 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     const second = (await dash("POST", "/api/setup/test", { to: "owner@example.org" })).body.setup.test;
     expect(second.idempotency_key).not.toBe(first.idempotency_key);
     expect(calls).toHaveLength(2);
-    expect(calls[1].body.from).toEqual({ address: "courier@a.example.com", name: "Ownsend" });
+    expect(calls[1].body.from).toEqual({ address: "ownsend@a.example.com", name: "Ownsend" });
   });
 
   it("choosing another domain grants it to the first app, so the test still sends as the app", async () => {
@@ -680,10 +680,10 @@ describe("step 4 (first app and key) and the test sent with it", () => {
     expect((await attemptRows())[0]).toMatchObject({ app_id: st.app.id, key_id: kid });
     await E.DB.prepare("UPDATE keys SET state = 'revoked', grace_until = NULL WHERE id = ?1").bind(kid).run();
     const s = await setup();
-    expect(s.test.from.address).toBe("courier@a.example.com"); expect(s.app.key_prefix).toBeNull(); expect(s.step).toBe(5);
+    expect(s.test.from.address).toBe("ownsend@a.example.com"); expect(s.app.key_prefix).toBeNull(); expect(s.step).toBe(5);
     await unlock();
     await dash("POST", "/api/setup/test", { to: "owner@example.org" });
-    expect(calls).toHaveLength(2); expect(calls[1].body.from.address).toBe("courier@a.example.com");
+    expect(calls).toHaveLength(2); expect(calls[1].body.from.address).toBe("ownsend@a.example.com");
   });
 
   it("complete after the keyed test records the first app without a body; complete needs the claim", async () => {

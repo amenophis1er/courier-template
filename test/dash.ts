@@ -4,7 +4,7 @@ import { errorResponse } from "../src/http";
 import { routes, type AppEnv } from "../src/app/routes";
 
 export const OWNER = { sub: "sub-owner", email: "owner@example.com" };
-const ORIGIN = "https://courier.example.com";
+const ORIGIN = "https://ownsend.example.com";
 
 /**
  * The dashboard routes behind a fake owner identity (the real gate is tested in owner.test.ts).

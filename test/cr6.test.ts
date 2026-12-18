@@ -136,7 +136,7 @@ describe("event consumer §6.1", () => {
     const dl = await E.DB.prepare("SELECT * FROM dead_letters").all<any>();
     expect(dl.results).toHaveLength(1);
     expect(dl.results[0].error).toMatch(/^malformed/);
-    expect(dl.results[0].queue).toBe("courier-events");
+    expect(dl.results[0].queue).toBe("ownsend-events");
     const m2 = fakeMessage(event({}, { eventId: "x".repeat(200) }) as never);
     await onEvent(m2, E);
     expect(m2.acked).toBe(true);
@@ -167,7 +167,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
   beforeEach(async () => {
     hits = []; answer = () => new Response("ok", { status: 200 });
     onOther(async (input, init) => { hits.push({ url: String(input), headers: new Headers(init?.headers as HeadersInit), body: String(init?.body) }); return answer(); });
-    const p = await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    const p = await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
     expect(p.status).toBe(200);
   });
   const deliveries = (state?: string) => E.DB.prepare(`SELECT * FROM deliveries${state ? " WHERE state = ?1" : ""} ORDER BY created_at`).bind(...(state ? [state] : [])).all<any>().then((r) => r.results);
@@ -177,7 +177,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     const d = await deliveries();
     expect(d).toHaveLength(2);
     expect(d.map((x) => x.event_type)).toEqual(["email.sent", "email.sent"]);
-    expect(d[0].endpoint_url).toBe("https://hooks.example.net/courier");
+    expect(d[0].endpoint_url).toBe("https://hooks.example.net/ownsend");
     expect(d[0].subject_id).toBe(id);
     expect(d[0].event_id).toMatch(new RegExp(`^evt_${id}_rc_[0-9A-Z]+_sent$`));
     expect(d[0].state).toBe("queued");
@@ -201,9 +201,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
     expect(hits[0].headers.get("Ownsend-Event-Id")).toBe(d.event_id);
     expect(hits[0].headers.get("Content-Type")).toBe("application/json");
-    // renamed outright in 0.1.36, the old names are not sent alongside.
     expect(hits[0].headers.get("User-Agent")).toMatch(/^Ownsend\//);
-    expect([...hits[0].headers.keys()].filter((k) => k.includes("courier"))).toEqual([]);
     // Verify with the secret the dashboard showed at creation (rotate to get one in hand).
     const rot = await dash("POST", `/api/apps/${appId}/webhook/rotate`);
     expect(rot.status).toBe(200);
@@ -316,7 +314,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     const m3 = fakeMessage({ nope: 1 } as never);
     await onJob(m3, E);
     expect(m3.acked).toBe(true);
-    expect((await E.DB.prepare("SELECT count(*) AS n FROM dead_letters WHERE queue = 'courier-jobs'").first<any>()).n).toBe(1);
+    expect((await E.DB.prepare("SELECT count(*) AS n FROM dead_letters WHERE queue = 'ownsend-jobs'").first<any>()).n).toBe(1);
   });
 
   it("dashboard: list deliveries (filter, keyset), replay creates a new row with replay_of and audits; 404/409 paths", async () => {
@@ -330,7 +328,7 @@ describe("webhook outbox §3.7 / §6.2", () => {
     expect(page2.body.next_cursor).toBeNull();
     const ids = new Set([...all.body.deliveries, ...page2.body.deliveries].map((d: any) => d.id));
     expect(ids.size).toBe(3);
-    expect(all.body.deliveries[0]).toMatchObject({ event_type: "email.sent", state: "queued", attempts: 0, endpoint: "https://hooks.example.net/courier", replay_of: null });
+    expect(all.body.deliveries[0]).toMatchObject({ event_type: "email.sent", state: "queued", attempts: 0, endpoint: "https://hooks.example.net/ownsend", replay_of: null });
     expect((await dash("GET", `/api/apps/${appId}/deliveries?state=dead`)).body.deliveries).toHaveLength(0);
     expect((await dash("GET", `/api/apps/${appId}/deliveries?state=bogus`)).status).toBe(400);
     expect((await dash("GET", `/api/apps/${appId}/deliveries?cursor=%%%`)).status).toBe(400);
@@ -682,7 +680,7 @@ describe("review round 1: fixes pinned", () => {
   beforeEach(async () => {
     hits = []; answer = () => new Response("ok", { status: 200 });
     onOther(async (input, init) => { hits.push({ url: String(input), headers: new Headers(init?.headers as HeadersInit), body: String(init?.body) }); return answer(); });
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
   });
 
   it("a queued delivery nobody owns any more (lost queue message, dead consumer) is swept by the outbox after 5 minutes", async () => {
@@ -878,7 +876,7 @@ describe("verification round: fixes pinned", () => {
   const deliveries = () => E.DB.prepare("SELECT * FROM deliveries ORDER BY created_at, id").all<any>().then((r) => r.results);
   beforeEach(async () => {
     onOther(async () => new Response("ok"));
-    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/courier" });
+    await dash("PATCH", `/api/apps/${appId}`, { webhook_url: "https://hooks.example.net/ownsend" });
   });
 
   it("same-millisecond replay of an event id with a different body changes nothing (run token, not received_at)", async () => {

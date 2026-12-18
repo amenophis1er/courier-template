@@ -16,7 +16,7 @@ export const title = () => "Set up Ownsend";
 const STEPS = [{ key: "1", name: "Claim" }, { key: "2", name: "Cloudflare token" }, { key: "3", name: "Sending domain" }, { key: "4", name: "First app and key" }, { key: "5", name: "Test send" }];
 
 export async function render(ctx) {
-  try { sessionStorage.removeItem("courier:return-to"); } catch { /* private mode */ }
+  try { sessionStorage.removeItem("ownsend:return-to"); } catch { /* private mode */ }
   const { data } = await get("/api/setup");
   const setup = data.setup;
   // The URL may not run ahead of what is saved: the server derives the step, and a later step would show earlier ones as
@@ -211,8 +211,8 @@ async function stepApp(setup, ctx) {
 
 async function stepTest(setup, ctx) {
   const dom = setup.domain?.name ?? "mail.example.com";
-  const from = setup.test.from ?? { address: `courier@${dom}`, name: "Ownsend" };
-  const viaApp = !!setup.app && from.address !== `courier@${dom}`;
+  const from = setup.test.from ?? { address: `ownsend@${dom}`, name: "Ownsend" };
+  const viaApp = !!setup.app && from.address !== `ownsend@${dom}`;
   const to = input({ type: "email", value: setup.test.to ?? setup.owner.alert_to ?? ctx.whoami?.email ?? "", placeholder: "you@example.com", width: "360px" });
   const send = html`<button type="button" class="btn btn-primary">Send test</button>`;
   const sendMeta = html`<span class="meta" role="status"></span>`;

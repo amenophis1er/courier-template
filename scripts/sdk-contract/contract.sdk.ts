@@ -10,7 +10,7 @@ import { server } from "../src/server";
 import { signPayload } from "../src/webhooks";
 import { Ownsend, normalizeBaseUrl, type EmailEvent } from "./sdk-contract-sdk";
 
-const HOST = "https://courier.example.com";
+const HOST = "https://ownsend.example.com";
 const viaServer: typeof fetch = async (input, init) => server.request(String(input), { ...init, headers: { "CF-Connecting-IP": "198.51.100.40", ...Object.fromEntries(new Headers(init?.headers).entries()) } }, E);
 const client = (key: string) => new Ownsend(key, { baseUrl: HOST, fetch: viaServer });
 const sent = () => calls.filter((c) => /\/email\/sending\/send$/.test(new URL(c.url).pathname)).map((c) => c.body);

@@ -11,10 +11,10 @@ export interface Preflight { ok: boolean; checks: PreflightCheck[]; checked_at: 
 export async function preflight(env: Env): Promise<Preflight> {
   const checks: PreflightCheck[] = [];
   const binding = (item: string, present: boolean, repair: string) => checks.push({ item, kind: "binding", ok: present, repair: present ? undefined : repair });
-  binding("D1 database DB", !!env.DB, "Bind a D1 database named courier as DB in wrangler.jsonc, then redeploy.");
-  binding("KV namespace KV", !!env.KV, "wrangler kv namespace create courier, set its id as KV in wrangler.jsonc, then redeploy.");
-  binding("R2 bucket R2", !!env.R2, "wrangler r2 bucket create courier, then redeploy.");
-  binding("Queue JOBS (courier-jobs)", !!env.JOBS, "wrangler queues create courier-jobs\nwrangler deploy");
+  binding("D1 database DB", !!env.DB, "Bind a D1 database named ownsend as DB in wrangler.jsonc, then redeploy.");
+  binding("KV namespace KV", !!env.KV, "wrangler kv namespace create ownsend, set its id as KV in wrangler.jsonc, then redeploy.");
+  binding("R2 bucket R2", !!env.R2, "wrangler r2 bucket create ownsend, then redeploy.");
+  binding("Queue JOBS (ownsend-jobs)", !!env.JOBS, "wrangler queues create ownsend-jobs\nwrangler deploy");
   binding("Static assets ASSETS", !!env.ASSETS, "Keep the assets block in wrangler.jsonc pointing at ./public, then redeploy.");
   // Passkey sign-in (auth_mode passkey) needs neither Access secret; they are then reported as not needed.
   let passkeyMode = false;

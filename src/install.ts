@@ -83,7 +83,7 @@ interface AccessPolicy { id: string; decision: string; precedence?: number; incl
 interface AccessApp { id: string; aud: string; type?: string; domain?: string; self_hosted_domains?: string[]; destinations?: { type?: string; uri?: string }[]; policies?: AccessPolicy[] }
 
 /** An existing application is reused only when it covers nothing but this install: `<host>/app` and `<host>/app/*`. */
-export function coversOnlyCourier(a: AccessApp, domain: string): boolean {
+export function coversOnlyOwnsend(a: AccessApp, domain: string): boolean {
   const ours = new Set([domain, `${domain}/*`]);
   const dests = a.destinations ?? [];
   if (dests.some((d) => d.type && d.type !== "public")) return false; // a private-network or Worker destination: not ours
@@ -152,7 +152,7 @@ export async function setUpAccess(env: Env, body: Body, host: string, ip: string
       found = list.find((a) => a.domain === domain || a.self_hosted_domains?.includes(domain) || a.destinations?.some((d) => d.uri === domain));
       if (list.length < 100) { complete = true; break; }
     }
-    if (found && !coversOnlyCourier(found, domain)) throw new InstallError(422, "application_shared", `An Access application (${found.id}) already covers ${domain} together with other destinations. Ownsend will not change it; give Ownsend its own application by hand.`, { step: "application", team_domain: teamDomain, app_id: found.id });
+    if (found && !coversOnlyOwnsend(found, domain)) throw new InstallError(422, "application_shared", `An Access application (${found.id}) already covers ${domain} together with other destinations. Ownsend will not change it; give Ownsend its own application by hand.`, { step: "application", team_domain: teamDomain, app_id: found.id });
     if (!found && !complete) throw new InstallError(422, "application_search_incomplete", `This account has too many Access applications to search for one on ${domain}.${MANUAL}`, { step: "application", team_domain: teamDomain });
     if (found) { app = found; reused = true; }
     else {

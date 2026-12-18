@@ -8,7 +8,7 @@ import { CODE_TTL_MS, REFRESH_GRACE_MS } from "../src/oauth";
 import { IDLE_MS } from "../src/ownertokens";
 
 /** (owner side): owner tokens, the owner MCP server at POST /mcp/owner and the OAuth flow MCP clients use. */
-const ORIGIN = "https://courier.example.com";
+const ORIGIN = "https://ownsend.example.com";
 let appId: string;
 
 async function raw(path: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
@@ -31,10 +31,10 @@ const verifier = "v".repeat(43) + "0123";
 /** The whole client-side flow: register, authorize (consent as the owner), exchange. */
 async function oauthConnect(opts: { scope?: string; approve?: boolean; redirect?: string; name?: string } = {}) {
   const redirect = opts.redirect ?? "http://127.0.0.1:43123/callback";
-  const reg = await raw("/oauth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: opts.name ?? "Claude Code (courier)", redirect_uris: ["http://127.0.0.1/callback"] }) });
+  const reg = await raw("/oauth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: opts.name ?? "Claude Code (ownsend)", redirect_uris: ["http://127.0.0.1/callback"] }) });
   expect(reg.status).toBe(201);
   const client_id = reg.body.client_id as string;
-  const params = { response_type: "code", client_id, redirect_uri: redirect, code_challenge: await s256(verifier), code_challenge_method: "S256", state: "xyz", scope: opts.scope ?? "courier.read" };
+  const params = { response_type: "code", client_id, redirect_uri: redirect, code_challenge: await s256(verifier), code_challenge_method: "S256", state: "xyz", scope: opts.scope ?? "ownsend.read" };
   const consent = await dash("POST", "/api/oauth/consent", { params, approve: opts.approve ?? true, scope: opts.scope?.includes("operate") ? "operate" : "read" });
   expect(consent.status).toBe(200);
   const to = new URL(consent.body.redirect);
@@ -89,7 +89,7 @@ describe("owner tokens (Settings)", () => {
     // Origin: another site is refused on every method, before auth; our own and loopback pass.
     const { secret: s2 } = await mint("read");
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, s2, { Origin: "https://evil.example" })).status).toBe(403);
-    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, s2, { Origin: "http://courier.example.com" })).status).toBe(403); // scheme counts
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, s2, { Origin: "http://ownsend.example.com" })).status).toBe(403); // scheme counts
     expect((await raw("/mcp/owner", { headers: { Origin: "https://evil.example" } })).status).toBe(403);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, s2, { Origin: ORIGIN })).status).toBe(200);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, s2, { Origin: "http://localhost:3000" })).status).toBe(200);
@@ -191,9 +191,9 @@ describe("OAuth for MCP clients", () => {
     expect((await post({ redirect_uris: [] })).body.error).toBe("invalid_client_metadata");
     expect((await post({ redirect_uris: ["https://ok.example/cb"], token_endpoint_auth_method: "client_secret_basic" })).body.error).toBe("invalid_client_metadata");
     expect((await post({ client_name: "Ownsend", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
-    expect((await post({ client_name: "Coürier official", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
-    const ok = await post({ client_name: "Claude Code (courier)​", redirect_uris: ["https://ok.example/cb", "http://localhost/cb"] });
-    expect(ok.status).toBe(201); expect(ok.body.client_name).toBe("Claude Code (courier)"); expect(ok.body.token_endpoint_auth_method).toBe("none");
+    expect((await post({ client_name: "Öwnsend official", redirect_uris: ["https://ok.example/cb"] })).body.error).toBe("invalid_client_metadata");
+    const ok = await post({ client_name: "Claude Code (ownsend)​", redirect_uris: ["https://ok.example/cb", "http://localhost/cb"] });
+    expect(ok.status).toBe(201); expect(ok.body.client_name).toBe("Claude Code (ownsend)"); expect(ok.body.token_endpoint_auth_method).toBe("none");
     const unnamed = await post({ redirect_uris: ["https://ok.example/cb"] }); expect(unnamed.body.client_name).toBe("ok.example");
   });
 
@@ -255,7 +255,7 @@ describe("OAuth for MCP clients", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, manual)).status).toBe(200);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, `os${manual.slice(2)}`)).status).toBe(401); // another token, not the same one
     // An OAuth connection whose tokens were issued as cr_oa_ / cr_or_.
-    const c = await oauthConnect({ scope: "courier.read" });
+    const c = await oauthConnect({ scope: "ownsend.read" });
     const t = await exchange(c.client_id, c.redirect, c.to.searchParams.get("code")!);
     const conn = (await E.DB.prepare("SELECT id FROM owner_tokens WHERE kind = 'oauth'").first<{ id: string }>())!.id;
     const [access, refresh] = [`cr_oa_${"A".repeat(43)}`, `cr_or_${"R".repeat(43)}`]; const now = Date.now();
@@ -270,18 +270,18 @@ describe("OAuth for MCP clients", () => {
   });
 
   it("the token exchange opens a connection; access tokens work on /mcp/owner with the granted scope; refresh rotates and reuse ends the connection", async () => {
-    const { client_id, redirect, to } = await oauthConnect({ scope: "courier.read courier.operate" });
+    const { client_id, redirect, to } = await oauthConnect({ scope: "ownsend.read ownsend.operate" });
     const code = to.searchParams.get("code")!;
     expect((await exchange(client_id, redirect, code, "short")).body.error).toBe("invalid_request");
     expect((await exchange(client_id, redirect, code, "w".repeat(50))).body.error).toBe("invalid_grant"); // wrong verifier burns the code
     // Fresh approval for the real exchange.
-    const second = await oauthConnect({ scope: "courier.read courier.operate" });
+    const second = await oauthConnect({ scope: "ownsend.read ownsend.operate" });
     const t = await exchange(second.client_id, second.redirect, second.to.searchParams.get("code")!);
     expect(t.status).toBe(200); expect(t.headers.get("Cache-Control")).toBe("no-store");
-    expect(t.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "courier.read courier.operate" });
+    expect(t.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "ownsend.read ownsend.operate" });
     expect(t.body.access_token.startsWith("os_oa_")).toBe(true); expect(t.body.refresh_token.startsWith("os_or_")).toBe(true);
     const conn = await E.DB.prepare("SELECT * FROM owner_tokens WHERE kind = 'oauth'").first<any>();
-    expect(conn).toMatchObject({ name: "Claude Code (courier)", scope: "operate", state: "active", oauth_client_id: second.client_id, created_by: OWNER.sub, hash: null });
+    expect(conn).toMatchObject({ name: "Claude Code (ownsend)", scope: "operate", state: "active", oauth_client_id: second.client_id, created_by: OWNER.sub, hash: null });
     const list = await dash("GET", "/api/settings/owner-tokens"); expect(list.body.tokens.find((x: any) => x.kind === "oauth")).toBeTruthy();
 
     const tools = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, t.body.access_token);
@@ -299,10 +299,10 @@ describe("OAuth for MCP clients", () => {
     expect((await E.DB.prepare("SELECT used_at FROM oauth_tokens WHERE kind = 'refresh' AND connection_id = ?1").bind(conn.id).first<any>()).used_at).toBeNull();
     const ok2 = await form({ grant_type: "refresh_token", refresh_token: t.body.refresh_token, client_id: second.client_id }); expect(ok2.status).toBe(200);
     expect((await E.DB.prepare("SELECT state FROM owner_tokens WHERE id = ?1").bind(conn.id).first<any>()).state).toBe("active");
-    const third = await oauthConnect({ scope: "courier.read" });
+    const third = await oauthConnect({ scope: "ownsend.read" });
     const t3 = await exchange(third.client_id, third.redirect, third.to.searchParams.get("code")!);
     const r1 = await form({ grant_type: "refresh_token", refresh_token: t3.body.refresh_token, client_id: third.client_id });
-    expect(r1.status).toBe(200); expect(r1.body.scope).toBe("courier.read"); expect(r1.body.refresh_token).not.toBe(t3.body.refresh_token);
+    expect(r1.status).toBe(200); expect(r1.body.scope).toBe("ownsend.read"); expect(r1.body.refresh_token).not.toBe(t3.body.refresh_token);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, r1.body.access_token)).status).toBe(200);
     // Replaying the spent refresh token within the grace is a retry: refused but the connection survives...
     expect((await form({ grant_type: "refresh_token", refresh_token: t3.body.refresh_token, client_id: third.client_id })).body.error).toBe("invalid_grant");
@@ -315,7 +315,7 @@ describe("OAuth for MCP clients", () => {
     expect((await form({ grant_type: "refresh_token", refresh_token: r1.body.refresh_token, client_id: third.client_id })).body.error).toBe("invalid_grant");
     expect((await form({ grant_type: "password" })).body.error).toBe("unsupported_grant_type");
     // Pruning keeps spent refresh tokens of live connections (reuse evidence) and drops expired unspent ones.
-    const fourth = await oauthConnect({ scope: "courier.read" });
+    const fourth = await oauthConnect({ scope: "ownsend.read" });
     const t4 = await exchange(fourth.client_id, fourth.redirect, fourth.to.searchParams.get("code")!);
     const r4 = await form({ grant_type: "refresh_token", refresh_token: t4.body.refresh_token, client_id: fourth.client_id }); expect(r4.status).toBe(200);
     const conn4 = await E.DB.prepare("SELECT id FROM owner_tokens WHERE oauth_client_id = ?1").bind(fourth.client_id).first<any>();

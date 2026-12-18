@@ -36,8 +36,8 @@ jobs:
           tag="$GITHUB_REF_NAME"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$tag is not vX.Y.Z"; exit 1; }
           v="${tag#v}"
-          cfg="$(python3 -c 'import re; print(re.search(r"\"COURIER_VERSION\": \"([^\"]+)\"", open("wrangler.jsonc").read()).group(1))')"
-          [ "$cfg" = "$v" ] || { echo "::error::wrangler.jsonc says COURIER_VERSION $cfg, the tag says $v: commit the version first, then tag that commit"; exit 1; }
+          cfg="$(python3 -c 'import re; print(re.search(r"\"OWNSEND_VERSION\": \"([^\"]+)\"", open("wrangler.jsonc").read()).group(1))')"
+          [ "$cfg" = "$v" ] || { echo "::error::wrangler.jsonc says OWNSEND_VERSION $cfg, the tag says $v: commit the version first, then tag that commit"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$tag is not on main"; exit 1; }
           newest="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)"
           [ "$newest" = "$tag" ] || { echo "::error::$tag is older than $newest: an old release is not run again"; exit 1; }

@@ -8,7 +8,7 @@ import { OPERATE_TOOLS } from "../src/mcp-owner";
 /** domain and app lifecycle through the owner MCP server, the same functions as the dashboard's forms. */
 let cf: FakeCloudflare; let op: string; let rd: string;
 async function rpc(body: unknown, token: string) {
-  const res = await server.request("https://courier.example.com/mcp/owner", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${token}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify(body) }, E);
+  const res = await server.request("https://ownsend.example.com/mcp/owner", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${token}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify(body) }, E);
   return JSON.parse(await res.text());
 }
 const call = async (name: string, args: Record<string, unknown> = {}, token = op) => { const r = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, token); if (r.error) throw new Error(JSON.stringify(r.error)); return r.result as { isError: boolean; structuredContent: any }; };
@@ -96,13 +96,13 @@ describe("apps through the owner server", () => {
   it("creates, updates (webhook secret once), grants, keys, archive plan then archive, unarchive", async () => {
     const { domain } = await ok("add_domain", { name: "mail.example.com" }); const id = domain.id as string;
     confirmSend(); for (let i = 0; i < 7; i++) { const o = await ok("run_domain_stage", { id }); if (o.domain.stage === "done") break; }
-    expect((await err("create_app", { name: "courier", grants: [id] })).name).toBe("validation_error");
+    expect((await err("create_app", { name: "ownsend", grants: [id] })).name).toBe("validation_error");
     expect((await err("create_app", { name: "shop", grants: [] })).name).toBe("validation_error");
     expect((await err("create_app", { name: "shop" })).name).toBe("validation_error");
     const made = await ok("create_app", { name: "shop", grants: [id], description: "The shop", default_from: "Shop <no-reply@mail.example.com>" });
     const appId = made.app.id as string; expect(made.key.startsWith("os_live_")).toBe(true);
     expect(JSON.stringify(await E.DB.prepare("SELECT * FROM keys WHERE app_id = ?1").bind(appId).all())).not.toContain(made.key.slice(-20));
-    const up = await ok("update_app", { id: appId, webhook_url: "https://hooks.example.net/courier", daily_budget_recipients: 500, description: null });
+    const up = await ok("update_app", { id: appId, webhook_url: "https://hooks.example.net/ownsend", daily_budget_recipients: 500, description: null });
     expect(up.webhook_secret).toMatch(/^whsec_/); expect(up.shown_once).toBe(true); expect(up.app.daily_budget_recipients).toBe(500); expect(up.app.description ?? "").toBe("");
     expect((await ok("update_app", { id: appId, burst_per_minute: 10 })).webhook_secret).toBeUndefined();
     expect((await err("update_app", { id: appId, daily_budget_recipients: 0 })).name).toBe("validation_error");

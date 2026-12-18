@@ -23,7 +23,7 @@ import * as templates from "./templates";
  * the 401 points at the protected-resource metadata, so an MCP client can start the OAuth flow by itself.
  */
 export const RESOURCE_PATH = "/mcp/owner";
-export const SCOPES = { read: "courier.read", operate: "courier.operate" } as const;
+export const SCOPES = { read: "ownsend.read", operate: "ownsend.operate" } as const;
 
 const S = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra });
 const ID = (what: string) => ({ type: "object", properties: { id: S(`The ${what} id.`) }, required: ["id"] });
@@ -34,7 +34,7 @@ export const READ_TOOLS: readonly ToolDef[] = [
   { name: "search_log", description: "Search the send/receive log: outbound emails, inbound messages and rejected sends across all apps. Filter by direction, app, domain, state, time and a free-text query on recipient, sender, Ownsend id, Message-ID or subject. Paged with cursor.", inputSchema: { type: "object", properties: {
     direction: S("out, in or rejected.", { enum: ["out", "in", "rejected"] }), app: { type: "array", items: S("App id, or `none` for rows without an app."), maxItems: 20 }, domain: { type: "array", items: S("Domain id."), maxItems: 20 },
     attempt: { type: "array", items: S("Outbound state: accepted, sent, partial, failed, unknown, rejected, canceled (a scheduled send canceled before it left; never counted as failed)."), maxItems: 10 }, recipient_outcome: { type: "array", items: S("Per-recipient outcome, e.g. delivered, bounced, complained, suppressed."), maxItems: 10 }, inbound_outcome: { type: "array", items: S("Inbound outcome."), maxItems: 10 }, sandbox: { type: "string", enum: ["only", "hide"], description: "only: just the emails sent with test (sandbox) keys; hide: leave them out." },
-    from: S("ISO time, inclusive lower bound."), to: S("ISO time, exclusive upper bound."), q_type: S("What q matches.", { enum: ["recipient", "sender", "courier_id", "message_id", "subject"] }), q: S("The text to match."), cursor: S("The previous page's next_cursor."), limit: { type: "integer", minimum: 1, maximum: 200, default: 50 } } } },
+    from: S("ISO time, inclusive lower bound."), to: S("ISO time, exclusive upper bound."), q_type: S("What q matches.", { enum: ["recipient", "sender", "ownsend_id", "message_id", "subject"] }), q: S("The text to match."), cursor: S("The previous page's next_cursor."), limit: { type: "integer", minimum: 1, maximum: 200, default: 50 } } } },
   { name: "get_email", description: "One outbound email in full, as the dashboard sees it: bodies while retained, per-recipient status, Cloudflare's response, the event trail and webhook deliveries.", inputSchema: ID("Ownsend email (em_…)") },
   { name: "get_inbound", description: "One inbound message in full: parsed headers, text and html, authentication results, structured addresses, attachments, the rule that matched and the webhook deliveries.", inputSchema: ID("inbound message (in_…)") },
   { name: "get_rejection", description: "One pre-admission rejection: which key, why, what was sent.", inputSchema: ID("rejection") },
@@ -118,7 +118,7 @@ async function run(env: Env, t: OwnerTokenRow, name: string, args: Record<string
       const direction = optStr(args, "direction");
       if (direction && !["out", "in", "rejected"].includes(direction)) throw new HttpError(400, "invalid_parameter", "direction is out, in or rejected.");
       const qt = optStr(args, "q_type");
-      if (qt && !["recipient", "sender", "courier_id", "message_id", "subject"].includes(qt)) throw new HttpError(400, "invalid_parameter", "q_type is not valid.");
+      if (qt && !["recipient", "sender", "ownsend_id", "message_id", "subject"].includes(qt)) throw new HttpError(400, "invalid_parameter", "q_type is not valid.");
       return queryLog(env, { direction: direction as "out" | "in" | "rejected" | undefined, app: optStrList(args, "app"), domain: optStrList(args, "domain"), attempt: optStrList(args, "attempt", 10), recipient_outcome: optStrList(args, "recipient_outcome", 10), inbound_outcome: optStrList(args, "inbound_outcome", 10),
         from: optStr(args, "from") ?? null, to: optStr(args, "to") ?? null, q_type: qt as "recipient" | undefined, q: optStr(args, "q") ?? null, cursor: optStr(args, "cursor") ?? null, limit: optInt(args, "limit", 1, 200, 50), sandbox: (optStr(args, "sandbox") ?? null) as never });
     }
@@ -238,7 +238,7 @@ export const mcpOwner = mcpServer<OwnerTokenRow>({
       throw e;
     }
   },
-  serverInfo: (_t, env) => ({ name: "ownsend-owner", title: "Ownsend (owner)", version: env.COURIER_VERSION }),
+  serverInfo: (_t, env) => ({ name: "ownsend-owner", title: "Ownsend (owner)", version: env.OWNSEND_VERSION }),
   instructions: (t, ctx) => `Operate the Ownsend install at ${ctx.ownHost} as its owner, through the connection "${t.name}" (${t.scope === "operate" ? "read and operate" : "read-only"}). Read tools mirror the dashboard: overview, log search, emails and inbound messages in full, apps, domains, suppressions, alerts, templates, the audit log.${t.scope === "operate" ? " Operate tools do what the dashboard's forms do: pause/resume apps, suppressions, replay deliveries, acknowledge alerts, add and onboard domains (add_domain then run_domain_stage until done), receiving and inbound rules, create and configure apps, keys and webhook secrets, archive, write and publish templates. Every write is audited to the owner. Tools that return a key or secret return it once: show it to the owner, never store it. Before a removal, archive or rotation, confirm with the owner; remove_domain and archive_app default to a plan." : " Writes need a connection with the operate scope."}`,
   tools: (t) => (t.scope === "operate" ? [...READ_TOOLS, ...OPERATE_TOOLS] : READ_TOOLS),
   knownTools: () => [...READ_TOOLS, ...OPERATE_TOOLS],

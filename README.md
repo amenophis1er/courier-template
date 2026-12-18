@@ -1,12 +1,94 @@
 # Ownsend
 
-Transactional email for your own apps, on your own Cloudflare account. One Worker you deploy once; it gives every app a key (and sandbox keys for staging and CI), a Resend-compatible send endpoint, a send log, inbound rules (forward, to an app by webhook or polling, store) and the suppression list, all on Cloudflare Email Sending and Email Routing.
+**An open-source transactional email API for your own apps, on your own Cloudflare account.** A self-hosted alternative to Resend, single-tenant by design: you run your copy, and nobody else's mail passes through it.
 
-Single-tenant by design: you run your copy, nobody else's mail passes through it.
+Ownsend is one Worker you deploy once, and your apps send and receive email through it. Each of them gets its own API key, the senders you grant it and a daily budget, and you get one dashboard that shows every message sent or received and what happened to it. Cloudflare Email Sending and Email Routing move the mail underneath.
+
+[![The Log in Ownsend's dashboard: what each app sent and what came in, each message with its state (sent, delivered, deferred, scheduled, forwarded)](https://ownsend.dev/dashboard-log.webp)](https://ownsend.dev)
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ownsend-dev/ownsend/tree/release)
 
-Site and install guide: [ownsend.dev](https://ownsend.dev).
+[Site](https://ownsend.dev) · [Install guide](https://ownsend.dev/docs/get-started/install/) · [Docs](https://ownsend.dev/docs/) · [Changelog](https://ownsend.dev/changelog/)
+
+## Send an email
+
+Each app sends with its own key. The answer carries the email's `id`; what happened to each recipient then shows in the Log and goes to the app's webhook.
+
+```sh
+curl https://ownsend.example.com/api/emails \
+  -H "Authorization: Bearer $OWNSEND_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "from": "Shop <noreply@mail.example.com>",
+    "to": ["ann@example.org"],
+    "subject": "Your receipt",
+    "text": "Thanks for your order."
+  }'
+```
+
+SDKs: [TypeScript](https://ownsend.dev/docs/sdks/typescript/) (`npm install ownsend`), [Go](https://ownsend.dev/docs/sdks/go/) (`go get github.com/ownsend-dev/ownsend-go`), [Python](https://ownsend.dev/docs/sdks/python/) (`pip install ownsend`).
+
+**Coming from Resend?** Resend's own SDK works with the base URL and the key changed: `new Resend(key, { baseUrl: "https://ownsend.example.com/api" })`. Sending, batches, scheduling, sending with a template and reading an email match, and every release runs Resend's Node SDK against Ownsend. What differs: webhooks are signed with `Ownsend-Signature` rather than Svix headers and have no open or click events, and domains, contacts, audiences and broadcasts are not part of the API. See [Coming from Resend](https://ownsend.dev/docs/get-started/from-resend/) and [Compatibility](https://ownsend.dev/docs/api/compat/).
+
+**Limits.** One message takes up to 50 recipients, 32 attachments, 10 tags and 25 MiB; a batch takes up to 100 emails. An app past its daily budget, or an account past Cloudflare's quota, gets an [error](https://ownsend.dev/docs/api/errors/) that says which.
+
+## Receive email
+
+A domain that receives has rules (Domains › the domain › Rules) that decide what happens to each message: forward it to a verified address, hand it to an app, store it, or drop it. An app with a webhook gets its mail as a signed `inbound.received` event, shortened here:
+
+```json
+{
+  "type": "inbound.received",
+  "data": {
+    "inbound": {
+      "id": "in_01M97…",
+      "from": "Bob <bob@example.org>",
+      "to": ["support@mail.example.com"],
+      "subject": "Re: invoice March",
+      "text": "Hi, attached is the signed invoice.",
+      "auth": { "spf": "pass", "dkim": "pass", "dmarc": "pass" },
+      "attachments": [
+        { "filename": "invoice.pdf", "content_type": "application/pdf", "size": 41200,
+          "url": "https://ownsend.example.com/api/inbound/in_01M97…/attachments/0?exp=…&sig=…" }
+      ]
+    }
+  }
+}
+```
+
+An app without a webhook collects its mail with its key instead, and reads a message in full the same way:
+
+```sh
+curl "https://ownsend.example.com/api/inbound?after=ic_0" \
+  -H "Authorization: Bearer $OWNSEND_KEY"
+```
+
+See [Receiving mail](https://ownsend.dev/docs/api/inbound/) for the whole event, and [Inbound rules](https://ownsend.dev/docs/run/inbound-rules/) for how a message is matched.
+
+## What you get
+
+- **A key per app**, limited to the senders you grant it and to a daily budget. Pause an app or replace its key without touching the others. Sandbox keys (`os_test_…`) are checked and logged like live ones but reach nobody, for staging and CI.
+- **The Log:** every message sent or received, with its state, each recipient's outcome and Cloudflare's delivery events.
+- **Webhooks** per app, signed and retried; a delivery can be replayed from the dashboard.
+- **Inbound rules:** mail to an address on your domain is forwarded to a verified address, posted to an app's webhook with its attachments as links, stored for the app to collect over the API, or dropped.
+- **Suppressions:** the account's suppression list, where Cloudflare puts hard bounces and complaints. A send to an address on it is refused before it reaches Cloudflare.
+- **Domains and DNS:** add `mail.example.com`, and Ownsend shows the records Cloudflare requires beside what your zone already has, adds them and checks them.
+- **Templates** with published versions, **scheduled sends** up to 30 days ahead, and **batches**.
+- **MCP:** every app key is also an MCP server scoped to that app, and the owner has a second one that operates Ownsend itself. [More below](#mcp-for-agents).
+
+## What it costs
+
+Ownsend is free (MIT); you pay Cloudflare only. Sending to real recipients needs the Workers Paid plan ($5 a month), which includes 3,000 outbound messages a month, then $0.35 per 1,000. Inbound mail through Email Routing is free and unlimited. Hard bounces count toward the quota; sends refused at the API, suppressed addresses included, do not. D1, KV, R2 and the queues stay inside the Paid plan's included quotas at ordinary volumes. On the Workers Free plan Email Sending reaches only addresses verified on the account, enough to try Ownsend. Usage and the bill are in the Cloudflare dashboard under Billing; Ownsend's Overview shows the recipients it charged over 24 h and 30 d. Prices as published in December 2026: see [Cloudflare's pricing page](https://developers.cloudflare.com/email-service/platform/pricing/), and [Ownsend vs Resend](https://ownsend.dev/vs/resend/) for the comparison.
+
+## Status
+
+Ownsend is young and pre-1.0: the first release is from December 2026. Each release is a tag with its notes ([releases](https://github.com/ownsend-dev/ownsend/releases), [changelog](https://ownsend.dev/changelog/)), and the `release` branch is always the latest one: it is what the installer and the Deploy button install. Updating applies the release's database migrations, and a released migration is never edited. Until 1.0 a release may still change the API or the dashboard; its notes say so when it does.
+
+Your Ownsend runs on your own account and needs nothing of ours to keep working: the daily update check can be turned off, and the code is MIT.
+
+## Docs
+
+[API reference](https://ownsend.dev/docs/api/) · [Webhooks](https://ownsend.dev/docs/api/webhooks/) · [Receiving mail](https://ownsend.dev/docs/api/inbound/) · [Resend compatibility](https://ownsend.dev/docs/api/compat/) · [Updating](https://ownsend.dev/docs/run/update/) · [Self-hosting](https://ownsend.dev/docs/run/self-hosting/) · [FAQ](https://ownsend.dev/#faq)
 
 ## Install
 
@@ -34,8 +116,21 @@ Ownsend tells you when a release is out: once a day it fetches `https://ownsend.
 ### Deploy button
 
 1. Click **Deploy to Cloudflare** above. Cloudflare copies the template into a repository of yours, creates the D1 database, the KV namespace, the R2 bucket and the queues, and deploys the Worker. On the setup page paste any random string of 32+ characters as `ENCRYPTION_KEY` (`openssl rand -base64 32`).
-2. Open the Worker's address with `/app/` at the end. Ownsend's first page sets up Cloudflare Access for you: paste a token (pre-filled link: Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit) and your email, and Ownsend creates the Access application, allows you and sets the two secrets; the token is used for those calls and dropped. The same page lists the three steps for doing it by hand: create a Cloudflare Access self-hosted application for `<worker host>` with path `app` (and `app/*`) allowing your email, copy its audience tag and your team domain, and add them to the Worker as the secrets `POLICY_AUD` and `TEAM_DOMAIN` (Settings → Variables and Secrets; no redeploy needed).
-   Or protect it with a **passkey** instead, with no Zero Trust at all: the page gives you a claim code; set the Worker variable `CLAIM_CODE` to it (Settings → Variables and Secrets, then Deploy) to prove you control the Worker, and register your passkey (Touch ID, Windows Hello, a security key, a password manager). Access brings single sign-on, device rules and more users without code; a passkey brings nothing to manage. Both can be layered later (Settings › Account › Passkeys: "Cloudflare Access, then a passkey").
+2. Open the Worker's address with `/app/` at the end and choose how the dashboard is protected. A passkey brings nothing to manage; Access brings single sign-on, device rules and more users without code. Both can be layered later (Settings › Account › Passkeys: "Cloudflare Access, then a passkey").
+
+   **Option A: a passkey**, with no Zero Trust at all.
+   1. The page gives you a claim code.
+   2. Set the Worker variable `CLAIM_CODE` to it (Settings → Variables and Secrets, then Deploy), to prove you control the Worker.
+   3. Register your passkey (Touch ID, Windows Hello, a security key, a password manager).
+
+   **Option B: Cloudflare Access**, set up by the page.
+   1. Create a token from the page's pre-filled link (Access Apps and Policies Edit, Access Organizations Read, Workers Scripts Edit).
+   2. Paste it with your email. Ownsend creates the Access application, allows you and sets the two secrets; the token is used for those calls and dropped.
+
+   Or set Access up by hand, as the same page lists:
+   1. Create a Cloudflare Access self-hosted application for `<worker host>` with path `app` (and `app/*`), allowing your email.
+   2. Copy its audience tag and your team domain.
+   3. Add them to the Worker as the secrets `POLICY_AUD` and `TEAM_DOMAIN` (Settings → Variables and Secrets; no redeploy needed).
 3. Open `/app/` again, sign in through Access or with the passkey: you are the owner, and the first-run page takes over (claim, Cloudflare API token, first sending domain, first app and key, a test send with that key). It is one card without the dashboard around it; once complete, everything it set up is managed in the dashboard.
 
 A custom domain (`ownsend.<your zone>`) can be added any time under the Worker's Settings → Domains & Routes; update the Access application's domain to match. A passkey is bound to the address it was made on: on the new domain, the sign-in page's recovery (a new claim code in `CLAIM_CODE`) registers one there. The same recovery covers lost devices.
@@ -113,20 +208,26 @@ By hand instead: delete the Access application, revoke Ownsend's API token (Prof
 
 ### What Ownsend needs from Cloudflare
 
-Email Sending and Email Routing on the account, a zone for the sending domain, and a Cloudflare API token the wizard helps you create (Email Sending, Email Routing, DNS, Zone Settings, Analytics on that zone). Cloudflare Access (Zero Trust, free plan is enough) protects the dashboard. The `/api/*` routes stay open to your apps' keys.
+Email Sending and Email Routing on the account, and a zone for the sending domain.
 
-**What it costs.** Ownsend is free; you pay Cloudflare only. Sending to real recipients needs the Workers Paid plan ($5 a month), which includes 3,000 outbound messages a month, then $0.35 per 1,000. Inbound mail through Email Routing is free and unlimited. Hard bounces count toward the quota; sends refused at the API, suppressed addresses included, do not. D1, KV, R2 and the queues stay inside the Paid plan's included quotas at ordinary volumes. On the Workers Free plan Email Sending reaches only addresses verified on the account, enough to try Ownsend. Usage and the bill are in the Cloudflare dashboard under Billing; Ownsend's Overview shows the recipients it charged over 24 h and 30 d. Prices as published in December 2026: see [Cloudflare's pricing page](https://developers.cloudflare.com/email-service/platform/pricing/).
+A Cloudflare API token, which the installer makes for you and the first-run page helps you create on the other two paths. It can edit Email Sending, Email Routing (rules and addresses), DNS records, zone settings and queues, and read zones, D1 and account analytics. It cannot deploy or delete a Worker, a database or a bucket.
+
+The dashboard is protected by a passkey or by Cloudflare Access (Zero Trust; the free plan is enough). The `/api/*` routes stay open to your apps' keys.
+
+What you pay Cloudflare is under [What it costs](#what-it-costs).
 
 ## Develop
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # fill in ENCRYPTION_KEY, TEAM_DOMAIN, POLICY_AUD
+cp .dev.vars.example .dev.vars   # fill in ENCRYPTION_KEY
 npm run migrate:local
 npm run dev                      # http://localhost:8787
 npm test
 npm run check
 ```
+
+`TEAM_DOMAIN` and `POLICY_AUD` are only for Cloudflare Access. Without them the first page offers a passkey: add the claim code it shows to `.dev.vars` as `CLAIM_CODE`.
 
 `wrangler types` regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`.
 

@@ -1,6 +1,6 @@
 /** The Cloudflare calls the installer makes with the visitor's OAuth token. Every request names itself: the
  *  OAuth and API edges refuse a client without a User-Agent (error 1010). */
-export const UA = "courier-installer/1 (+https://install.ownsend.dev/install/)";
+export const UA = "ownsend-installer/1 (+https://install.ownsend.dev/install/)";
 export const API = "https://api.cloudflare.com/client/v4";
 export const DASH = "https://dash.cloudflare.com";
 

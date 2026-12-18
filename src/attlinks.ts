@@ -41,7 +41,7 @@ export async function publicHost(env: Env): Promise<string | undefined> {
 }
 
 /**
- * The Worker's own script name. The deploy form lets the project be renamed (`courier-acme` when the repo name `courier`
+ * The Worker's own script name. The deploy form lets the project be renamed (`ownsend-acme` when the repo name `ownsend`
  * is taken) while the variable WORKER_NAME keeps its default, so the name is learnt from the workers.dev address when
  * there is one: `<script>.<subdomain>.workers.dev`. The Access setup checks the script exists under it and the Email
  * Routing catch-all points at it. Precedence: the workers.dev host of this request, the one remembered from an earlier
@@ -52,7 +52,7 @@ export function workerNameFromHost(host: string | undefined): string | undefined
   return m?.[1];
 }
 export async function workerName(env: Env, host?: string): Promise<string> {
-  return workerNameFromHost(host) ?? (await env.KV.get("worker:v1")) ?? env.WORKER_NAME ?? "courier";
+  return workerNameFromHost(host) ?? (await env.KV.get("worker:v1")) ?? env.WORKER_NAME ?? "ownsend";
 }
 
 /** Remembers the dashboard's host for publicHost() (a no-op when PUBLIC_HOST is set) and the script name a workers.dev host reveals. */

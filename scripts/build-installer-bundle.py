@@ -51,14 +51,14 @@ for p in sorted(assets_dir.rglob("*")):
 
 v = cfg["vars"]
 manifest = {
-    "version": v["COURIER_VERSION"],
+    "version": v["OWNSEND_VERSION"],
     "compatibility_date": cfg["compatibility_date"],
     "compatibility_flags": cfg.get("compatibility_flags", []),
     # Install-specific values (Access, the public host) are not carried: a fresh install has neither.
-    "vars": {k: v[k] for k in ("COURIER_VERSION", "D1_DATABASE_NAME")},
+    "vars": {k: v[k] for k in ("OWNSEND_VERSION", "D1_DATABASE_NAME")},
     "crons": cfg["triggers"]["crons"],
     "d1": {"binding": cfg["d1_databases"][0]["binding"], "name": cfg["d1_databases"][0]["database_name"]},
-    "kv": {"binding": cfg["kv_namespaces"][0]["binding"], "title": "courier"},
+    "kv": {"binding": cfg["kv_namespaces"][0]["binding"], "title": "ownsend"},
     "r2": {"binding": cfg["r2_buckets"][0]["binding"], "bucket": cfg["r2_buckets"][0]["bucket_name"]},
     "queues": cfg["queues"],
     "assets": {"binding": cfg["assets"]["binding"], "run_worker_first": cfg["assets"].get("run_worker_first", False), "files": files},

@@ -11,7 +11,7 @@ import { enqueueDue } from "./queued";
  * `POST /api/emails/batch`, Resend's batch: up to 100 emails, ids returned in request order.
  *
  * Every email is checked and admitted (charged, its attempt and recipients written) in the request, then sent from the
- * courier-jobs queue (`dispatchQueued`): the request does no Cloudflare call, so its time and query count do not grow with
+ * ownsend-jobs queue (`dispatchQueued`): the request does no Cloudflare call, so its time and query count do not grow with
  * Cloudflare's latency, and the ids come back at once. GET /emails/:id says `accepted` until the queue has sent the email.
  *
  * Validation (header `x-batch-validation`, as Resend's SDK sends it):

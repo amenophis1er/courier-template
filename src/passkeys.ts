@@ -21,7 +21,7 @@ import { readJson, str, type Body } from "./validate";
  * that allows exactly one registration: the first one on a fresh install, or a new passkey for the existing owner
  * (recovery: lost devices, or a new host after a custom domain, since a passkey is bound to the host it was made on).
  *
- * Sessions: cookie `courier_session` (HttpOnly, Secure, SameSite=Lax, Path=/app), random id, row keyed by its hash,
+ * Sessions: cookie `ownsend_session` (HttpOnly, Secure, SameSite=Lax, Path=/app), random id, row keyed by its hash,
  * 30 days. Mutations are protected by the dashboard's Origin check; the auth endpoints check Origin themselves.
  * Tickets, challenges and spent codes live in D1 (`auth_tokens`) so that consuming one is atomic: a challenge or a
  * ticket is deleted in the same statement that reads it, and a code is spent by a primary-key insert in the same
@@ -42,7 +42,7 @@ export const SESSION_TTL_MS = 30 * 24 * 3_600_000;
 /** A session opened by the installer's Cloudflare sign-in without a passkey: a borrowed computer, so it ends the same day. */
 export const ONCE_TTL_MS = 12 * 3_600_000;
 const TICKET_TTL_S = 600, CODE_TTL_S = 3600, CHALLENGE_TTL_S = 300;
-const COOKIE = { session: "courier_session", claim: "courier_claim", ticket: "courier_ticket", challenge: "courier_wa" } as const;
+const COOKIE = { session: "ownsend_session", claim: "ownsend_claim", ticket: "ownsend_ticket", challenge: "ownsend_wa" } as const;
 const PER_IP = { max: 8, windowS: 15 * 60 }; // per client only: a shared bucket would let strangers lock the owner out
 
 // ---- Mode and owner -------------------------------------------------------------------------------------------------------
@@ -550,5 +550,5 @@ export async function publicState(env: Env, req: Request, accessOwner: Identity 
   const s = await sessionOf(env, req);
   const { rpID } = rp(req, env);
   const here = st.owner_sub ? (await env.DB.prepare("SELECT count(*) AS n FROM passkeys WHERE owner_sub = ?1 AND rp_id = ?2").bind(st.owner_sub, rpID).first<{ n: number }>())?.n ?? 0 : 0;
-  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ...(await (async () => { const t = await ticketOf(env, req); return { ticket: !!t, ...(t?.email && !st.owner_sub ? { enroll_email: t.email } : {}), ...(t?.recover && t.recover === st.owner_sub ? { recovery: true } : {}) }; })()), version: env.COURIER_VERSION };
+  return { mode: st.mode, access_configured: st.access_configured, has_owner: !!st.owner_sub, logged_in: !!s && s.owner_sub === st.owner_sub && (!accessOwner || s.owner_sub === accessOwner.sub), access_owner: !!accessOwner, host: rpID, passkeys_here: here, ...(await (async () => { const t = await ticketOf(env, req); return { ticket: !!t, ...(t?.email && !st.owner_sub ? { enroll_email: t.email } : {}), ...(t?.recover && t.recover === st.owner_sub ? { recovery: true } : {}) }; })()), version: env.OWNSEND_VERSION };
 }

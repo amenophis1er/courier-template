@@ -40,12 +40,12 @@ export async function systemAuthed(env: Env): Promise<Authed | null> {
   return app ? { app, key: SYSTEM_KEY } : null;
 }
 
-/** The oldest sendable domain the system app may send from, as `courier@<name>`. */
+/** The oldest sendable domain the system app may send from, as `ownsend@<name>`. */
 export async function systemSender(env: Env): Promise<string | null> {
   const d = await env.DB.prepare(
     "SELECT d.name FROM domains d JOIN grants g ON g.domain_id = d.id AND g.app_id = ?1 WHERE d.removed_at IS NULL AND d.sending_state = 'verified' AND d.drop_suppressed = 1 AND d.drop_suppressed_confirmed_at IS NOT NULL ORDER BY d.created_at LIMIT 1",
   ).bind(SYSTEM_APP_ID).first<{ name: string }>();
-  return d ? `courier@${d.name}` : null;
+  return d ? `ownsend@${d.name}` : null;
 }
 
 interface Settings {
@@ -195,9 +195,9 @@ async function shortHash(s: string) {
  * (4xx), given up and reported so one bad row never blocks the rest; retry: try again next run; stop: storage or a bug.
  */
 async function sendOne(env: Env, authed: Authed, report: NoticeReport, m: { from: string; to: string; subject: string; text: string; key: string; host?: string; label: string }): Promise<"sent" | "refused" | "retry" | "stop"> {
-  const req = new Request(`https://${m.host ?? "courier.internal"}/api/emails`, {
+  const req = new Request(`https://${m.host ?? "ownsend.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": m.key },
-    body: JSON.stringify({ from: `Ownsend <${m.from}>`, to: [m.to], subject: m.subject, text: m.text, tags: [{ name: "courier", value: "alert" }] }),
+    body: JSON.stringify({ from: `Ownsend <${m.from}>`, to: [m.to], subject: m.subject, text: m.text, tags: [{ name: "ownsend", value: "alert" }] }),
   });
   try {
     const out = await sendEmail(env, authed, req, "", { ownHost: m.host });
@@ -242,7 +242,7 @@ export async function postAlertHook(env: Env, s: Pick<Settings, "alert_webhook_u
   const timer = setTimeout(() => ctrl.abort(), WEBHOOK_TIMEOUT_MS);
   try {
     const res = await outbound.fetch(url, { method: "POST", redirect: "manual", signal: ctrl.signal, body,
-      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.COURIER_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload([secret], body), "Ownsend-Event-Id": eventId } });
+      headers: { "Content-Type": "application/json", "User-Agent": `Ownsend/${env.OWNSEND_VERSION ?? "dev"}`, "Ownsend-Signature": await signPayload([secret], body), "Ownsend-Event-Id": eventId } });
     await res.body?.cancel().catch(() => {});
     return res.status >= 200 && res.status < 300 ? { ok: true, status: res.status, error: null } : { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (e) {

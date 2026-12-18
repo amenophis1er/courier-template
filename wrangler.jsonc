@@ -1,11 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "courier",
+  "name": "ownsend",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   // The deploy button gives the Worker a workers.dev address; add a custom domain under Settings → Domains & Routes later.
-  // No preview URLs: a `<tag>-courier….workers.dev` host would be remembered as the address of the dashboard and break passkeys.
+  // No preview URLs: a `<tag>-ownsend….workers.dev` host would be remembered as the address of the dashboard and break passkeys.
   "workers_dev": true,
   "preview_urls": false,
   // Everything passes through the Worker; /app/* is gated by the Access JWT before any asset is served.
@@ -13,21 +13,21 @@
   // Variables added in the dashboard (CLAIM_CODE for a passkey registration, Access secrets set by hand) survive a deploy.
   "keep_vars": true,
   "vars": {
-    // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). COURIER_VERSION is stamped by the release.
-    "COURIER_VERSION": "0.1.39",
+    // TEAM_DOMAIN, POLICY_AUD and ENCRYPTION_KEY are secrets (see .dev.vars.example). OWNSEND_VERSION is stamped by the release.
+    "OWNSEND_VERSION": "0.1.39",
     // The Worker's own name: the Email Routing catch-all Ownsend creates points at it.
-    "WORKER_NAME": "courier",
-    "D1_DATABASE_NAME": "courier"
+    "WORKER_NAME": "ownsend",
+    "D1_DATABASE_NAME": "ownsend"
   },
   // The zero ids are placeholders: the deploy button replaces them with the resources it creates; from a clone, put your own in.
-  "d1_databases": [{ "binding": "DB", "database_name": "courier", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "ownsend", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
   "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
-  "r2_buckets": [{ "binding": "R2", "bucket_name": "courier" }],
+  "r2_buckets": [{ "binding": "R2", "bucket_name": "ownsend" }],
   "queues": {
-    "producers": [{ "binding": "JOBS", "queue": "courier-jobs" }],
+    "producers": [{ "binding": "JOBS", "queue": "ownsend-jobs" }],
     "consumers": [
-      { "queue": "courier-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
-      { "queue": "courier-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
+      { "queue": "ownsend-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 },
+      { "queue": "ownsend-jobs", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
     ]
   },
   "triggers": { "crons": ["*/5 * * * *", "*/15 * * * *", "17 3 * * *"] },

@@ -21,7 +21,7 @@ export interface SuppressionRow { address_norm: string; scope: string; reason: s
 export interface SuppressionView { id: string; address: string; scope: string; reason: string; source: string; expires_at: string | null; last_hit: { id: string; at: string } | null; synced_at: string; read_only: boolean; probe?: true; leftover?: true }
 
 const REASONS: Record<string, string> = { manual: "manual", complaint: "complaint", hard_bounce: "bounce_hard", soft_bounce: "bounce_soft", policy: "policy" };
-export const PROBE_NOTE = "courier_probe";
+export const PROBE_NOTE = "ownsend_probe";
 const isProbe = (s: CfSuppression) => s.note === PROBE_NOTE || /^suppressed-probe@/.test(s.email.toLowerCase());
 
 /** The cache row Cloudflare's entry maps to. Scope is `account` or the sending domain (lowercase). */
@@ -30,8 +30,8 @@ export function mapSuppression(s: CfSuppression): Pick<SuppressionRow, "address_
   return {
     address_norm: s.email.trim().toLowerCase(),
     scope: s.scope?.type === "sending_domain" && s.scope.value ? s.scope.value.toLowerCase().replace(/\.$/, "") : "account",
-    reason: probe ? "courier_probe" : REASONS[s.reason ?? ""] ?? (s.reason ? s.reason.slice(0, 32) : "manual"),
-    source: probe ? "courier" : s.read_only ? "cloudflare" : "owner",
+    reason: probe ? "ownsend_probe" : REASONS[s.reason ?? ""] ?? (s.reason ? s.reason.slice(0, 32) : "manual"),
+    source: probe ? "ownsend" : s.read_only ? "cloudflare" : "owner",
     cf_id: s.id,
     expires_at: s.expires_at ?? null,
     read_only: s.read_only ? 1 : 0,
@@ -125,7 +125,7 @@ export function suppressionView(r: SuppressionRow & { hit_at?: string | null }, 
     id: suppressionId(r), address: r.address_norm, scope: r.scope, reason: r.reason ?? "manual", source: r.source ?? "cloudflare", expires_at: r.expires_at,
     last_hit: r.last_hit_attempt_id && r.hit_at ? { id: r.last_hit_attempt_id, at: r.hit_at } : null, synced_at: r.synced_at, read_only: r.read_only === 1,
   };
-  if (r.reason === "courier_probe") { v.probe = true; if (liveDomains && !liveDomains.has(probeDomain(r.address_norm))) v.leftover = true; }
+  if (r.reason === "ownsend_probe") { v.probe = true; if (liveDomains && !liveDomains.has(probeDomain(r.address_norm))) v.leftover = true; }
   return v;
 }
 
@@ -179,7 +179,7 @@ export async function addSuppression(env: Env, body: Record<string, unknown>, ac
     throw provider(e);
   }
   const m = mapSuppression({ ...made, email: made.email ?? norm, scope: made.scope ?? { type: "account" }, reason: made.reason ?? "manual", read_only: made.read_only ?? false });
-  const row: SuppressionRow = { ...m, source: "owner", reason: m.reason === "courier_probe" ? "manual" : m.reason, last_hit_attempt_id: null, synced_at: now, misses: 0, created_at: now };
+  const row: SuppressionRow = { ...m, source: "owner", reason: m.reason === "ownsend_probe" ? "manual" : m.reason, last_hit_attempt_id: null, synced_at: now, misses: 0, created_at: now };
   await env.DB.batch([
     env.DB.prepare(UPSERT).bind(row.address_norm, row.scope, row.reason, row.source, row.cf_id, row.expires_at, row.read_only, now),
     auditStatement(env, actor.sub, "suppression.add", row.address_norm, { cf_id: row.cf_id, scope: row.scope }, actor.ip),
@@ -206,7 +206,7 @@ export async function removeSuppression(env: Env, id: string, actor: { sub: stri
   if (!row) throw new HttpError(404, "not_found", "No suppression with that id. Refresh the list.");
   if (row.read_only) throw new HttpError(409, "read_only", "Cloudflare marks this entry read-only; it expires on its own.");
   // Protected while Ownsend has the domain (a removal that did not finish included); a leftover of a removed domain may go.
-  if (row.reason === "courier_probe" && (await env.DB.prepare("SELECT 1 AS x FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(probeDomain(row.address_norm)).first())) {
+  if (row.reason === "ownsend_probe" && (await env.DB.prepare("SELECT 1 AS x FROM domains WHERE name = ?1 AND removed_at IS NULL").bind(probeDomain(row.address_norm)).first())) {
     throw new HttpError(409, "probe_address", "This is the test address of a domain Ownsend has; it stays suppressed so the suppression check can run. Removing the domain removes it.");
   }
   if (row.cf_id) {

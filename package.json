@@ -1,5 +1,5 @@
 {
-  "name": "courier",
+  "name": "ownsend",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -50,7 +50,7 @@
       "ENCRYPTION_KEY": {
         "description": "Encrypts the Cloudflare API token at rest. Paste any random string of 32+ characters, e.g. the output of `openssl rand -base64 32`. Keep it: changing it later locks the stored Cloudflare token and every webhook signing secret."
       },
-      "COURIER_VERSION": {
+      "OWNSEND_VERSION": {
         "description": "Shown in the dashboard footer. Leave as is."
       },
       "WORKER_NAME": {

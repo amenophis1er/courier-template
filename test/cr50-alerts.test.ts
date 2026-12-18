@@ -9,7 +9,7 @@ import { systemGrantsSync } from "../src/domains";
 import { plusMs, nowIso } from "../src/ids";
 
 /** alert notices by webhook as well as email, muted kinds, quiet hours with a digest, and four new triggers. */
-const HOOK = "https://hooks.example.net/courier";
+const HOOK = "https://hooks.example.net/ownsend";
 type Hit = { url: string; body: any; sig: string | null; event: string | null };
 let hits: Hit[] = [];
 let hookStatus = 200;
@@ -103,19 +103,19 @@ describe("webhook notices", () => {
   it("an alert posts a signed payload Slack and Discord can show, once for the opening and once for the recovery", async () => {
     const secret = await setHook();
     await openAlert(E, "domain_failed", "dom_a", { domain: "a.example.com", failed_stage: "dns_ready", error: "DNS not ready" });
-    let r = await sendAlertNotices(E, "courier.example.com");
+    let r = await sendAlertNotices(E, "ownsend.example.com");
     expect(r).toMatchObject({ sent: 1, hooks: 1 });
     expect(hits).toHaveLength(1);
     const h = hits[0];
     expect(h.url).toBe(HOOK);
-    expect(h.body).toMatchObject({ type: "alert.opened", text: expect.stringContaining("a.example.com"), content: expect.stringContaining("a.example.com"), data: { kind: "domain_failed", scope: "dom_a", state: "open", link: "https://courier.example.com/app/domains/dom_a", ownsend: "courier.example.com" } });
+    expect(h.body).toMatchObject({ type: "alert.opened", text: expect.stringContaining("a.example.com"), content: expect.stringContaining("a.example.com"), data: { kind: "domain_failed", scope: "dom_a", state: "open", link: "https://ownsend.example.com/app/domains/dom_a", ownsend: "ownsend.example.com" } });
     const [t, v1] = h.sig!.split(",").map((p) => p.split("=")[1]);
     expect(v1).toBe(await hmacHex(secret, `${t}.${JSON.stringify(h.body)}`));
     expect(h.event).toMatch(/^alert_al_.+_opened$/);
     expect(await sendAlertNotices(E)).toEqual({ sent: 0, held: 0, skipped: 0, errors: [] });
     expect(hits).toHaveLength(1);
     await resolveAlert(E, "domain_failed", "dom_a");
-    r = await sendAlertNotices(E, "courier.example.com");
+    r = await sendAlertNotices(E, "ownsend.example.com");
     expect(r).toMatchObject({ sent: 1, hooks: 1 });
     expect(hits[1].body).toMatchObject({ type: "alert.resolved", data: { state: "resolved" } });
   });
@@ -264,7 +264,7 @@ describe("muted kinds, quiet hours and the digest", () => {
     const q = await sendAlertNotices(E, undefined, undefined, Infinity, night);
     expect(q.quiet).toContain("quiet hours");
     expect(sentMails()).toHaveLength(0); expect(hits).toHaveLength(0);
-    const r = await sendAlertNotices(E, "courier.example.com", "2026-12-11T07", Infinity, new Date("2026-12-11T07:05:00Z"));
+    const r = await sendAlertNotices(E, "ownsend.example.com", "2026-12-11T07", Infinity, new Date("2026-12-11T07:05:00Z"));
     expect(r).toMatchObject({ sent: DIGEST_MIN, digest: DIGEST_MIN, hooks: 3 });
     expect(sentMails()).toHaveLength(1);
     expect(sentMails()[0].subject).toBe("[Ownsend] 3 alerts opened");

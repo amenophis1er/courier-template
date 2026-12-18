@@ -401,8 +401,8 @@ export async function testSend(env: Env, idOrAlias: string, values: unknown, hos
   if (!authed || !sysFrom) throw new HttpError(409, "no_sendable_domain", "No verified domain to send the test from yet.");
   const r = render(t, resolveValues(decls(t), values, "values"));
   // From the system app's address: the template's own from may be on a domain only some apps hold.
-  const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: `Ownsend <${sysFrom}>`, to: [s.owner_email], subject: `[Test] ${r.subject ?? t.name}`, html: r.html, ...(r.text ? { text: r.text } : {}), tags: [{ name: "courier", value: "template-test" }] }) });
+  const req = new Request(`https://${host ?? "ownsend.internal"}/api/emails`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from: `Ownsend <${sysFrom}>`, to: [s.owner_email], subject: `[Test] ${r.subject ?? t.name}`, html: r.html, ...(r.text ? { text: r.text } : {}), tags: [{ name: "ownsend", value: "template-test" }] }) });
   const out = await sendEmail(env, authed, req, actor.ip, { ownHost: host });
   await audit(env, actor.sub, "template.test", t.id, { name: t.name, to: s.owner_email, status: out.status }, actor.ip);
   return { ok: out.status < 300, to: s.owner_email, id: (out.body as { id?: string }).id ?? null };

@@ -19,7 +19,7 @@ import { keyIsLive, type AppRow, type KeyRow } from "./keys";
 import { workerName } from "./attlinks";
 
 /**
- * Of several accounts a token reaches, the one this Worker runs in: its `courier-jobs` queue is consumed by this Worker's
+ * Of several accounts a token reaches, the one this Worker runs in: its `ownsend-jobs` queue is consumed by this Worker's
  * script (needs Queues Read, which Ownsend's token has), or a script by this name exists there (Workers Scripts, which the
  * install token has). Exactly one match wins; none or several, and the owner is asked. Remembered once known.
  */
@@ -181,9 +181,9 @@ async function liveApp(env: Env, s: SetupState): Promise<{ app: AppRow; key: Key
 export function teamHost(v: string | undefined): string | null { if (!v) return null; try { return new URL(v).host; } catch { return v; }
 }
 
-/** The test's From: the first app's name as a local part on the chosen domain, or the system app's courier@. */
+/** The test's From: the first app's name as a local part on the chosen domain, or the system app's ownsend@. */
 export function testSender(app: AppRow | null, domain: string): { address: string; name: string } {
-  if (!app) return { address: `courier@${domain}`, name: "Ownsend" };
+  if (!app) return { address: `ownsend@${domain}`, name: "Ownsend" };
   const local = app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "test";
   return { address: `${local}@${domain}`, name: app.name };
 }
@@ -198,9 +198,9 @@ const currentTest = (s: SetupState): TestRec | undefined => (s.current ? s.tests
 export interface D1Info { uuid: string; name: string; file_size: number }
 /** What the D1 line of the permission test says when it passes. */
 export const d1Detail = (db: D1Info) => `${db.name}: ${(db.file_size / 1024 ** 2).toFixed(1)} MB`;
-/** Ownsend's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "courier") is looked up on the account. */
+/** Ownsend's own D1 database by name: the binding carries no name or id, so `D1_DATABASE_NAME` (default "ownsend") is looked up on the account. */
 export async function findDatabase(env: Env, creds?: Credentials): Promise<D1Info> {
-  const name = env.D1_DATABASE_NAME || "courier";
+  const name = env.D1_DATABASE_NAME || "ownsend";
   const opts = creds ? { creds, timeoutMs: PROBE_TIMEOUT_MS } : {};
   // `name` is a search, not an exact filter: walk the pages until the exact name shows up (5 pages of 100 is plenty).
   let hit: { uuid: string; name: string } | undefined;
@@ -385,7 +385,7 @@ export async function testPermissions(env: Env, creds: Credentials): Promise<Per
     run("Email Sending: Read", true, async () => { await call("GET", "/accounts/{account_id}/email/sending/suppressions?per_page=1"); return "suppression list readable"; }),
     run("Email Sending: dry run", true, async () => {
       if (!zone) noZone();
-      await call("POST", `/zones/${zone.id}/email/sending/subdomains/preview`, { name: `courier-token-check.${zone.name}` });
+      await call("POST", `/zones/${zone.id}/email/sending/subdomains/preview`, { name: `ownsend-token-check.${zone.name}` });
       return `preview on ${zone.name} accepted; Email Sending Write is proven by the first domain`;
     }),
     run("Zone Settings: Read", true, async () => {
@@ -544,12 +544,12 @@ export async function sendTest(env: Env, body: Body, actor: { sub: string; ip: s
   s.current = hash;
   s.lock_until = new Date(Date.now() + RESEND_LOCK_MS).toISOString();
   await save(env, s);
-  const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, {
+  const req = new Request(`https://${host ?? "ownsend.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({
       from: `${sender.name} <${sender.address}>`, to: [to.address], subject: "Ownsend test message",
       text: `This is the test message from your Ownsend${wiz?.key ? `, sent by the app ${authed.app.name} with its key` : ""}.\n\nIf you can read this, the domain ${d.name}, the API token and the event subscription work end to end. Tick "I received it" in the wizard to finish.`,
-      tags: [{ name: "courier", value: "setup-test" }],
+      tags: [{ name: "ownsend", value: "setup-test" }],
     }),
   });
   let out: Awaited<ReturnType<typeof sendEmail>>;

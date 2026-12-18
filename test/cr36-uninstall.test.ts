@@ -40,7 +40,7 @@ async function cf(input: RequestInfo | URL, init?: RequestInit): Promise<Respons
   if (ds && ds[1] === w.dep!.name) {
     const d = w.dep!;
     if (ds[2]) return d.alive ? ok({ bindings: [
-      ...(d.version ? [{ type: "plain_text", name: "COURIER_VERSION", text: "0.1.8" }] : []),
+      ...(d.version ? [{ type: "plain_text", name: "OWNSEND_VERSION", text: "0.1.8" }] : []),
       ...(d.publicHost ? [{ type: "plain_text", name: "PUBLIC_HOST", text: d.publicHost }] : []),
       { type: "d1", name: "DB", id: d.db }, { type: "kv_namespace", name: "KV", namespace_id: hex(3) }, { type: "r2_bucket", name: "R2", bucket_name: d.bucketName ?? "dep-bucket" },
       { type: "queue", name: "JOBS", queue_name: "dep-jobs" },
@@ -55,17 +55,17 @@ async function cf(input: RequestInfo | URL, init?: RequestInit): Promise<Respons
   if (path === `${A}/access/apps` && method === "GET") return w.accessOff ? err(403, 12006, w.accessOff === "off" ? "access.api.error.not_enabled: Access is not enabled." : "Access: forbidden") : ok(w.apps);
   const aq = path.match(/^\/accounts\/[^/]+\/access\/apps\/([^/]+)$/);
   if (aq) { const app = w.apps.find((x) => x.id === aq[1]); if (!app) return err(404, 12130, "nf"); if (method === "GET") return ok(app); w.apps = w.apps.filter((x) => x !== app); return ok(null); }
-  if (path === `${A}/workers/scripts/courier/settings`) return w.worker ? ok({ bindings: [
-    { type: "plain_text", name: "COURIER_VERSION", text: "0.1.9" },
+  if (path === `${A}/workers/scripts/ownsend/settings`) return w.worker ? ok({ bindings: [
+    { type: "plain_text", name: "OWNSEND_VERSION", text: "0.1.9" },
     ...(w.extraFirst ? [{ type: "d1", name: "OLD_DB", id: OTHER_DB }] : []),
-    ...(w.noDb ? [] : [{ type: "d1", name: "DB", id: w.rebindDb ?? DB }]), { type: "kv_namespace", name: "KV", namespace_id: hex(1) }, { type: "r2_bucket", name: "R2", bucket_name: "courier" },
-    { type: "queue", name: "JOBS", queue_name: "courier-jobs" }, { type: "queue", name: "EVENTS", queue_name: "courier-events" },
+    ...(w.noDb ? [] : [{ type: "d1", name: "DB", id: w.rebindDb ?? DB }]), { type: "kv_namespace", name: "KV", namespace_id: hex(1) }, { type: "r2_bucket", name: "R2", bucket_name: "ownsend" },
+    { type: "queue", name: "JOBS", queue_name: "ownsend-jobs" }, { type: "queue", name: "EVENTS", queue_name: "ownsend-events" },
   ] }) : err(404, 10007, "not found");
-  if (path === `${A}/workers/scripts` && method === "GET") return ok([...(w.worker ? [{ id: "courier", created_on: w.workerCreated }] : []), ...(w.dep?.alive ? [{ id: w.dep.name, created_on: w.dep.created }] : [])]);
-  if (path === `${A}/workers/scripts/courier` && method === "DELETE") {
+  if (path === `${A}/workers/scripts` && method === "GET") return ok([...(w.worker ? [{ id: "ownsend", created_on: w.workerCreated }] : []), ...(w.dep?.alive ? [{ id: w.dep.name, created_on: w.dep.created }] : [])]);
+  if (path === `${A}/workers/scripts/ownsend` && method === "DELETE") {
     if (url.searchParams.has("force")) w.badPaths.push("force");
     if (!w.worker) return err(404, 10007, "nf");
-    if (w.queues.some((q) => q.consumers.some((c) => c.script === "courier"))) return err(400, 10064, "still a consumer");
+    if (w.queues.some((q) => q.consumers.some((c) => c.script === "ownsend"))) return err(400, 10064, "still a consumer");
     w.worker = false; return ok(null);
   }
   if (path === `${A}/storage/kv/namespaces/${hex(3)}/values/${encodeURIComponent(MARKER)}`) return w.depMarker ? new Response("{}") : err(404, 10009, "key not found");
@@ -131,12 +131,12 @@ async function runAll(sealed: string, from = 0) {
 }
 
 beforeEach(() => {
-  const queue = (i: number, name: string, consumer: string | null = "courier"): Q => ({ queue_id: hex(100 + i), queue_name: name, consumers: consumer ? [{ consumer_id: `c${i}`, script: consumer }] : [] });
+  const queue = (i: number, name: string, consumer: string | null = "ownsend"): Q => ({ queue_id: hex(100 + i), queue_name: name, consumers: consumer ? [{ consumer_id: `c${i}`, script: consumer }] : [] });
   w = {
-    worker: true, marker: true, d1: [{ uuid: DB, name: "courier" }, { uuid: OTHER_DB, name: "other-app" }], domains: [],
-    kv: [{ id: hex(1), title: "courier" }, { id: hex(2), title: "unrelated" }],
-    r2: new Map([["courier", [...Array.from({ length: 450 }, (_, i) => `bodies/em_${i}.json`), "inbound/2026/12/08/in_1.eml"]], ["unrelated", ["x"]]]),
-    queues: [queue(1, "courier-jobs"), queue(2, "courier-events"), queue(3, "courier-jobs-dlq"), queue(4, "courier-events-dlq"), queue(5, "someone-else", null)],
+    worker: true, marker: true, d1: [{ uuid: DB, name: "ownsend" }, { uuid: OTHER_DB, name: "other-app" }], domains: [],
+    kv: [{ id: hex(1), title: "ownsend" }, { id: hex(2), title: "unrelated" }],
+    r2: new Map([["ownsend", [...Array.from({ length: 450 }, (_, i) => `bodies/em_${i}.json`), "inbound/2026/12/08/in_1.eml"]], ["unrelated", ["x"]]]),
+    queues: [queue(1, "ownsend-jobs"), queue(2, "ownsend-events"), queue(3, "ownsend-jobs-dlq"), queue(4, "ownsend-events-dlq"), queue(5, "someone-else", null)],
     tokens: [{ id: hex(500), name: TOKEN_NAME }, { id: hex(501), name: "My CI token" }], revoked: [], deletes: [], failNext: new Map(), badPaths: [], workerCreated: "2026-12-08T11:40:00Z", bucketCreated: "2026-12-08T11:39:00Z", apps: [],
   };
 });
@@ -146,8 +146,8 @@ describe("uninstall from the installer", () => {
     const r = await call("uninstall-plan", {});
     expect(r.status).toBe(200);
     expect(r.body.problems).toEqual([]);
-    expect(r.body.host).toBe("courier.acme.workers.dev");
-    expect(r.body.items.join("\n")).toMatch(/token[\s\S]*Worker courier[\s\S]*courier-jobs[\s\S]*D1 database courier[\s\S]*KV namespace courier[\s\S]*R2 bucket courier/);
+    expect(r.body.host).toBe("ownsend.acme.workers.dev");
+    expect(r.body.items.join("\n")).toMatch(/token[\s\S]*Worker ownsend[\s\S]*ownsend-jobs[\s\S]*D1 database ownsend[\s\S]*KV namespace ownsend[\s\S]*R2 bucket ownsend/);
     expect(r.body.items.join("\n")).not.toMatch(/other-app|unrelated|someone-else/);
     expect(typeof r.body.sealed).toBe("string");
     expect(r.body.sealed).not.toContain(DB); // opaque to the browser
@@ -166,9 +166,9 @@ describe("uninstall from the installer", () => {
     expect(w.revoked).toEqual([GRANT]);
     expect(w.badPaths).toEqual([]);
     const first = (p: string) => w.deletes.findIndex((d) => d.startsWith(p));
-    expect(first("A/tokens/")).toBeLessThan(first("A/workers/scripts/courier"));
-    expect(first("A/queues/")).toBeLessThan(first("A/workers/scripts/courier"));
-    expect(w.deletes.filter((d) => d.startsWith("A/r2/buckets/courier/objects/")).length).toBe(451);
+    expect(first("A/tokens/")).toBeLessThan(first("A/workers/scripts/ownsend"));
+    expect(first("A/queues/")).toBeLessThan(first("A/workers/scripts/ownsend"));
+    expect(w.deletes.filter((d) => d.startsWith("A/r2/buckets/ownsend/objects/")).length).toBe(451);
     expect(objectPath("inbound/a b/c.eml")).toBe("inbound/a%20b/c.eml");
   });
 
@@ -186,14 +186,14 @@ describe("uninstall from the installer", () => {
     // A step body cannot name ids at all: only account_id and sealed are read.
     const plan = await call("uninstall-plan", {});
     await call("uninstall-step", { step: "check", account_id: ACCT, sealed: plan.body.sealed, ctx: { db_id: OTHER_DB }, db_id: OTHER_DB, inv: { db_id: OTHER_DB } });
-    expect(w.d1.map((d) => d.name)).toEqual(["courier", "other-app"]);
+    expect(w.d1.map((d) => d.name)).toEqual(["ownsend", "other-app"]);
     expect(w.deletes.some((d) => d.includes(OTHER_DB) || d.includes(hex(2)) || d.includes("unrelated") || d.includes(hex(105)) || d.includes(hex(501)))).toBe(false);
   });
 
   it("refuses while Ownsend still manages a sending domain: in the plan, and at every deleting step even after check passed", async () => {
     w.domains = ["mail.example.com"];
     const blocked = await call("uninstall-plan", {});
-    expect(blocked.body.problems).toEqual([expect.objectContaining({ code: "domains_left", blocking: true, link: "https://courier.acme.workers.dev/app/settings/system#uninstall" })]);
+    expect(blocked.body.problems).toEqual([expect.objectContaining({ code: "domains_left", blocking: true, link: "https://ownsend.acme.workers.dev/app/settings/system#uninstall" })]);
     expect(blocked.body.sealed).toBeNull();
     w.domains = [];
     const { sealed } = (await call("uninstall-plan", {})).body;
@@ -218,18 +218,18 @@ describe("uninstall from the installer", () => {
   });
 
   it("refuses when another Worker consumes the queues, naming it, at plan and at every step", async () => {
-    w.queues[0].consumers.push({ consumer_id: "cx", script: "courier-acme" });
+    w.queues[0].consumers.push({ consumer_id: "cx", script: "ownsend-acme" });
     const plan = await call("uninstall-plan", {});
-    expect(plan.body.problems).toEqual([expect.objectContaining({ code: "other_courier", message: expect.stringContaining("courier-acme") })]);
-    expect(plan.body.problems[0].message).not.toMatch(/Worker courier,|Worker courier /);
+    expect(plan.body.problems).toEqual([expect.objectContaining({ code: "other_ownsend", message: expect.stringContaining("ownsend-acme") })]);
+    expect(plan.body.problems[0].message).not.toMatch(/Worker ownsend,|Worker ownsend /);
     w.queues[0].consumers.pop();
     const { sealed } = (await call("uninstall-plan", {})).body;
-    w.queues[0].consumers.push({ consumer_id: "cx", script: "courier-acme" });
-    expect((await step("check", sealed)).body.error.code).toBe("other_courier");
+    w.queues[0].consumers.push({ consumer_id: "cx", script: "ownsend-acme" });
+    expect((await step("check", sealed)).body.error.code).toBe("other_ownsend");
     expect(w.deletes).toEqual([]);
   });
 
-  it("a Worker named courier without the installer's marker is a deploy-button install: its account tokens are never touched", async () => {
+  it("a Worker named ownsend without the installer's marker is a deploy-button install: its account tokens are never touched", async () => {
     w.marker = false;
     const plan = (await call("uninstall-plan", {})).body;
     expect(plan.mode).toBe("deploy");
@@ -243,7 +243,7 @@ describe("uninstall from the installer", () => {
     const r = await call("uninstall-plan", {});
     expect(r.body.sealed).toBeNull();
     expect(r.body.problems.map((p: any) => p.code)).toEqual(["no_worker"]);
-    expect(r.body.leftovers).toEqual(expect.arrayContaining(["D1 database courier", "KV namespace courier", "R2 bucket courier", "Queue courier-jobs", `API token "${TOKEN_NAME}"`]));
+    expect(r.body.leftovers).toEqual(expect.arrayContaining(["D1 database ownsend", "KV namespace ownsend", "R2 bucket ownsend", "Queue ownsend-jobs", `API token "${TOKEN_NAME}"`]));
     expect(w.deletes).toEqual([]);
   });
 
@@ -254,8 +254,8 @@ describe("uninstall from the installer", () => {
     expect(first.failedAt).toBe("database");
     expect(first.status).toBe(502);
     expect(w.worker).toBe(false);
-    expect(w.d1.map((d) => d.name)).toEqual(["courier", "other-app"]); // nothing after the failure ran
-    expect(w.kv.some((k) => k.title === "courier")).toBe(true);
+    expect(w.d1.map((d) => d.name)).toEqual(["ownsend", "other-app"]); // nothing after the failure ran
+    expect(w.kv.some((k) => k.title === "ownsend")).toBe(true);
     const again = await runAll(first.sealed!, USTEPS.indexOf("database")); // resumes where it stopped
     expect(again.status).toBe(200);
     expect(w.d1.map((d) => d.name)).toEqual(["other-app"]);
@@ -274,7 +274,7 @@ describe("uninstall from the installer", () => {
     const { sealed } = (await call("uninstall-plan", {})).body;
     const done = await runAll(sealed);
     expect(done.status).toBe(200);
-    w.r2.set("courier", ["ghost"]); // the same bucket again, listing an object that cannot be deleted
+    w.r2.set("ownsend", ["ghost"]); // the same bucket again, listing an object that cannot be deleted
     const realCf = cf;
     const r = await handle(new Request(`${ORIGIN}/install/api/uninstall-step`, { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json", Cookie: `ci_grant=${await seal(KEY, "grant", { access_token: GRANT }, 3600)}` }, body: JSON.stringify({ step: "r2", account_id: ACCT, sealed: done.sealed }) }), env,
       (async (i: RequestInfo | URL, init?: RequestInit) => (init?.method === "DELETE" && String(i).includes("/objects/") ? err(404, 10007, "object not found") : realCf(i, init))) as typeof fetch);
@@ -307,21 +307,21 @@ describe("uninstall from the installer", () => {
     expect(done.status).toBe(200);
     // Reinstalled within the hour: same names, new resources.
     w.worker = true; w.workerCreated = "2026-12-08T12:30:00Z"; w.bucketCreated = "2026-12-08T12:29:00Z";
-    w.r2.set("courier", ["bodies/new.json"]); w.tokens.push({ id: hex(600), name: TOKEN_NAME });
-    w.d1.push({ uuid: "11111111-bbbb-cccc-dddd-eeeeeeeeeeee", name: "courier" }); w.kv.push({ id: hex(3), title: "courier" });
+    w.r2.set("ownsend", ["bodies/new.json"]); w.tokens.push({ id: hex(600), name: TOKEN_NAME });
+    w.d1.push({ uuid: "11111111-bbbb-cccc-dddd-eeeeeeeeeeee", name: "ownsend" }); w.kv.push({ id: hex(3), title: "ownsend" });
     for (const s of ["token", "worker", "r2"]) {
       const r = await step(s, done.sealed!);
       if (s === "token") expect(r.status).toBe(200); else expect(r.body.error?.code).toBe("replaced");
     }
     expect(w.tokens.some((t) => t.id === hex(600))).toBe(true);
     expect(w.worker).toBe(true);
-    expect(w.r2.get("courier")).toEqual(["bodies/new.json"]);
+    expect(w.r2.get("ownsend")).toEqual(["bodies/new.json"]);
   });
 
   it("a replacement Worker keeps its queue consumers: identity is checked before anything is detached", async () => {
     const done = await runAll((await call("uninstall-plan", {})).body.sealed);
     w.worker = true; w.workerCreated = "2026-12-08T12:30:00Z";
-    w.queues.push({ queue_id: hex(200), queue_name: "courier-jobs", consumers: [{ consumer_id: "new", script: "courier" }] });
+    w.queues.push({ queue_id: hex(200), queue_name: "ownsend-jobs", consumers: [{ consumer_id: "new", script: "ownsend" }] });
     const st = await call("uninstall-plan", {}); // the old run's state, replayed at the worker step
     const r = await step("worker", done.sealed!);
     expect(r.body.error.code).toBe("replaced");
@@ -334,7 +334,7 @@ describe("uninstall from the installer", () => {
     expect((await call("uninstall-plan", {})).body.problems.map((p: any) => p.code)).toContain("unpinned");
     w.workerCreated = "2026-12-08T11:40:00Z";
     const { sealed } = (await call("uninstall-plan", {})).body;
-    w.d1.push({ uuid: "22222222-bbbb-cccc-dddd-eeeeeeeeeeee", name: "courier-b" });
+    w.d1.push({ uuid: "22222222-bbbb-cccc-dddd-eeeeeeeeeeee", name: "ownsend-b" });
     w.rebindDb = "22222222-bbbb-cccc-dddd-eeeeeeeeeeee"; // the Worker now points at another database, with a live domain
     w.domains = []; // database A is empty; B is not, but the guard must not trust A any more
     const r = await step("check", sealed);
@@ -343,18 +343,18 @@ describe("uninstall from the installer", () => {
   });
 
   it("a bound bucket missing at plan time is left out, and one created later under its name is never touched", async () => {
-    const saved = w.r2.get("courier")!; w.r2.delete("courier");
+    const saved = w.r2.get("ownsend")!; w.r2.delete("ownsend");
     const plan = (await call("uninstall-plan", {})).body;
     expect(plan.items.join("\n")).not.toMatch(/R2 bucket/);
-    w.r2.set("courier", saved); // created after the plan
+    w.r2.set("ownsend", saved); // created after the plan
     expect((await runAll(plan.sealed)).status).toBe(200);
-    expect(w.r2.get("courier")).toHaveLength(saved.length);
+    expect(w.r2.get("ownsend")).toHaveLength(saved.length);
   });
 
   it("reads Ownsend's own bindings by name: no DB binding refuses, and an extra database bound first is not mistaken for it", async () => {
     w.extraFirst = true; // OLD_DB (empty) listed before DB
     const plan = (await call("uninstall-plan", {})).body;
-    expect(plan.items.join("\n")).toMatch(/D1 database courier:/);
+    expect(plan.items.join("\n")).toMatch(/D1 database ownsend:/);
     expect(plan.items.join("\n")).not.toMatch(/other-app/);
     w.extraFirst = false; w.noDb = true;
     expect((await call("uninstall-plan", {})).body.problems.map((p: any) => p.code)).toContain("no_database");
@@ -415,90 +415,90 @@ describe("uninstall of a deploy-button Ownsend", () => {
   const DEP_DB = "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee";
   const ACCESS = [...SCOPES, "access-app.write"].join(" ");
   beforeEach(() => {
-    // Only a deploy-button Ownsend on the account: Worker courier-acme, its own D1/KV/R2/queue, an Access app for its host.
+    // Only a deploy-button Ownsend on the account: Worker ownsend-acme, its own D1/KV/R2/queue, an Access app for its host.
     w.worker = false; w.marker = false;
-    w.dep = { name: "courier-acme", created: "2026-11-01T10:00:00Z", alive: true, db: DEP_DB, tables: 4, version: true };
-    w.d1.push({ uuid: DEP_DB, name: "courier-acme-db" });
-    w.kv.push({ id: hex(3), title: "courier-acme-kv" });
+    w.dep = { name: "ownsend-acme", created: "2026-11-01T10:00:00Z", alive: true, db: DEP_DB, tables: 4, version: true };
+    w.d1.push({ uuid: DEP_DB, name: "ownsend-acme-db" });
+    w.kv.push({ id: hex(3), title: "ownsend-acme-kv" });
     w.r2.set("dep-bucket", ["bodies/a.json", "b/c/d.eml"]);
-    w.queues.push({ queue_id: hex(200), queue_name: "dep-jobs", consumers: [{ consumer_id: "d1", script: "courier-acme" }] });
+    w.queues.push({ queue_id: hex(200), queue_name: "dep-jobs", consumers: [{ consumer_id: "d1", script: "ownsend-acme" }] });
     w.apps = [
-      { id: "app-courier", name: "Ownsend", domain: "courier-acme.acme.workers.dev" },
-      { id: "app-shared", name: "Shared", domain: "courier-acme.acme.workers.dev", self_hosted_domains: ["courier-acme.acme.workers.dev", "intranet.example.com"] },
+      { id: "app-ownsend", name: "Ownsend", domain: "ownsend-acme.acme.workers.dev" },
+      { id: "app-shared", name: "Shared", domain: "ownsend-acme.acme.workers.dev", self_hosted_domains: ["ownsend-acme.acme.workers.dev", "intranet.example.com"] },
       { id: "app-other", name: "Other", domain: "intranet.example.com" },
     ];
   });
 
   it("an installer-made Ownsend under a chosen name is the installer's (its marker), with its own token", async () => {
     w.depMarker = true;
-    expect(w.tokens.map((x) => x.name)).toContain(TOKEN_NAME); // the courier install's token is there too, and must not be taken
-    w.tokens.push({ id: hex(700), name: "Courier (courier-acme, installer)" });
+    expect(w.tokens.map((x) => x.name)).toContain(TOKEN_NAME); // the ownsend install's token is there too, and must not be taken
+    w.tokens.push({ id: hex(700), name: "Ownsend (ownsend-acme, installer)" });
     const plan = (await call("uninstall-plan", { account_id: ACCT }, { scope: ACCESS })).body;
-    expect(plan).toMatchObject({ worker: "courier-acme", mode: "installer" });
-    expect(plan.items).toContain(`Ownsend's API token "Courier (courier-acme, installer)"`);
-    expect(plan.items.join("\n")).not.toContain(TOKEN_NAME); // not the courier install's token
+    expect(plan).toMatchObject({ worker: "ownsend-acme", mode: "installer" });
+    expect(plan.items).toContain(`Ownsend's API token "Ownsend (ownsend-acme, installer)"`);
+    expect(plan.items.join("\n")).not.toContain(TOKEN_NAME); // not the ownsend install's token
     // The token step deletes this install's token only.
     expect((await step("token", (await step("check", plan.sealed)).body.sealed)).status).toBe(200);
     expect(w.tokens.map((x) => x.name)).toEqual(expect.arrayContaining([TOKEN_NAME]));
-    expect(w.tokens.map((x) => x.name)).not.toContain("Courier (courier-acme, installer)");
-    w.tokens.push({ id: hex(700), name: "Courier (courier-acme, installer)" });
+    expect(w.tokens.map((x) => x.name)).not.toContain("Ownsend (ownsend-acme, installer)");
+    w.tokens.push({ id: hex(700), name: "Ownsend (ownsend-acme, installer)" });
     // With no Ownsend Worker left, any installer token is listed among the leftovers.
     w.dep!.alive = false;
     const none = (await call("uninstall-plan", { account_id: ACCT }, { scope: ACCESS })).body;
-    expect(none.leftovers).toEqual(expect.arrayContaining([`API token "Courier (courier-acme, installer)"`, `API token "${TOKEN_NAME}"`]));
+    expect(none.leftovers).toEqual(expect.arrayContaining([`API token "Ownsend (ownsend-acme, installer)"`, `API token "${TOKEN_NAME}"`]));
   });
 
   it("finds it by shape, removes its Cloudflare side and its own Access app only, and leaves tokens and GitHub to the person", async () => {
     const plan = (await call("uninstall-plan", { account_id: ACCT }, { scope: ACCESS })).body;
     expect(plan.problems).toEqual([]);
-    expect(plan.worker).toBe("courier-acme");
+    expect(plan.worker).toBe("ownsend-acme");
     expect(plan.mode).toBe("deploy");
     const items = plan.items.join("\n");
-    expect(items).toMatch(/Access application Ownsend[\s\S]*Worker courier-acme[\s\S]*dep-jobs[\s\S]*courier-acme-db[\s\S]*courier-acme-kv[\s\S]*dep-bucket/);
-    expect(items).not.toMatch(/token|Shared|Other|courier-events|other-app/);
-    expect(plan.manual.join("\n")).toMatch(/Shared[\s\S]*courier-acme build token[\s\S]*GitHub/);
+    expect(items).toMatch(/Access application Ownsend[\s\S]*Worker ownsend-acme[\s\S]*dep-jobs[\s\S]*ownsend-acme-db[\s\S]*ownsend-acme-kv[\s\S]*dep-bucket/);
+    expect(items).not.toMatch(/token|Shared|Other|ownsend-events|other-app/);
+    expect(plan.manual.join("\n")).toMatch(/Shared[\s\S]*ownsend-acme build token[\s\S]*GitHub/);
     const r = await runAll(plan.sealed);
     expect(r.status).toBe(200);
     expect(w.dep!.alive).toBe(false);
     expect(w.apps.map((x) => x.id)).toEqual(["app-shared", "app-other"]);
-    expect(w.d1.map((d) => d.name)).toEqual(["courier", "other-app"]);
-    expect(w.kv.map((k) => k.title)).toEqual(["courier", "unrelated"]);
+    expect(w.d1.map((d) => d.name)).toEqual(["ownsend", "other-app"]);
+    expect(w.kv.map((k) => k.title)).toEqual(["ownsend", "unrelated"]);
     expect(w.r2.has("dep-bucket")).toBe(false);
-    expect(w.r2.has("courier")).toBe(true);
+    expect(w.r2.has("ownsend")).toBe(true);
     expect(w.queues.map((q) => q.queue_name)).not.toContain("dep-jobs");
-    expect(w.queues.map((q) => q.queue_name)).toContain("courier-jobs");
+    expect(w.queues.map((q) => q.queue_name)).toContain("ownsend-jobs");
     expect(w.tokens).toHaveLength(2); // account tokens are never touched for a deploy-button install
     expect(w.revoked).toEqual([GRANT]);
   });
 
-  it("a Worker that only looks like Ownsend is refused: no COURIER_VERSION, or a database without Ownsend's tables", async () => {
+  it("a Worker that only looks like Ownsend is refused: no OWNSEND_VERSION, or a database without Ownsend's tables", async () => {
     w.dep!.tables = 2;
-    expect((await call("uninstall-plan", { worker: "courier-acme" })).body.problems.map((p: any) => p.code)).toEqual(["not_courier"]);
+    expect((await call("uninstall-plan", { worker: "ownsend-acme" })).body.problems.map((p: any) => p.code)).toEqual(["not_ownsend"]);
     w.dep!.tables = 4; w.dep!.version = false;
-    const r = (await call("uninstall-plan", { worker: "courier-acme" })).body;
-    expect(r.problems.map((p: any) => p.code)).toEqual(["not_courier"]);
+    const r = (await call("uninstall-plan", { worker: "ownsend-acme" })).body;
+    expect(r.problems.map((p: any) => p.code)).toEqual(["not_ownsend"]);
     expect(r.sealed).toBeNull();
     expect((await call("uninstall-plan", {})).body.problems.map((p: any) => p.code)).toEqual(["no_worker"]); // not offered either
     // The installer's marker in its KV does not make it one.
     w.depMarker = true;
-    expect((await call("uninstall-plan", { worker: "courier-acme" })).body).toMatchObject({ sealed: null });
+    expect((await call("uninstall-plan", { worker: "ownsend-acme" })).body).toMatchObject({ sealed: null });
   });
 
-  it("asks which one when two Couriers run, and takes the named one", async () => {
+  it("asks which one when two Ownsends run, and takes the named one", async () => {
     w.worker = true; w.marker = true;
     const r = (await call("uninstall-plan", {})).body;
-    expect(r.candidates.sort()).toEqual(["courier", "courier-acme"]);
+    expect(r.candidates.sort()).toEqual(["ownsend", "ownsend-acme"]);
     expect(r.problems.map((p: any) => p.code)).toEqual(["pick_worker"]);
     expect(r.sealed).toBeNull();
-    const named = (await call("uninstall-plan", { worker: "courier-acme" })).body;
+    const named = (await call("uninstall-plan", { worker: "ownsend-acme" })).body;
     expect(named.mode).toBe("deploy");
-    expect(named.items.join("\n")).not.toMatch(/courier-events|Worker courier \(/);
-    expect((await call("uninstall-plan", { worker: "../courier" })).body.problems.map((p: any) => p.code)).toEqual(["bad_worker"]);
+    expect(named.items.join("\n")).not.toMatch(/ownsend-events|Worker ownsend \(/);
+    expect((await call("uninstall-plan", { worker: "../ownsend" })).body.problems.map((p: any) => p.code)).toEqual(["bad_worker"]);
   });
 
   it("an Access app that gains another host after the plan is left and named, and the run finishes", async () => {
     const plan = (await call("uninstall-plan", {}, { scope: ACCESS })).body;
-    w.apps[0].self_hosted_domains = ["courier-acme.acme.workers.dev", "payroll.example.com"];
+    w.apps[0].self_hosted_domains = ["ownsend-acme.acme.workers.dev", "payroll.example.com"];
     const notes: string[] = [];
     let sealed = plan.sealed;
     for (const st of USTEPS) { let r = await step(st, sealed); while (r.body.retry_in_s) r = await step(st, (sealed = r.body.sealed)); expect(r.status).toBe(200); notes.push(r.body.note); sealed = r.body.sealed; }
@@ -509,9 +509,9 @@ describe("uninstall of a deploy-button Ownsend", () => {
 
   it("an Access app that also reaches a private network, or is another kind of app, is never taken for Ownsend's", async () => {
     w.apps = [
-      { id: "mixed", name: "Mixed", domain: "courier-acme.acme.workers.dev", destinations: [{ type: "public", uri: "courier-acme.acme.workers.dev" }, { type: "private", cidr: "10.0.0.0/8" }, { type: "private", hostname: "db.internal" }] },
-      { id: "saas", name: "Saas", type: "saas", domain: "courier-acme.acme.workers.dev" },
-      { id: "plain", name: "Plain", domain: "courier-acme.acme.workers.dev", destinations: [{ type: "public", uri: "https://courier-acme.acme.workers.dev/app" }] },
+      { id: "mixed", name: "Mixed", domain: "ownsend-acme.acme.workers.dev", destinations: [{ type: "public", uri: "ownsend-acme.acme.workers.dev" }, { type: "private", cidr: "10.0.0.0/8" }, { type: "private", hostname: "db.internal" }] },
+      { id: "saas", name: "Saas", type: "saas", domain: "ownsend-acme.acme.workers.dev" },
+      { id: "plain", name: "Plain", domain: "ownsend-acme.acme.workers.dev", destinations: [{ type: "public", uri: "https://ownsend-acme.acme.workers.dev/app" }] },
     ];
     const plan = (await call("uninstall-plan", {}, { scope: ACCESS })).body;
     expect(plan.items.join("\n")).toMatch(/Access application Plain/);
@@ -546,8 +546,8 @@ describe("uninstall of a deploy-button Ownsend", () => {
     w.dep!.alive = true; w.dep!.created = "2026-12-08T14:00:00Z"; w.dep!.db = OTHER_DB; // a fresh Ownsend, same name
     const r = await step("access", sealed);
     expect(r.status).toBe(200);
-    expect(r.body.note).toMatch(/0 Access applications deleted; left, because a Worker named courier-acme runs again/);
-    expect(w.apps.map((x) => x.id)).toContain("app-courier");
+    expect(r.body.note).toMatch(/0 Access applications deleted; left, because a Worker named ownsend-acme runs again/);
+    expect(w.apps.map((x) => x.id)).toContain("app-ownsend");
   });
 
   it("an Access app whose custom domain now serves another Worker is left", async () => {
@@ -573,34 +573,34 @@ describe("uninstall of a deploy-button Ownsend", () => {
   });
 
   it("refuses when another Worker binds the same database, KV, bucket or queue", async () => {
-    w.worker = true; w.marker = true; w.dep!.db = DB; // courier-acme binds the installer Ownsend's database
-    const r = (await call("uninstall-plan", { worker: "courier" })).body;
+    w.worker = true; w.marker = true; w.dep!.db = DB; // ownsend-acme binds the installer Ownsend's database
+    const r = (await call("uninstall-plan", { worker: "ownsend" })).body;
     expect(r.problems.map((p: any) => p.code)).toContain("shared");
-    expect(r.problems.find((p: any) => p.code === "shared").message).toMatch(/courier-acme also uses this Ownsend's database/);
+    expect(r.problems.find((p: any) => p.code === "shared").message).toMatch(/ownsend-acme also uses this Ownsend's database/);
     expect(r.sealed).toBeNull();
   });
 
   it("a dead-letter queue its consumers point at but nothing reads is listed for the person, never deleted", async () => {
-    w.queues = w.queues.map((q) => (q.queue_name === "dep-jobs" ? { ...q, consumers: q.consumers.map((c) => ({ ...c, dead_letter_queue: "courier-jobs-dlq-stray" })) } : q));
-    w.queues.push({ queue_id: hex(201), queue_name: "courier-jobs-dlq-stray", consumers: [] }, { queue_id: hex(202), queue_name: "unrelated-dlq", consumers: [] });
+    w.queues = w.queues.map((q) => (q.queue_name === "dep-jobs" ? { ...q, consumers: q.consumers.map((c) => ({ ...c, dead_letter_queue: "ownsend-jobs-dlq-stray" })) } : q));
+    w.queues.push({ queue_id: hex(201), queue_name: "ownsend-jobs-dlq-stray", consumers: [] }, { queue_id: hex(202), queue_name: "unrelated-dlq", consumers: [] });
     const plan = (await call("uninstall-plan", {})).body;
-    expect(plan.items.join("\n")).not.toMatch(/courier-jobs-dlq-stray|unrelated-dlq/);
-    expect(plan.manual.join("\n")).toMatch(/The queue courier-jobs-dlq-stray: Ownsend's consumers sent failed messages there/);
+    expect(plan.items.join("\n")).not.toMatch(/ownsend-jobs-dlq-stray|unrelated-dlq/);
+    expect(plan.manual.join("\n")).toMatch(/The queue ownsend-jobs-dlq-stray: Ownsend's consumers sent failed messages there/);
     expect(plan.manual.join("\n")).not.toMatch(/unrelated-dlq/);
     expect((await runAll(plan.sealed)).status).toBe(200);
-    expect(w.queues.map((q) => q.queue_name)).toEqual(expect.arrayContaining(["unrelated-dlq", "courier-jobs-dlq-stray"]));
+    expect(w.queues.map((q) => q.queue_name)).toEqual(expect.arrayContaining(["unrelated-dlq", "ownsend-jobs-dlq-stray"]));
   });
 
   it("a Worker that binds the bucket after the plan stops the run before the bucket is emptied", async () => {
     w.worker = true; w.marker = true;
-    const plan = (await call("uninstall-plan", { worker: "courier" })).body;
+    const plan = (await call("uninstall-plan", { worker: "ownsend" })).body;
     expect(plan.problems).toEqual([]);
     let sealed = plan.sealed;
     for (const st of USTEPS.slice(0, USTEPS.indexOf("r2"))) { const r = await step(st, sealed); expect(r.status).toBe(200); sealed = r.body.sealed; }
-    w.dep!.bucketName = "courier"; // courier-acme now binds the installer Ownsend's bucket
+    w.dep!.bucketName = "ownsend"; // ownsend-acme now binds the installer Ownsend's bucket
     const r = await step("r2", sealed);
     expect(r.body.error.code).toBe("shared");
-    expect(w.r2.get("courier")).toHaveLength(451);
+    expect(w.r2.get("ownsend")).toHaveLength(451);
   });
 
   it("when Access apps cannot be listed, the person is told to check them; without Zero Trust at all, nothing is said", async () => {
@@ -614,7 +614,7 @@ describe("uninstall of a deploy-button Ownsend", () => {
   it("without the Access permission, or without Zero Trust, the Access app is listed for the person instead", async () => {
     const plan = (await call("uninstall-plan", {})).body; // SCOPES only
     expect(plan.items.join("\n")).not.toMatch(/Access application/);
-    expect(plan.manual.join("\n")).toMatch(/Access application for courier-acme\.acme\.workers\.dev/);
+    expect(plan.manual.join("\n")).toMatch(/Access application for ownsend-acme\.acme\.workers\.dev/);
     w.accessOff = true;
     const off = (await call("uninstall-plan", {}, { scope: ACCESS })).body;
     expect(off.problems).toEqual([]);
@@ -629,7 +629,7 @@ describe("uninstall of a deploy-button Ownsend", () => {
     w.apps.push({ id: "app-custom", name: "Ownsend admin", domain: "mail-admin.example.org" });
     const plan = (await call("uninstall-plan", {}, { scope: ACCESS })).body;
     expect(plan.items.join("\n")).toMatch(/Ownsend admin \(mail-admin\.example\.org\)/);
-    w.failNext.set("DELETE A/workers/scripts/courier-acme", 500);
+    w.failNext.set("DELETE A/workers/scripts/ownsend-acme", 500);
     const r = await runAll(plan.sealed);
     expect(r.failedAt).toBe("worker");
     expect(w.apps.map((x) => x.id)).toContain("app-custom"); // still protected while the Worker lives

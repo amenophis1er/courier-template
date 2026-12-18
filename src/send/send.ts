@@ -575,7 +575,7 @@ const restAddr = (a: Addr) => (a.name ? { address: a.address, name: a.name } : {
 /** REST payload; empty recipient fields are omitted (Cloudflare needs at least one of to/cc/bcc, not `to` specifically). */
 export function buildPayload(p: SendRequest, attachments: Attachment[], id: string, appName: string, recipients: Recipient[]) {
   const by = (f: Field) => recipients.filter((u) => u.field === f).map((u) => restAddr(u.a));
-  // An email scheduled before 0.1.36 may carry an app's own x-ownsend-* header (the reserved prefix was x-courier- then): Ownsend's win.
+  // The API refuses an app's own x-ownsend-* header; one that is stored anyway never goes out next to Ownsend's.
   const own = Object.fromEntries(Object.entries(p.headers ?? {}).filter(([k]) => !k.toLowerCase().startsWith("x-ownsend-")));
   const headers: Record<string, string> = { ...own, "X-Ownsend-Id": id, "X-Ownsend-App": appName.replace(/[^\x20-\x7e]/g, "?") };
   const body: Record<string, unknown> = { from: restAddr(p.from), subject: p.subject, headers };

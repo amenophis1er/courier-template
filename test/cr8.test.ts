@@ -342,14 +342,14 @@ describe("handler: drop, store, webhook", () => {
     t.use("*", async (c: any, next: any) => { c.set("identity", OWNER); c.set("ip", "203.0.113.9"); c.set("requestId", "req"); await next(); });
     t.onError((e: any, c: any) => errorResponse(c, e));
     t.route("/app", routes);
-    const res = await t.request(`https://courier.example.com/app/api/inbound/${row.id}/raw`, {}, E);
+    const res = await t.request(`https://ownsend.example.com/app/api/inbound/${row.id}/raw`, {}, E);
     expect(res.status).toBe(200); expect(res.headers.get("Content-Type")).toBe("message/rfc822"); expect(res.headers.get("Content-Disposition")).toContain(`${row.id}.eml`);
     expect(await res.text()).toBe(src);
-    const att = await t.request(`https://courier.example.com/app/api/inbound/${row.id}/attachments/0`, {}, E);
+    const att = await t.request(`https://ownsend.example.com/app/api/inbound/${row.id}/attachments/0`, {}, E);
     expect(att.status).toBe(200); expect(await att.text()).toBe("attached!"); expect(att.headers.get("Content-Disposition")).toContain("a.txt");
-    expect((await t.request(`https://courier.example.com/app/api/inbound/${row.id}/attachments/7`, {}, E)).status).toBe(404);
+    expect((await t.request(`https://ownsend.example.com/app/api/inbound/${row.id}/attachments/7`, {}, E)).status).toBe(404);
     await E.DB.prepare("UPDATE inbound SET expires_at = ?1 WHERE id = ?2").bind(plusMs(new Date().toISOString(), -1000), row.id).run();
-    expect((await t.request(`https://courier.example.com/app/api/inbound/${row.id}/raw`, {}, E)).status).toBe(404);
+    expect((await t.request(`https://ownsend.example.com/app/api/inbound/${row.id}/raw`, {}, E)).status).toBe(404);
     const d = await dash("GET", `/api/inbound/${row.id}`);
     expect(d.body.inbound.body.state).toBe("expired"); expect(d.body.inbound.download_href).toBeNull();
   });
@@ -401,7 +401,7 @@ describe("handler: drop, store, webhook", () => {
     expect(d.body.inbound.attachments[0]).toMatchObject({ content_type: "application/octet-stream", filename: "报告.pdf" });
     const { Hono } = await import("hono"); const { routes } = await import("../src/app/routes"); const { errorResponse } = await import("../src/http");
     const t = new Hono<any>(); t.use("*", async (c: any, next: any) => { c.set("identity", OWNER); c.set("ip", "1.1.1.1"); c.set("requestId", "r"); await next(); }); t.onError((e: any, c: any) => errorResponse(c, e)); t.route("/app", routes);
-    const res = await t.request(`https://courier.example.com/app/api/inbound/${row.id}/attachments/0`, {}, E);
+    const res = await t.request(`https://ownsend.example.com/app/api/inbound/${row.id}/attachments/0`, {}, E);
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Disposition")).toBe(`attachment; filename="__.pdf"; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf`);
     const { attachmentDisposition } = await import("../src/http");
@@ -466,14 +466,14 @@ describe("handler: drop, store, webhook", () => {
       await handleInbound(E, mail(mime({ attachments: [{ name: "a.txt", type: "text/plain", content: "attached!" }] })));
       const [row] = await inboundRows();
       const d = await E.DB.prepare("SELECT id FROM deliveries").first<any>();
-      const envWithHost = { ...E, PUBLIC_HOST: "courier.example.com" } as typeof E;
+      const envWithHost = { ...E, PUBLIC_HOST: "ownsend.example.com" } as typeof E;
       const m = jobMsg({ kind: "inbound.webhook", delivery_id: d.id });
       await onJob(m, envWithHost);
       expect(m.acked).toBe(true);
       expect(hits).toHaveLength(1);
       expect(hits[0].headers.get("Ownsend-Signature")).toBeTruthy();
       const url = hits[0].body.data.inbound.attachments[0].url as string;
-      expect(url).toMatch(new RegExp(`^https://courier\\.example\\.com/api/inbound/${row.id}/attachments/0\\?exp=\\d+&sig=[A-Za-z0-9_-]+$`));
+      expect(url).toMatch(new RegExp(`^https://ownsend\\.example\\.com/api/inbound/${row.id}/attachments/0\\?exp=\\d+&sig=[A-Za-z0-9_-]+$`));
       const exp = Number(new URL(url).searchParams.get("exp"));
       expect(exp - Math.floor(Date.now() / 1000)).toBeGreaterThan(14 * 60); expect(exp - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(15 * 60);
       // The public route: no Authorization header needed, signature is the capability.
@@ -483,7 +483,7 @@ describe("handler: drop, store, webhook", () => {
       expect((await pub.request(url.replace("/attachments/0", "/attachments/1"), {}, E)).status).toBe(404);
       expect((await pub.request(url.replace(/sig=.*/, "sig=AAAA"), {}, E)).status).toBe(404);
       expect((await pub.request(url.replace(/exp=\d+/, `exp=${exp + 1}`), {}, E)).status).toBe(404);
-      const stale = await mintAttachmentUrl(E, "courier.example.com", row.id, 0, Math.floor(Date.now() / 1000) - 3600);
+      const stale = await mintAttachmentUrl(E, "ownsend.example.com", row.id, 0, Math.floor(Date.now() / 1000) - 3600);
       expect((await pub.request(stale, {}, E)).status).toBe(404);
       expect(await verifyAttachmentLink(E, row.id, 0, "12", "x")).toBe(false);
       // Outcome follows the delivery.

@@ -101,6 +101,6 @@ export async function checkForUpdate(env: Env, fetcher: typeof fetch = fetch): P
 
 export async function updateView(env: Env): Promise<UpdateView> {
   const [check, latest] = await Promise.all([checkEnabled(env), cached(env)]);
-  const cmp = latest ? compareVersions(env.COURIER_VERSION ?? "", latest.version) : null;
+  const cmp = latest ? compareVersions(env.OWNSEND_VERSION ?? "", latest.version) : null;
   return { check, latest: check ? latest : null, available: check && cmp === -1 };
 }

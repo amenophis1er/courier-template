@@ -35,7 +35,7 @@ export const UPDATE_URL = "https://install.ownsend.dev/install/login";
 export const updatePage = (accountId: string | null | undefined) =>
   /^[0-9a-f]{32}$/.test(accountId ?? "") ? `https://install.ownsend.dev/install/#update=${accountId}` : UPDATE_URL;
 /** The queues the template declares (wrangler.jsonc); the uninstall checklist names them. */
-export const QUEUES = ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"] as const;
+export const QUEUES = ["ownsend-events", "ownsend-jobs", "ownsend-events-dlq", "ownsend-jobs-dlq"] as const;
 const MB = 1024 * 1024;
 export const LIMITS = {
   metadata_days: [7, 365], bodies_days: [0, 7], inbound_days: [1, 90], inbound_size_cap_mb: [1, 25],
@@ -97,11 +97,11 @@ export async function settingsView(env: Env) {
         quota_pct: r.alert_quota_pct, send_to: r.alert_to ?? "",
         ...alertChannels(r),
       },
-      about: { version: env.COURIER_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: updatePage(token.account_id), update },
+      about: { version: env.OWNSEND_VERSION, releases_url: RELEASES_URL, contract_url: CONTRACT_URL, update_url: updatePage(token.account_id), update },
       // The uninstall checklist (README "Uninstall") with this install's names. Bindings carry no names, so the D1, KV and R2
       // names are the template's; an install that renamed them in the deploy form knows its own.
       uninstall: {
-        worker_name: await workerName(env), host: env.PUBLIC_HOST || null, d1: "courier", kv: "courier", r2: "courier", queues: [...QUEUES],
+        worker_name: await workerName(env), host: env.PUBLIC_HOST || null, d1: "ownsend", kv: "ownsend", r2: "ownsend", queues: [...QUEUES],
         domains_left: left?.n ?? 0, token_fingerprint: token.fingerprint,
         // Made by the OAuth installer: one sign-in on the installer removes it. Otherwise (deploy button) the checklist.
         installer: await bootstrapped(env), uninstall_url: UNINSTALL_URL, account_id: token.account_id,
@@ -300,8 +300,8 @@ export async function testAlerts(env: Env, host: string | undefined, actor: { su
   if (!to) email.error = "no address for alerts: set one above";
   else if (!from || !authed) email.error = "no sendable domain yet for Ownsend's own mail";
   else {
-    const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `Ownsend <${from}>`, to: [to], subject: "[Ownsend] Test alert", text: "Ownsend: test alert. If you can read this, alerts reach this address.", tags: [{ name: "courier", value: "alert" }] }) });
+    const req = new Request(`https://${host ?? "ownsend.internal"}/api/emails`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: `Ownsend <${from}>`, to: [to], subject: "[Ownsend] Test alert", text: "Ownsend: test alert. If you can read this, alerts reach this address.", tags: [{ name: "ownsend", value: "alert" }] }) });
     try { const out = await sendEmail(env, authed, req, "", { ownHost: host }); email = { ok: out.status < 300, to, error: out.status < 300 ? null : String(out.body.name ?? out.status) }; }
     catch (e) { email = { ok: false, to, error: e instanceof HttpError ? e.message : e instanceof Error ? e.message : String(e) }; }
   }
@@ -389,7 +389,7 @@ export async function diagnostics(env: Env, host: string) {
   // The alert webhook's URL can carry its token (Slack, Discord): only whether one is set goes in the download.
   const { send_to: _to, webhook_url, ...thresholds } = alertSettings;
   const doc = {
-    generated_at: nowIso(), host, version: env.COURIER_VERSION,
+    generated_at: nowIso(), host, version: env.OWNSEND_VERSION,
     settings: { ...rest, alerts: { ...thresholds, webhook_set: !!webhook_url }, owner: { team: owner.team, set_at: owner.set_at } },
     preflight: pf, jobs: jobs.jobs, queue: jobs.queue,
     alerts: alerts.slice(0, 100).map((a) => ({ id: a.id, kind: a.kind, scope: a.scope, state: a.state, opened_at: a.opened_at, resolved_at: a.resolved_at, acknowledged_at: a.acknowledged_at })),

@@ -94,23 +94,23 @@ describe("stages", () => {
     expect(r.body.domain).toMatchObject({ stage: "drop_set", drop_suppressed: true, drop_suppressed_confirmed_at: null, sendable: false });
     expect(cf.subdomains.get((await row(id)).cf_subdomain_id)!.drop_suppressed_recipients).toBe(true);
     expect(cf.suppressions.map((s) => s.email)).toEqual([probeAddress("mail.example.com")]);
-    expect(await E.DB.prepare("SELECT reason, source, scope FROM suppressions WHERE address_norm = ?1").bind(probeAddress("mail.example.com")).first()).toMatchObject({ reason: "courier_probe", source: "courier", scope: "account" });
+    expect(await E.DB.prepare("SELECT reason, source, scope FROM suppressions WHERE address_norm = ?1").bind(probeAddress("mail.example.com")).first()).toMatchObject({ reason: "ownsend_probe", source: "ownsend", scope: "account" });
     // drop_confirmed: a probe send through the system app, recorded in the log.
     confirmSend();
     r = await stage(id);
     expect(r.body.domain).toMatchObject({ stage: "drop_confirmed", probe: { tries: 1, last: "confirmed" } });
     expect(r.body.domain.drop_suppressed_confirmed_at).toBeTruthy();
     const a = await E.DB.prepare("SELECT * FROM attempts WHERE app_id = 'app_system'").first<any>();
-    expect(a).toMatchObject({ domain_id: id, from_addr: "courier@mail.example.com", state: "partial", recipient_count: 2, charged: 1 });
+    expect(a).toMatchObject({ domain_id: id, from_addr: "ownsend@mail.example.com", state: "partial", recipient_count: 2, charged: 1 });
     const recs = await E.DB.prepare("SELECT address, status FROM recipients WHERE attempt_id = ?1 ORDER BY address").bind(a.id).all<any>();
     expect(recs.results).toEqual([{ address: OWNER.email, status: "sent" }, { address: probeAddress("mail.example.com"), status: "suppressed" }]);
     const probeCall = cf.calls.find((c) => c.path.endsWith("/email/sending/send"));
     expect(probeCall!.body.to.map((t: any) => t.address)).toEqual([OWNER.email, probeAddress("mail.example.com")]);
-    // subscribed: six events, source email.sending, into the courier-events queue.
+    // subscribed: six events, source email.sending, into the ownsend-events queue.
     r = await stage(id);
     expect(r.body.domain.stage).toBe("subscribed");
     expect(cf.subscriptions).toHaveLength(1);
-    expect(cf.subscriptions[0]).toMatchObject({ name: "courier-mail.example.com", enabled: true, source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
+    expect(cf.subscriptions[0]).toMatchObject({ name: "ownsend-mail.example.com", enabled: true, source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
     expect(cf.subscriptions[0].events).toHaveLength(6);
     expect((await row(id))).toMatchObject({ event_subscription_id: cf.subscriptions[0].id });
     expect((await row(id)).subscription_ok_at).toBeTruthy();
@@ -250,9 +250,9 @@ describe("stages", () => {
     expect((await owned(id)).subscription).toBe(false); // not ours to delete
     const id2 = await created("notify.example.com");
     await stage(id2); await stage(id2); await stage(id2);
-    cf.queues = cf.queues.filter((q) => q.queue_name !== "courier-events");
+    cf.queues = cf.queues.filter((q) => q.queue_name !== "ownsend-events");
     r = await stage(id2);
-    expect(r.body.failed).toMatchObject({ key: "subscribed", error: expect.stringContaining("courier-events") });
+    expect(r.body.failed).toMatchObject({ key: "subscribed", error: expect.stringContaining("ownsend-events") });
   });
 });
 
@@ -368,7 +368,7 @@ describe("receiving, patch, removal", () => {
     expect(on.status).toBe(200);
     expect(on.body.domain.receiving).toBe("enabled");
     expect(cf.routing.get("zone1")).toMatchObject({ enabled: true });
-    expect(cf.catchAll.get("zone1")).toMatchObject({ enabled: true, actions: [{ type: "worker", value: ["courier"] }], matchers: [{ type: "all" }] });
+    expect(cf.catchAll.get("zone1")).toMatchObject({ enabled: true, actions: [{ type: "worker", value: ["ownsend"] }], matchers: [{ type: "all" }] });
     expect(await owned(id)).toMatchObject({ routing_enabled_by_us: true, catch_all_by_us: true });
     expect((await row(id)).receiving_default).toBe("drop");
     // Idempotent: enabling again changes nothing and keeps ownership flags.

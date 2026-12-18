@@ -103,7 +103,7 @@
       </div>
       <label class="opt"><input type="radio" name="addr" value="custom"><span>A subdomain of one of your domains</span></label>
       <div class="host hidden" id="addr-custom">
-        <input id="sub" value="courier" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Subdomain"><span aria-hidden="true">.</span><select id="zone" aria-label="Domain"></select>
+        <input id="sub" value="ownsend" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Subdomain"><span aria-hidden="true">.</span><select id="zone" aria-label="Domain"></select>
       </div>
       <p class="note" id="addr-note" aria-live="polite"></p>
     </div>
@@ -121,7 +121,7 @@
     <ol class="steps" id="steps"></ol>
     <p class="err hidden" id="run-err"></p>
     <p class="hidden" id="updated"></p>
-    <div class="actions hidden" id="open-row"><a class="btn btn-primary" id="open-courier">Open Ownsend</a></div>
+    <div class="actions hidden" id="open-row"><a class="btn btn-primary" id="open-ownsend">Open Ownsend</a></div>
     <div class="hidden" id="reach">
       <p class="err" id="reach-msg"></p>
       <div class="actions"><button class="btn btn-primary" id="reach-retry">Try again</button><button class="btn hidden" id="reach-dev">Continue on workers.dev</button></div>
@@ -143,7 +143,7 @@
     const pile = document.getElementById("pile");
     // Back from Cloudflare's sign-in (?signed-in) or in the middle of a run: the first check is step 2, sign-in already
     // done underneath. Otherwise (a fresh visit) the page does not know yet, and the check is whether you are signed in.
-    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("courier-install-ctx");
+    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("ownsend-install-ctx");
     const slot = { signin: 0, loading: known ? 1 : 0, check: 1, run: 2 };
     if (known) document.getElementById("loading-title").textContent = "2. Check the account";
     else document.getElementById("loading-msg").textContent = "Checking whether you are signed in…";
@@ -194,10 +194,10 @@
   // Finishing an Ownsend the installer made that has no owner yet: a fresh passkey link, nothing else.
   const ENROLL = [["reenroll", "Fresh passkey link"], ["finish", "Hand-over"]];
   // Recovery ("Recover with Cloudflare" on Ownsend's sign-in page) arrives as #recover=<the address the owner came from>.
-  const RKEY = "courier-recover-host";
+  const RKEY = "ownsend-recover-host";
   // "Update Ownsend" in the dashboard arrives as #update=<its account id>: that account is preselected, and with
   // no sign-in yet the page goes straight on to Cloudflare's, as the old direct link did.
-  const UKEY = "courier-update-account";
+  const UKEY = "ownsend-update-account";
   let arrivedToUpdate = false;
   { const hp = new URLSearchParams(location.hash.slice(1));
     const h = hp.get("recover");
@@ -206,10 +206,10 @@
     // An explicit arrival replaces the other intent: an update drops a recovery left in this tab, and its saved run.
     if (u && /^[0-9a-f]{32}$/.test(u) && !h) {
       sessionStorage.setItem(UKEY, u); arrivedToUpdate = true; sessionStorage.removeItem(RKEY);
-      if (JSON.parse(sessionStorage.getItem("courier-install-ctx") || "null")?.ctx?.mode === "recover") sessionStorage.removeItem("courier-install-ctx");
+      if (JSON.parse(sessionStorage.getItem("ownsend-install-ctx") || "null")?.ctx?.mode === "recover") sessionStorage.removeItem("ownsend-install-ctx");
     }
     if (location.hash) history.replaceState(null, "", location.pathname + location.search); }
-  let wantRecover = !!sessionStorage.getItem(RKEY) || JSON.parse(sessionStorage.getItem("courier-install-ctx") || "null")?.ctx?.mode === "recover";
+  let wantRecover = !!sessionStorage.getItem(RKEY) || JSON.parse(sessionStorage.getItem("ownsend-install-ctx") || "null")?.ctx?.mode === "recover";
   const modeOf = (p) => (p?.update ? (p.recover && wantRecover ? "recover" : "update") : p?.finish ? "enroll" : undefined);
   const LINKING = new Set(["enroll", "recover"]);
   // Arriving to recover: say so before the sign-in, not "Install Ownsend".
@@ -219,7 +219,7 @@
     document.getElementById("signin-lead").innerHTML = "On Cloudflare's screen, pick the account that runs your Ownsend and switch on <b>Account API Tokens Write</b> under Sensitive scopes (it starts off). The installer only uses this sign-in to check the account and get Ownsend a sign-in link.";
     document.title = "Sign in to Ownsend · Sign in with Cloudflare";
   }
-  const KEY = "courier-install-ctx";
+  const KEY = "ownsend-install-ctx";
   const show = (el, msg) => { $(el).textContent = msg ?? ""; $(el).classList.toggle("hidden", !msg); };
 
   async function call(path, body) {
@@ -409,7 +409,7 @@
           sessionStorage.removeItem(KEY);
           const done = $("updated");
           done.textContent = `${r.note}. Your data, passkeys and secrets were kept, and the sign-in is revoked.`;
-          if (ctx.host) { $("open-courier").href = `https://${ctx.host}/app/`; $("open-row").classList.remove("hidden"); }
+          if (ctx.host) { $("open-ownsend").href = `https://${ctx.host}/app/`; $("open-row").classList.remove("hidden"); }
           done.classList.remove("hidden"); $("check").classList.add("hidden");
           return;
         }

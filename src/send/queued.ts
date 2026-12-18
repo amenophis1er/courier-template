@@ -7,7 +7,7 @@ import { allowed, deliver, HELD, HELD_UNDO, jobAttachmentsKey, type Recipient, t
 import { scheduledAt, type SendRequest, type Attachment } from "./request";
 
 /**
- * Sends admitted in a request and sent from the courier-jobs queue.
+ * Sends admitted in a request and sent from the ownsend-jobs queue.
  *
  * At most once: the consumer claims the attempt (`dispatched_at`, a conditional UPDATE) before calling Cloudflare, so a
  * redelivered message, or a second message for the same attempt, does nothing. Once claimed, the attempt is like any other:

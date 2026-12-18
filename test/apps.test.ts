@@ -41,7 +41,7 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"], default_from: "me@x <j@a.example.com>" })).status).toBe(422);
     await makeApp("shop");
     expect((await dash("POST", "/api/apps", { name: "Shop", grants: ["dom_a"] })).body).toMatchObject({ statusCode: 409, name: "name_taken" });
-    expect((await dash("POST", "/api/apps", { name: "courier", grants: ["dom_a"] })).status).toBe(422);
+    expect((await dash("POST", "/api/apps", { name: "ownsend", grants: ["dom_a"] })).status).toBe(422);
     expect((await dash("POST", "/api/apps", { name: "Ownsend", grants: ["dom_a"] })).status).toBe(422);
     expect((await dash("POST", "/api/apps", "{not json")).body).toMatchObject({ statusCode: 400, name: "invalid_parameter" });
   });
@@ -49,8 +49,8 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
   it("mutations need the dashboard Origin", async () => {
     expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: null })).body.name).toBe("bad_origin");
     expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: "https://evil.example" })).status).toBe(403);
-    expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: "http://courier.example.com" })).status).toBe(403);
-    expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: "https://courier.example.com." })).status).toBe(403);
+    expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: "http://ownsend.example.com" })).status).toBe(403);
+    expect((await dash("POST", "/api/apps", { name: "x", grants: ["dom_a"] }, { origin: "https://ownsend.example.com." })).status).toBe(403);
   });
 
   it("the system app is listed first and cannot be edited, keyed, paused or archived", async () => {
@@ -89,11 +89,11 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
 
   it("webhook: setting a URL mints a secret shown once and encrypted at rest; SSRF policy applies; rotate retires the old one", async () => {
     const { app } = await makeApp();
-    for (const bad of ["http://hooks.example.com/x", "https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x", "https://localhost./x", "https://localhost../x", "https://a..example.com/x", "https://a.internal/x", "https://a.internal./x", "https://A.LOCAL/x", "https://x.in-addr.arpa/x", "https://user:pw@hooks.example.com/x", "https://courier.example.com/app/api/x", "https://courier.example.com./x", "https://COURIER.example.com:8443/x", "nope"]) {
+    for (const bad of ["http://hooks.example.com/x", "https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x", "https://localhost./x", "https://localhost../x", "https://a..example.com/x", "https://a.internal/x", "https://a.internal./x", "https://A.LOCAL/x", "https://x.in-addr.arpa/x", "https://user:pw@hooks.example.com/x", "https://ownsend.example.com/app/api/x", "https://ownsend.example.com./x", "https://OWNSEND.example.com:8443/x", "nope"]) {
       const r = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: bad });
       expect(r.status, bad).toBe(422);
     }
-    let r = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "https://hooks.example.com/courier" });
+    let r = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "https://hooks.example.com/ownsend" });
     expect(r.status).toBe(200);
     expect(r.body.webhook_secret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/);
     expect(r.body.app.webhook_state).toBe("active");
@@ -104,7 +104,7 @@ describe("apps (screens 4.1 to 4.5, spec §3.3, A3)", () => {
     expect(await open(env as Env, stored.results[0])).toBe(r.body.webhook_secret);
     expect((await env.DB.prepare("SELECT detail_json FROM audit WHERE action = 'app.update' ORDER BY created_at DESC").first<{ detail_json: string }>())!.detail_json).toContain("webhook_secret");
     // Changing the URL keeps the secret.
-    r = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "https://hooks.example.com/courier2" });
+    r = await dash("PATCH", `/api/apps/${app.id}`, { webhook_url: "https://hooks.example.com/ownsend2" });
     expect(r.body.webhook_secret).toBeUndefined();
     // Rotate: new active, old retiring 24 h; a second rotate is refused with the date.
     r = await dash("POST", `/api/apps/${app.id}/webhook/rotate`);

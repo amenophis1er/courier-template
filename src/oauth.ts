@@ -48,9 +48,9 @@ export function redirectMatches(registered: string[], given: string): boolean {
   g.port = "";
   return registered.some((r) => { try { const u = new URL(r); if (u.protocol !== "http:") return false; u.port = ""; return u.href === g.href; } catch { return false; } });
 }
-/** A client's own name, cleaned: no control, format or line characters, spaces collapsed. "Ownsend" (and the old name, Courier) are reserved. */
+/** A client's own name, cleaned: no control, format or line characters, spaces collapsed. "Ownsend" is reserved. */
 export function cleanName(name: string): string { return name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60); }
-export function posesAsCourier(name: string): boolean { return /^(courier|ownsend|osend)/.test(name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")); }
+export function posesAsOwnsend(name: string): boolean { return /^(ownsend|osend)/.test(name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")); }
 
 const resourceOk = (origin: string, resource: string) => resource === origin || resource === `${origin}/` || resource === `${origin}${RESOURCE_PATH}`;
 
@@ -102,7 +102,7 @@ async function cimdClient(env: Env, id: string): Promise<{ client_id: string; na
   if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") throw fail("Ownsend accepts public clients only (token_endpoint_auth_method none)");
   const name = cleanName(typeof doc.client_name === "string" ? doc.client_name : "");
   if (!name) throw fail("client_name is missing");
-  if (posesAsCourier(name)) throw fail("that name is reserved");
+  if (posesAsOwnsend(name)) throw fail("that name is reserved");
   const row = { client_id: id, name, redirect_uris: JSON.stringify(uris) };
   await env.DB.prepare("INSERT INTO oauth_clients (client_id, name, redirect_uris, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (client_id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris").bind(id, name, row.redirect_uris, nowIso()).run();
   return row;
@@ -182,7 +182,7 @@ oauth.post("/register", async (c) => {
   if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") throw bad();
   if (!(uris as string[]).every(redirectAllowed)) throw new OAuthError("invalid_redirect_uri", "Every redirect URI must be https, or http on the loopback, without a fragment.");
   const name = cleanName(typeof body.client_name === "string" ? body.client_name : "") || new URL(uris[0] as string).host;
-  if (posesAsCourier(name)) throw new OAuthError("invalid_client_metadata", "That name is reserved.");
+  if (posesAsOwnsend(name)) throw new OAuthError("invalid_client_metadata", "That name is reserved.");
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
   const pending = await c.env.DB.prepare("SELECT count(*) AS n FROM oauth_clients WHERE created_at > ?1 AND client_id NOT IN (SELECT oauth_client_id FROM owner_tokens WHERE oauth_client_id IS NOT NULL)").bind(dayAgo).first<{ n: number }>();
   if ((pending?.n ?? 0) >= MAX_PENDING_CLIENTS) throw new OAuthError("temporarily_unavailable", "Registration is paused. Try again later.", 503);

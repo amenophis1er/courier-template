@@ -53,7 +53,7 @@ const RECOVERY = {
   message: "Ownsend stores its owner twice, in KV and in D1. Only one of them is set, so every dashboard request is refused until you repair it. Nothing re-bootstraps on its own.",
   steps: [
     "wrangler kv key delete owner:v1 --binding KV",
-    "wrangler d1 execute courier --remote --command \"UPDATE settings SET owner_sub = NULL\"",
+    "wrangler d1 execute ownsend --remote --command \"UPDATE settings SET owner_sub = NULL\"",
     "Reload this page and sign in. The first identity that passes Access becomes the owner.",
   ],
 };
@@ -214,7 +214,7 @@ function ensureShell() {
   for (const [label, path, ic] of NAV) links.append(html`<a href="${APP_BASE}${path === "/" ? "/" : path}">${icon(ic, 16)}<span>${label}</span></a>`);
   q(shell, ".nav-toggle").addEventListener("click", () => {
     const collapsed = document.documentElement.classList.toggle("nav-collapsed");
-    try { localStorage.setItem("courier.nav", collapsed ? "collapsed" : "open"); } catch { /* ignore */ }
+    try { localStorage.setItem("ownsend.nav", collapsed ? "collapsed" : "open"); } catch { /* ignore */ }
     q(shell, ".nav-toggle").setAttribute("aria-label", collapsed ? "Expand navigation" : "Collapse navigation");
   });
   const menuBtn = q(shell, ".menu-btn");
@@ -230,7 +230,7 @@ function ensureShell() {
     themeBtn.replaceChildren(html`<span class="glyph">${icon(t === "dark" ? "sun" : "moon")}</span>`);
     themeBtn.setAttribute("aria-label", t === "dark" ? "Switch to light theme" : "Switch to dark theme");
     let stored = null;
-    try { stored = localStorage.getItem("courier.theme"); } catch { /* storage unavailable */ }
+    try { stored = localStorage.getItem("ownsend.theme"); } catch { /* storage unavailable */ }
     themeBtn.title = `Theme: ${stored ?? "system"}`;
   };
   themeBtn.addEventListener("click", () => { setTheme(currentTheme() === "dark" ? "light" : "dark"); renderTheme(); });
@@ -288,7 +288,7 @@ function currentTheme() {
 }
 export function setTheme(t) {
   if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
-  try { if (t === "system") localStorage.removeItem("courier.theme"); else localStorage.setItem("courier.theme", t); } catch { /* ignore */ }
+  try { if (t === "system") localStorage.removeItem("ownsend.theme"); else localStorage.setItem("ownsend.theme", t); } catch { /* ignore */ }
 }
 
 function highlightNav(path) {
@@ -317,7 +317,7 @@ function focusLogSearch() {
 
 /* ---------- Banners: storage, kill switch, then open alerts newest first; collapse after three ---------- */
 
-const UPDATE_DISMISSED = "courier.update.dismissed";
+const UPDATE_DISMISSED = "ownsend.update.dismissed";
 async function loadBanners() {
   const el = state.bannersEl;
   if (!el) return;

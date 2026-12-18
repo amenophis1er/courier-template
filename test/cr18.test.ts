@@ -14,7 +14,7 @@ const inboundRows = () => E.DB.prepare("SELECT * FROM inbound ORDER BY created_a
 async function rpc(body: unknown, k: string | null = key, headers: Record<string, string> = {}) {
   const h: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", "CF-Connecting-IP": "198.51.100.9", ...headers };
   if (k) h.Authorization = `Bearer ${k}`;
-  const res = await server.request("https://courier.example.com/mcp", { method: "POST", headers: h, body: typeof body === "string" ? body : JSON.stringify(body) }, E);
+  const res = await server.request("https://ownsend.example.com/mcp", { method: "POST", headers: h, body: typeof body === "string" ? body : JSON.stringify(body) }, E);
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
 }
@@ -46,12 +46,12 @@ describe("MCP transport", () => {
     expect((await rpc("{not json", null)).status).toBe(401);
     // Origin, when a browser sends one, must be this host; the protocol version header, when sent, must be one we speak.
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key, { Origin: "https://evil.example" })).status).toBe(403);
-    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key, { Origin: "https://courier.example.com" })).status).toBe(200);
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key, { Origin: "https://ownsend.example.com" })).status).toBe(200);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key, { "MCP-Protocol-Version": "1999-01-01" })).status).toBe(400);
     expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, key, { "MCP-Protocol-Version": "2025-06-18" })).status).toBe(200);
-    const g = await server.request("https://courier.example.com/mcp", { headers: { Authorization: `Bearer ${key}` } }, E);
+    const g = await server.request("https://ownsend.example.com/mcp", { headers: { Authorization: `Bearer ${key}` } }, E);
     expect(g.status).toBe(405); expect(g.headers.get("Allow")).toBe("POST, OPTIONS");
-    expect((await server.request("https://courier.example.com/mcp", { method: "DELETE", headers: { Authorization: `Bearer ${key}` } }, E)).status).toBe(405);
+    expect((await server.request("https://ownsend.example.com/mcp", { method: "DELETE", headers: { Authorization: `Bearer ${key}` } }, E)).status).toBe(405);
     const ok = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" });
     expect(ok.status).toBe(200); expect(ok.body).toEqual({ jsonrpc: "2.0", id: 1, result: {} }); expect(ok.headers.get("X-Ownsend-Request-Id")).toMatch(/^req_/);
   });
@@ -122,7 +122,7 @@ describe("MCP tools", () => {
     cfPlan({});
     const sent = (await call("send_email", msg({ subject: "fresh body, not the refused fingerprint" }))).body.result.structuredContent.id;
     expect(sent).toMatch(/^em_/);
-    const res = await server.request("https://courier.example.com/mcp", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "get_email", arguments: { id: sent } } }) }, brokenEnv as any);
+    const res = await server.request("https://ownsend.example.com/mcp", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "get_email", arguments: { id: sent } } }) }, brokenEnv as any);
     expect(res.status).toBe(200);
     const fault = await res.json() as any;
     expect(fault).toMatchObject({ jsonrpc: "2.0", id: 42, error: { code: -32603 } });
@@ -185,7 +185,7 @@ describe("MCP tools", () => {
     expect(r.body.result.isError).toBe(false);
     expect(r.body.result.structuredContent).toMatchObject({ id: row.id, subject: "Order", from: "Ann <ann@sender.example>", from_addr: { address: "ann@sender.example" } });
     expect(r.body.result.structuredContent.text).toContain("hello"); expect(r.body.result.structuredContent.html).toContain("<p>hello</p>");
-    expect(r.body.result.structuredContent.attachments[0].url).toMatch(/^https:\/\/courier\.example\.com\/api\/inbound\//);
+    expect(r.body.result.structuredContent.attachments[0].url).toMatch(/^https:\/\/ownsend\.example\.com\/api\/inbound\//);
     expect((await call("get_inbound", { id: row.id }, otherKey)).body.result).toMatchObject({ isError: true, structuredContent: { error: { statusCode: 404 } } });
     expect((await call("get_inbound", { id: "in_nope" })).body.result.structuredContent.error.statusCode).toBe(404);
   });

@@ -72,9 +72,9 @@ describe("POST /api/emails: happy paths (spec §3.4, §3.5, §5.1)", () => {
 
   it("the system app may send from any verified domain without a grant row (and never through a bearer key)", async () => {
     const now = new Date().toISOString();
-    expect((await call(await systemKey(), msg({ from: "courier@a.example.com" }))).body.name).toBe("invalid_api_key"); // no key carries the system identity
-    expect((await systemCall(msg({ from: "courier@p.example.com" }))).body.name).toBe("forbidden_sender");
-    const s = await systemCall(msg({ from: "courier@a.example.com" }));
+    expect((await call(await systemKey(), msg({ from: "ownsend@a.example.com" }))).body.name).toBe("invalid_api_key"); // no key carries the system identity
+    expect((await systemCall(msg({ from: "ownsend@p.example.com" }))).body.name).toBe("forbidden_sender");
+    const s = await systemCall(msg({ from: "ownsend@a.example.com" }));
     expect(s.status).toBe(200);
     expect(now <= (await attempt(s.body.id)).created_at).toBe(true);
     expect((await attempt(s.body.id)).app_id).toBe("app_system");
@@ -109,7 +109,7 @@ describe("POST /api/emails: refusals before admission write a rejection, not an 
       expect(r.status).toBe(503);
       expect(r.body.name).toBe("sending_disabled");
       await expectRejection("sending_disabled");
-      expect((await systemCall(msg({ from: "courier@a.example.com" }))).status).toBe(200);
+      expect((await systemCall(msg({ from: "ownsend@a.example.com" }))).status).toBe(200);
     } finally {
       await E.DB.prepare("UPDATE settings SET kill_switch = 0 WHERE id = 1").run();
     }
@@ -446,7 +446,7 @@ describe("attachments", () => {
       const red = await call(key, msg({ subject: "r", attachments: [{ filename: "r.pdf", path: "https://files.example.org/r.pdf" }] }));
       expect([red.status, red.body.name]).toEqual([422, "validation_error"]);
       expect(red.body.message).toContain("redirect");
-      for (const path of ["http://files.example.org/a", "https://127.0.0.1/a", "https://localhost./a", "https://files.internal/a", "https://user:pw@files.example.org/a", "https://courier.example.com/app/x"]) {
+      for (const path of ["http://files.example.org/a", "https://127.0.0.1/a", "https://localhost./a", "https://files.internal/a", "https://user:pw@files.example.org/a", "https://ownsend.example.com/app/x"]) {
         const bad = await call(key, msg({ subject: path, attachments: [{ filename: "a", path }] }));
         expect([bad.status, bad.body.name], path).toEqual([422, "validation_error"]);
       }
@@ -649,7 +649,7 @@ describe("review round 1: gaps and regressions pinned", () => {
       expect([big.status, big.body.name]).toEqual([422, "validation_error"]);
       expect(big.body.message).toMatch(/25 MiB|exceeds/);
       const before = fetched;
-      for (const path of ["http://files.example.org/a", "https://127.0.0.1/a", "https://courier.example.com/x"]) {
+      for (const path of ["http://files.example.org/a", "https://127.0.0.1/a", "https://ownsend.example.com/x"]) {
         const bad = await call(key, msg({ subject: path, attachments: [{ filename: "a", path }] }));
         expect(bad.status, path).toBe(422);
       }

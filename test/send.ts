@@ -58,7 +58,7 @@ t.use("*", async (c, next) => { c.set("requestId", "req_TEST"); await next(); })
 t.onError((e, c) => errorResponse(c, e));
 t.route("/api", api);
 
-export const BASE = "https://courier.example.com";
+export const BASE = "https://ownsend.example.com";
 
 export async function call(key: string | null, body: unknown, headers: Record<string, string> = {}, method = "POST", path = "/api/emails") {
   const h: Record<string, string> = { "CF-Connecting-IP": IP, ...headers };

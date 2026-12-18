@@ -21,7 +21,7 @@ let cf: FakeCloudflare;
 let appId: string; let key: string;
 const AUTH = "mx.cloudflare.net; dkim=pass header.d=sender.example; dmarc=pass header.from=sender.example; spf=pass smtp.mailfrom=ann@sender.example";
 const inboundRows = () => E.DB.prepare("SELECT * FROM inbound ORDER BY created_at, id").all<any>().then((r) => r.results);
-const get = (path: string, k: string | null = key) => pub.request(`https://courier.example.com${path}`, { headers: k ? { Authorization: `Bearer ${k}` } : {} }, E);
+const get = (path: string, k: string | null = key) => pub.request(`https://ownsend.example.com${path}`, { headers: k ? { Authorization: `Bearer ${k}` } : {} }, E);
 const jobMsg = (body: unknown) => { const m = { body, id: "j1", timestamp: new Date(), attempts: 1, acked: false, retried: false, ack() { m.acked = true; }, retry() { m.retried = true; } }; return m as unknown as Message<JobMessage>; };
 
 beforeEach(async () => {
@@ -121,8 +121,8 @@ describe("keyed read of an inbound message", () => {
     expect(b.headers.some((h: any) => h.name === "In-Reply-To")).toBe(true);
     expect(b.headers_truncated).toBe(false);
     expect(b.from_addr).toEqual({ name: "Ann", address: "ann@sender.example" });
-    expect(b.attachments[0]).toMatchObject({ n: 0, filename: "a.txt", size: 9, url: `https://courier.example.com/api/inbound/${row.id}/attachments/0` });
-    expect(b.raw_url).toBe(`https://courier.example.com/api/inbound/${row.id}/raw`);
+    expect(b.attachments[0]).toMatchObject({ n: 0, filename: "a.txt", size: 9, url: `https://ownsend.example.com/api/inbound/${row.id}/attachments/0` });
+    expect(b.raw_url).toBe(`https://ownsend.example.com/api/inbound/${row.id}/raw`);
     expect(b.expires_at).toBeTruthy();
     // The webhook payload itself was cut; the GET was not.
     const d = await E.DB.prepare("SELECT payload_json FROM deliveries").first<any>();
@@ -149,7 +149,7 @@ describe("keyed read of an inbound message", () => {
     const row = await received();
     const d = await E.DB.prepare("SELECT id FROM deliveries").first<any>();
     const hits: any[] = []; onOther(async (input, init) => { hits.push(JSON.parse(String(init?.body))); return new Response("ok"); });
-    await onJob(jobMsg({ kind: "inbound.webhook", delivery_id: d.id }), { ...E, PUBLIC_HOST: "courier.example.com" } as typeof E);
+    await onJob(jobMsg({ kind: "inbound.webhook", delivery_id: d.id }), { ...E, PUBLIC_HOST: "ownsend.example.com" } as typeof E);
     const url = hits[0].data.inbound.attachments[0].url as string;
     expect((await pub.request(url, {}, E)).status).toBe(200);
     expect((await pub.request(url.replace(/sig=.*/, "sig=AAAA"), { headers: { Authorization: `Bearer ${key}` } }, E)).status).toBe(404);

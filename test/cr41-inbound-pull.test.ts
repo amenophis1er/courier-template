@@ -15,7 +15,7 @@ pub.onError((e: any, c: any) => errorResponse(c, e));
 pub.route("/api", api);
 
 let hookKey: string; let pollId: string; let pollKey: string;
-const get = async (path: string, k: string) => { const r = await pub.request(`https://courier.example.com${path}`, { headers: { Authorization: `Bearer ${k}` } }, E); return { status: r.status, body: (await r.json()) as any }; };
+const get = async (path: string, k: string) => { const r = await pub.request(`https://ownsend.example.com${path}`, { headers: { Authorization: `Bearer ${k}` } }, E); return { status: r.status, body: (await r.json()) as any }; };
 let n = 0;
 async function receive(to: string, subject = `m${++n}`) {
   const r = await handleInbound(E, mail(mime({ to, subject, messageId: `<${subject}.${n}@sender.example>`, text: "hi" }), { to }));
@@ -66,7 +66,7 @@ describe("routing to an app without a webhook", () => {
     expect(row.reason).toMatch(/collect over the API/);
     expect(await E.DB.prepare("SELECT count(*) AS n FROM deliveries").first<number>("n")).toBe(0);
     expect((await get(`/api/inbound/${m.id}`, pollKey)).body).toMatchObject({ id: m.id, text: expect.stringContaining("hi") });
-    const raw = await pub.request(`https://courier.example.com/api/inbound/${m.id}/raw`, { headers: { Authorization: `Bearer ${pollKey}` } }, E);
+    const raw = await pub.request(`https://ownsend.example.com/api/inbound/${m.id}/raw`, { headers: { Authorization: `Bearer ${pollKey}` } }, E);
     expect(raw.status).toBe(200); expect(await raw.text()).toMatch(/Subject: m\d+/);
     expect((await get(`/api/inbound/${m.id}`, hookKey)).status).toBe(404);
   });

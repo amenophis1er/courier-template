@@ -67,9 +67,9 @@ describe("D1 size", () => {
   });
   it("the lookup is by exact name among search results, across pages; a stale permissions JSON (other token) or a lease past its deadline skips", async () => {
     await connectWith(true);
-    cf.databases.unshift({ uuid: "d1-staging", name: "courier-staging", file_size: 999 });
+    cf.databases.unshift({ uuid: "d1-staging", name: "ownsend-staging", file_size: 999 });
     expect((await measureDatabase(E)).bytes).toBe(4_194_304);
-    expect(cf.calls.some((c) => c.path.includes("/d1/database/d1-courier-uuid"))).toBe(true);
+    expect(cf.calls.some((c) => c.path.includes("/d1/database/d1-ownsend-uuid"))).toBe(true);
     // A permissions JSON measured on another token does not count.
     await E.DB.prepare("UPDATE settings SET token_permissions_json = ?1 WHERE id = 1").bind(perms(true).replace('"fingerprint":""', '"fingerprint":"0000000000000000"')).run();
     cf.calls.length = 0;
@@ -101,7 +101,7 @@ describe("D1 size", () => {
     await measureDatabase(E);
     cf.databases[0].name = "elsewhere";
     const r = await sync(E);
-    expect(r.errors.some((e) => /db size: .*no D1 database named courier/.test(e))).toBe(true);
+    expect(r.errors.some((e) => /db size: .*no D1 database named ownsend/.test(e))).toBe(true);
     expect(r.token_ok).toBe(true);
     expect(await sizeRow()).toBe(4_194_304);
   });

@@ -14,7 +14,7 @@ export interface LogFilter {
   no_probes?: boolean;
   /** `only` sandbox emails (sent with a test key; nothing else), or `hide` them. */
   sandbox?: "only" | "hide" | null;
-  q_type?: "recipient" | "sender" | "courier_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
+  q_type?: "recipient" | "sender" | "ownsend_id" | "message_id" | "subject" | null; q?: string | null; cursor?: string | null; limit?: number;
 }
 export interface LogRow {
   id: string; kind: "email" | "inbound" | "rejection"; at: string; direction: "out" | "in" | "rejected"; app: string | null; app_id: string | null; domain_id: string | null;
@@ -101,7 +101,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     if (q) {
       if (qType === "recipient") w.push(`EXISTS (SELECT 1 FROM recipients r WHERE r.attempt_id = a.id AND r.address_norm = ${p(q.toLowerCase())})`);
       else if (qType === "sender") w.push(`lower(a.from_addr) = ${p(q.toLowerCase())}`);
-      else if (qType === "courier_id") w.push(`a.id = ${p(q)}`);
+      else if (qType === "ownsend_id") w.push(`a.id = ${p(q)}`);
       else if (qType === "message_id") w.push(`(a.cf_message_id = ${p(q)} OR a.rfc_message_id = ${p(q)})`);
       else w.push(`a.subject >= ${p(q)} AND a.subject < ${p(q + "￿")}`);
     }
@@ -122,7 +122,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
     if (q) {
       if (qType === "recipient") w.push(`lower(i.envelope_to) = ${p(q.toLowerCase())}`);
       else if (qType === "sender") w.push(`lower(i.envelope_from) = ${p(q.toLowerCase())}`);
-      else if (qType === "courier_id") w.push(`i.id = ${p(q)}`);
+      else if (qType === "ownsend_id") w.push(`i.id = ${p(q)}`);
       else if (qType === "message_id") w.push(`i.rfc_message_id = ${p(q)}`);
       else w.push(`i.subject >= ${p(q)} AND i.subject < ${p(q + "￿")}`);
     }
@@ -130,7 +130,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
       i.envelope_from AS sender, i.subject, NULL AS attempt_state, i.reason, NULL AS cf_error_code, NULL AS mix, COALESCE(i.outcome, CASE WHEN i.stage = 'done' THEN 'unknown' ELSE 'received' END) AS outcome, NULL AS key_prefix, NULL AS sched, 0 AS sandbox
       FROM inbound i WHERE ${w.join(" AND ")}`);
   }
-  if ((!dir || dir === "rejected") && includeRejections && (!q || qType === "courier_id")) {
+  if ((!dir || dir === "rejected") && includeRejections && (!q || qType === "ownsend_id")) {
     // Rejections have no recipients, sender or subject: only their own id finds them when searching.
     const w = ["1"];
     const t = timeWhere("j.created_at"); if (t) w.push(t);
@@ -159,7 +159,7 @@ export async function queryLog(env: Env, f: LogFilter): Promise<{ rows: LogRow[]
 interface RawRow { id: string; kind: LogRow["kind"]; at: string; direction: LogRow["direction"]; app: string | null; app_id: string | null; domain_id: string | null; recipient: string | null; recipients: number; sender: string | null; subject: string | null; attempt_state: string | null; reason: string | null; cf_error_code: string | null; mix: string | null; outcome: string | null; key_prefix: string | null; sched?: string | null; sandbox?: number | null }
 
 function guessType(q: string): NonNullable<LogFilter["q_type"]> {
-  if (/^(em|in|rj)_[0-9A-Z]{26}$/.test(q)) return "courier_id";
+  if (/^(em|in|rj)_[0-9A-Z]{26}$/.test(q)) return "ownsend_id";
   if (q.includes("@") && !/\s/.test(q)) return "recipient";
   if (/^<.+>$/.test(q) || /^[0-9a-f-]{20,}$/i.test(q)) return "message_id";
   return "subject";
@@ -228,7 +228,7 @@ export async function loadBody(env: Env, a: AttemptRow): Promise<{ state: string
   } catch { return { state: "missing", html: null, text: null, expires_at: a.body_expires_at }; }
 }
 
-/** The public shape (§5.2): Resend's fields plus `courier`. Bodies only when the app retains them. */
+/** The public shape (§5.2): Resend's fields plus `ownsend`. Bodies only when the app retains them. */
 export async function publicEmail(env: Env, id: string, appId: string) {
   const { attempt: a, recipients } = await loadAttempt(env, id, appId);
   const body = a.body_r2_key ? await loadBody(env, a) : { html: null, text: null };

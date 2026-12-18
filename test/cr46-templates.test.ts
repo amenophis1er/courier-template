@@ -115,7 +115,7 @@ describe("templates in the dashboard", () => {
     const r = await dash("POST", `/api/templates/${t.id}/test`, { values: { PRODUCT: "Lamp", PRICE: 30 } });
     expect(r.body).toMatchObject({ ok: true, to: OWNER.email });
     expect(sent()[0]).toMatchObject({ subject: "[Test] Your order of Lamp", to: [{ address: OWNER.email }] });
-    expect(sent()[0].from.address).toBe("courier@a.example.com");
+    expect(sent()[0].from.address).toBe("ownsend@a.example.com");
   });
 });
 
@@ -219,7 +219,7 @@ describe("sending with a template", () => {
 
 describe("MCP", () => {
   async function rpc(path: string, token: string, name: string, args: Record<string, unknown>) {
-    const res = await server.request(`https://courier.example.com${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }, E);
+    const res = await server.request(`https://ownsend.example.com${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, "CF-Connecting-IP": "198.51.100.9" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }, E);
     const r = JSON.parse(await res.text());
     return r.result as { isError: boolean; structuredContent: any };
   }

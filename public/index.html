@@ -13,9 +13,9 @@
 // Theme before first paint: "light" | "dark" | "system" (default), persisted per browser.
 (function () {
   try {
-    var t = localStorage.getItem("courier.theme");
+    var t = localStorage.getItem("ownsend.theme");
     if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
-    if (localStorage.getItem("courier.nav") === "collapsed") document.documentElement.classList.add("nav-collapsed");
+    if (localStorage.getItem("ownsend.nav") === "collapsed") document.documentElement.classList.add("nav-collapsed");
   } catch (e) { /* storage unavailable: system theme */ }
 })();
 </script>

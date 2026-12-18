@@ -13,13 +13,13 @@ export interface Sub { id: string; name: string; enabled: boolean; events: strin
 export class FakeCloudflare {
   zones: { id: string; name: string }[] = [{ id: "zone1", name: "example.com" }, { id: "zone2", name: "other.org" }];
   /** D1 databases on the account; the real API reports `file_size` in bytes. */
-  databases: { uuid: string; name: string; file_size: number }[] = [{ uuid: "d1-courier-uuid", name: "courier", file_size: 4_194_304 }];
+  databases: { uuid: string; name: string; file_size: number }[] = [{ uuid: "d1-ownsend-uuid", name: "ownsend", file_size: 4_194_304 }];
   createMakesRecords = false;
   /** Like the real API: the sending domain's /dns hands out TXT values quoted. */
   quoteRequired = false;
   subdomains = new Map<string, { tag: string; zone: string; name: string; drop_suppressed_recipients: boolean; preview_enabled: boolean }>();
   records: Rec[] = [];
-  queues = [{ queue_id: "q-events", queue_name: "courier-events" }, { queue_id: "q-jobs", queue_name: "courier-jobs" }];
+  queues = [{ queue_id: "q-events", queue_name: "ownsend-events" }, { queue_id: "q-jobs", queue_name: "ownsend-jobs" }];
   subscriptions: Sub[] = [];
   suppressions: FakeSuppression[] = [];
   routing = new Map<string, { enabled: boolean; status: string }>();

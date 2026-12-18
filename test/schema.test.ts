@@ -32,19 +32,8 @@ describe("schema and seeds", () => {
     await env.DB.prepare("DELETE FROM apps WHERE id = 'app_k'").run();
   });
 
-  it("renames the system app to ownsend, unless an app of the install already has that name", async () => {
-    const m = (env as any).TEST_MIGRATIONS.find((x: { name: string }) => x.name.startsWith("0012_"));
-    const run = async () => { for (const q of m.queries as string[]) await env.DB.prepare(q).run(); };
-    const name = async () => (await env.DB.prepare("SELECT name FROM apps WHERE id = 'app_system'").first<{ name: string }>())!.name;
-    await env.DB.prepare("UPDATE apps SET name = 'courier' WHERE id = 'app_system'").run();
-    await env.DB.prepare("INSERT INTO apps (id, name, created_at, updated_at) VALUES ('app_mine', 'OwnSend', 'x', 'x')").run();
-    await run();
-    expect(await name()).toBe("courier");
-    await env.DB.prepare("DELETE FROM apps WHERE id = 'app_mine'").run();
-    await run();
-    expect(await name()).toBe("ownsend");
-    await run(); // again: nothing changes
-    expect(await name()).toBe("ownsend");
+  it("the system app is named ownsend", async () => {
+    expect((await env.DB.prepare("SELECT name FROM apps WHERE id = 'app_system'").first<{ name: string }>())!.name).toBe("ownsend");
   });
 
   it("seeds settings, the system app and the job rows", async () => {

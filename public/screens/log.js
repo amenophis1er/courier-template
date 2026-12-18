@@ -275,7 +275,7 @@ export function toCsv(rows) {
 function downloadCsv(csv) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  a.download = `courier-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  a.download = `ownsend-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

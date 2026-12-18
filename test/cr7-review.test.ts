@@ -271,15 +271,15 @@ describe("stages", () => {
     await stage(id); await stage(id);
     let headers: Record<string, string> = {};
     cf.send = (body) => { headers = body.headers; return { result: { message_id: "<p1@example.com>", delivered: [], queued: [], permanent_bounces: [body.to[0].address], suppressed_recipients: [body.to[1].address] } }; };
-    await E.DB.prepare("UPDATE apps SET name = 'courier' WHERE id = 'app_system'").run(); // the header is the system app's current name
+    await E.DB.prepare("UPDATE apps SET name = 'ownsend' WHERE id = 'app_system'").run(); // the header is the system app's current name
     const r = await stage(id);
     await E.DB.prepare("UPDATE apps SET name = 'ownsend' WHERE id = 'app_system'").run();
-    expect(headers["X-Ownsend-App"]).toBe("courier");
+    expect(headers["X-Ownsend-App"]).toBe("ownsend");
     expect(r.body.failed).toBeNull();
     expect(r.body.domain).toMatchObject({ stage: "drop_set", drop_suppressed_confirmed_at: null, sendable: false, probe: { tries: 1, last: "owner not queued, probe suppressed" } });
     const a = await E.DB.prepare("SELECT * FROM attempts").first<any>();
     expect(a).toMatchObject({
-      app_id: "app_system", key_id: null, domain_id: id, from_addr: "courier@mail.example.com", from_name: "Ownsend", subject: "Ownsend: suppression check for mail.example.com",
+      app_id: "app_system", key_id: null, domain_id: id, from_addr: "ownsend@mail.example.com", from_name: "Ownsend", subject: "Ownsend: suppression check for mail.example.com",
       recipient_count: 2, charged: 0, state: "partial", reason: null, cf_message_id: "<p1@example.com>", rfc_message_id: "<p1@example.com>", cf_error_code: null, request_ip: "probe",
     });
     expect(a.finished_at).toBe(a.created_at);
@@ -322,9 +322,9 @@ describe("stages", () => {
     expect(await ensureProbeSuppression(E, "mail.example.com")).toEqual({ created: false });
     expect(cf.suppressions).toHaveLength(1);
     expect(cf.calls.filter((c) => c.method === "POST" && c.path.endsWith("/email/sending/suppressions"))).toHaveLength(1);
-    expect(cf.calls.find((c) => c.method === "POST" && c.path.endsWith("/email/sending/suppressions"))!.body).toEqual({ email: "suppressed-probe@mail.example.com", scope: { type: "account" }, note: "courier_probe" });
+    expect(cf.calls.find((c) => c.method === "POST" && c.path.endsWith("/email/sending/suppressions"))!.body).toEqual({ email: "suppressed-probe@mail.example.com", scope: { type: "account" }, note: "ownsend_probe" });
     const cached = await E.DB.prepare("SELECT * FROM suppressions WHERE address_norm = ?1").bind("suppressed-probe@mail.example.com").first<any>();
-    expect(cached).toMatchObject({ scope: "account", reason: "courier_probe", source: "courier", cf_id: cf.suppressions[0].id, expires_at: null, read_only: 0 });
+    expect(cached).toMatchObject({ scope: "account", reason: "ownsend_probe", source: "ownsend", cf_id: cf.suppressions[0].id, expires_at: null, read_only: 0 });
     const id = await onboarded();
     await sync(E); await sync(E);
     expect(cf.suppressions.map((s) => s.email)).toEqual(["suppressed-probe@mail.example.com"]);
@@ -386,7 +386,7 @@ describe("receiving and patch", () => {
     expect((await dash("POST", `/api/domains/${id}/receiving`, { enabled: true })).status).toBe(200);
     expect(cf.calls.filter((c) => c.path === "/zones/zone1/email/routing/enable")).toHaveLength(0);
     expect(await owned(id)).toMatchObject({ routing_enabled_by_us: false, catch_all_by_us: true });
-    expect((await dash("GET", `/api/domains/${id}/receiving`)).body.catch_all).toEqual({ enabled: true, actions: [{ type: "worker", value: ["courier"] }], ours: true });
+    expect((await dash("GET", `/api/domains/${id}/receiving`)).body.catch_all).toEqual({ enabled: true, actions: [{ type: "worker", value: ["ownsend"] }], ours: true });
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: true, default: "drop" });
     expect(cf.calls.filter((c) => c.method === "PUT" && c.path === "/zones/zone1/email/routing/rules/catch_all")).toHaveLength(1);
     expect((await row(id)).receiving_default).toBe("drop"); // the default still follows the call

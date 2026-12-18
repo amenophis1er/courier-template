@@ -13,7 +13,7 @@ declare global {
       CLAIM_CODE?: string;
       /** Set by the OAuth installer for one call to /app/install/bootstrap, then deleted. */
       INSTALL_SECRET?: string;
-      /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "courier". */
+      /** Name of the D1 database (the binding carries none); the size probe looks it up by name. Default "ownsend". */
       D1_DATABASE_NAME?: string;
     }
   }

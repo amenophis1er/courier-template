@@ -91,7 +91,7 @@ const READABLE = {
   webhook_dead: "Webhook dead", forward_failed: "Forward failed", loop_dropped: "Loop dropped", records_added: "Records added",
   dns_ready: "DNS ready", drop_set: "Drop set", drop_confirmed: "Drop confirmed", forward_owner: "Forward to owner",
   at_risk: "At risk", bounce_rate: "Bounce rate", domain_failed: "Domain failed", quota_daily: "Daily quota", allowance_monthly: "Monthly allowance",
-  token_failed: "Token failed", events_silent: "Events silent", db_size: "Database size", courier_probe: "courier_probe",
+  token_failed: "Token failed", events_silent: "Events silent", db_size: "Database size", ownsend_probe: "ownsend_probe",
 };
 export function readable(id) {
   if (id === null || id === undefined || id === "") return "—";

@@ -19,14 +19,14 @@ function fakeCf(cfg: { deny?: RegExp; down?: RegExp; suppressions?: unknown[] } 
     if (path === "/user/tokens/verify") return ok({ id: "tok1", status: "active" });
     if (path === "/zones") return ok([{ id: "zone1", name: "example.com", account: { id: ACCOUNT, name: "Acme" } }]);
     if (/\/email\/sending\/suppressions$/.test(path)) return ok(cfg.suppressions ?? [], { next_cursor: null });
-    if (/\/email\/sending\/subdomains\/preview$/.test(path)) return ok({ name: "courier-token-check.example.com" });
+    if (/\/email\/sending\/subdomains\/preview$/.test(path)) return ok({ name: "ownsend-token-check.example.com" });
     if (/\/email\/routing$/.test(path)) return ok({ enabled: false, status: "unconfigured" });
     if (/\/email\/routing\/rules$/.test(path)) return ok([]);
     if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
     if (/\/dns_records$/.test(path)) return ok([]);
-    if (/\/queues$/.test(path)) return ok([{ queue_id: "q1", queue_name: "courier-events" }]);
-    if (/\/d1\/database$/.test(path)) return ok([{ uuid: "d1-courier", name: "courier" }]);
-    if (/\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 4_194_304 });
+    if (/\/queues$/.test(path)) return ok([{ queue_id: "q1", queue_name: "ownsend-events" }]);
+    if (/\/d1\/database$/.test(path)) return ok([{ uuid: "d1-ownsend", name: "ownsend" }]);
+    if (/\/d1\/database\/d1-ownsend$/.test(path)) return ok({ uuid: "d1-ownsend", name: "ownsend", file_size: 4_194_304 });
     return undefined as unknown as Response;
   });
   onOther(async (input) => (String(input).endsWith("/graphql") ? Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive: [] }] } } }) : new Response("no", { status: 404 })));
@@ -78,7 +78,7 @@ describe("Overview", () => {
     await E.DB.prepare("INSERT INTO recipients (id, attempt_id, address, address_norm, field, status, terminal, created_at, updated_at) VALUES ('rc_SOFT', 'em_REF', 's@example.org', 's@example.org', 'to', 'bounced_soft', 0, ?1, ?1)").bind(now).run();
     await E.DB.prepare("INSERT INTO inbound (id, domain_id, stage, envelope_from, envelope_to, subject, size_bytes, created_at, updated_at) VALUES ('in_live', 'dom_a', 'received', 'y@example.org', 'help@a.example.com', 'Processing', 100, ?1, ?1)").bind(now).run();
     // A drop-suppressed probe refused while Cloudflare applies the setting: an attempt, but neither a failure nor listed.
-    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, request_ip, created_at, updated_at) VALUES ('em_PROBE', 'app_system', 'dom_a', 'courier@a.example.com', 'Ownsend: suppression check', 2, 0, 'failed', 'probe', ?1, ?1)").bind(now).run();
+    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, request_ip, created_at, updated_at) VALUES ('em_PROBE', 'app_system', 'dom_a', 'ownsend@a.example.com', 'Ownsend: suppression check', 2, 0, 'failed', 'probe', ?1, ?1)").bind(now).run();
     const r = await dash("GET", "/api/overview");
     expect(r.body.totals["24h"]).toEqual({ attempts: 4, recipients_charged: 3, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 1, inbound: 2 });
     expect(r.body.totals["30d"]).toEqual({ attempts: 5, recipients_charged: 4, delivered: 1, bounced: 2, complained: 1, failed_or_unknown: 2, inbound: 2 });
@@ -116,7 +116,7 @@ describe("Overview", () => {
     await E.DB.prepare("INSERT INTO deliveries (id, app_id, event_id, event_type, subject_id, endpoint_url, deadline_at, state, attempts, payload_json, updated_at, created_at) VALUES ('dl_stuck', ?1, 'evt_2', 'email.sent', 'em_y', 'https://hooks.example.net/c', ?2, 'queued', 0, '{}', ?2, ?2), ('dl_fresh', ?1, 'evt_3', 'email.sent', 'em_z', 'https://hooks.example.net/c', ?3, 'pending', 0, '{}', ?3, ?3)").bind(app.id, old, now).run();
     const older = new Date(Date.now() - 2 * 3600_000).toISOString();
     await E.DB.prepare("INSERT INTO events (id, cf_message_id, recipient_norm, type, event_at, received_at) VALUES ('evt_o', 'msg-unknown', 'x@example.org', 'email.delivered', ?1, ?1)").bind(older).run();
-    await E.DB.prepare("INSERT INTO dead_letters (id, queue, body_json, error, received_at) VALUES ('dl_1', 'courier-events', '{}', 'attempts=3', ?1)").bind(now).run();
+    await E.DB.prepare("INSERT INTO dead_letters (id, queue, body_json, error, received_at) VALUES ('dl_1', 'ownsend-events', '{}', 'attempts=3', ?1)").bind(now).run();
     await E.DB.prepare("UPDATE settings SET db_size_bytes_last = ?1 WHERE id = 1").bind(7.5 * 1024 ** 3).run();
     const r = await dash("GET", "/api/overview");
     const rows = r.body.needs_attention as { kind: string; chip: [string, string]; href: string; text: string; destination: string }[];
@@ -163,7 +163,7 @@ describe("Account panel", () => {
     expect(r1.status).toBe(200);
     await E.DB.prepare("UPDATE recipients SET status = 'bounced_hard', terminal = 1 WHERE address_norm = 'a1@example.org'").run();
     await E.DB.prepare("UPDATE recipients SET status = 'suppressed', terminal = 1 WHERE address_norm = 'a2@example.org'").run();
-    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, created_at, updated_at) VALUES ('em_SYS', 'app_system', 'dom_a', 'courier@a.example.com', 'Test', 1, 1, 'sent', ?1, ?1)").bind(new Date().toISOString()).run();
+    await E.DB.prepare("INSERT INTO attempts (id, app_id, domain_id, from_addr, subject, recipient_count, charged, state, created_at, updated_at) VALUES ('em_SYS', 'app_system', 'dom_a', 'ownsend@a.example.com', 'Test', 1, 1, 'sent', ?1, ?1)").bind(new Date().toISOString()).run();
     await E.DB.prepare("INSERT INTO recipients (id, attempt_id, address, address_norm, field, status, terminal, created_at, updated_at) VALUES ('rc_SYS', 'em_SYS', 'o@example.org', 'o@example.org', 'to', 'complained', 1, ?1, ?1)").bind(new Date().toISOString()).run();
     const r = await dash("GET", "/api/account");
     expect(r.body.rates).toMatchObject({ recipients: 3, bounced_hard: 1, complained: 0 });
@@ -236,7 +236,7 @@ describe("Settings", () => {
     expect(s.alerts).toMatchObject({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, send_to: "", complaint_rate_pct: 0.3, webhook_url: "", webhook_secret_set: false, quiet_hours: null });
     expect(s.alerts.kinds.every((k: { on: boolean }) => k.on)).toBe(true);
     expect(s.about).toMatchObject({ releases_url: expect.stringContaining("ownsend-dev/ownsend/releases"), contract_url: "https://ownsend.dev/docs/api/" });
-    expect(s.uninstall).toMatchObject({ d1: "courier", kv: "courier", r2: "courier", queues: ["courier-events", "courier-jobs", "courier-events-dlq", "courier-jobs-dlq"], domains_left: 1, token_fingerprint: null });
+    expect(s.uninstall).toMatchObject({ d1: "ownsend", kv: "ownsend", r2: "ownsend", queues: ["ownsend-events", "ownsend-jobs", "ownsend-events-dlq", "ownsend-jobs-dlq"], domains_left: 1, token_fingerprint: null });
     expect(typeof s.uninstall.worker_name).toBe("string");
     // A deploy-button install: the checklist. One the OAuth installer made (bootstrap marker in KV): the installer's page.
     expect(s.uninstall).toMatchObject({ installer: false, uninstall_url: "https://install.ownsend.dev/uninstall/" });
@@ -392,7 +392,7 @@ describe("Diagnostics", () => {
     await E.DB.prepare("UPDATE jobs SET lease_until = ?1, last_run_at = ?2, last_error = 'GraphQL 500', cursor_json = '{\"lag_ms\": 1000}', runs = 3 WHERE name = 'reconcile'").bind(future, past).run();
     await E.DB.prepare("UPDATE jobs SET lease_until = ?1 WHERE name = 'sync'").bind(past).run();
     const older = new Date(Date.now() - 120_000).toISOString();
-    await E.DB.prepare("INSERT INTO dead_letters (id, queue, body_json, error, received_at) VALUES ('dl_1', 'courier-events', '{\"type\":\"email.delivered\"}', 'attempts=3', ?1), ('dl_2', 'courier-jobs', '{}', 'x', ?2)").bind(past, older).run();
+    await E.DB.prepare("INSERT INTO dead_letters (id, queue, body_json, error, received_at) VALUES ('dl_1', 'ownsend-events', '{\"type\":\"email.delivered\"}', 'attempts=3', ?1), ('dl_2', 'ownsend-jobs', '{}', 'x', ?2)").bind(past, older).run();
     await E.DB.prepare("UPDATE dead_letters SET replayed_at = ?1 WHERE id = 'dl_2'").bind(past).run();
     await E.DB.prepare("INSERT INTO events (id, cf_message_id, recipient_norm, type, event_at, received_at) VALUES ('evt_o', 'm', 'x@example.org', 'email.delivered', ?1, ?1)").bind(past).run();
     const r2 = await dash("GET", "/api/jobs");
@@ -402,7 +402,7 @@ describe("Diagnostics", () => {
     expect(r2.body.queue).toEqual({ dead_letters: 1, orphan_events: 1, outbox_backlog: 0 });
     const d = await dash("GET", "/api/dead-letters");
     expect(d.body.dead_letters.map((x: any) => x.id)).toEqual(["dl_1", "dl_2"]); // newest first
-    expect(d.body.dead_letters[0]).toMatchObject({ queue: "courier-events", at: past, error: "attempts=3", body_excerpt: '{"type":"email.delivered"}', replayed_at: null });
+    expect(d.body.dead_letters[0]).toMatchObject({ queue: "ownsend-events", at: past, error: "attempts=3", body_excerpt: '{"type":"email.delivered"}', replayed_at: null });
   });
 
   it("the diagnostics download is a JSON attachment without secrets, addresses or the owner identity", async () => {
@@ -413,14 +413,14 @@ describe("Diagnostics", () => {
     await E.DB.prepare("UPDATE jobs SET last_error = 'notices: recipient ops-private@example.org suppressed' WHERE name = 'sync'").run();
     const res = await dash("GET", "/api/diagnostics");
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="courier-diagnostics-/);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="ownsend-diagnostics-/);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const body = res.body;
     expect(body.settings.alerts).toMatchObject({ bounce_rate_pct: 5, min_recipients_per_hour: 20, cooldown_hours: 6, quota_pct: 80, webhook_set: false });
     expect(body.settings.alerts).not.toHaveProperty("webhook_url");
     expect(body.alerts).toEqual([{ id: "al_f", kind: "forward_failed", scope: "dom_a", state: "open", opened_at: "2026-12-01T00:00:00.000Z", resolved_at: null, acknowledged_at: null }]);
     expect(body.jobs.find((j: any) => j.name === "sync").last_error).toBe("notices: recipient <address> suppressed");
-    expect(body).toMatchObject({ host: "courier.example.com", version: expect.any(String), queue: { dead_letters: 0 } });
+    expect(body).toMatchObject({ host: "ownsend.example.com", version: expect.any(String), queue: { dead_letters: 0 } });
     expect(body.settings.owner).toEqual({ team: expect.anything(), set_at: "2026-12-01T00:00:00.000Z" });
     expect(body.domains.map((d: any) => d.name)).toEqual(["a.example.com"]);
     expect(body.apps.map((a: any) => a.id)).toEqual(["app_system"]);

@@ -7,9 +7,9 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	JOBS: Queue;
 	ASSETS: Fetcher;
-	COURIER_VERSION: "0.1.39";
-	WORKER_NAME: "courier";
-	D1_DATABASE_NAME: "courier";
+	OWNSEND_VERSION: "0.1.39";
+	WORKER_NAME: "ownsend";
+	D1_DATABASE_NAME: "ownsend";
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
@@ -22,7 +22,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "COURIER_VERSION" | "WORKER_NAME" | "D1_DATABASE_NAME">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "OWNSEND_VERSION" | "WORKER_NAME" | "D1_DATABASE_NAME">> {}
 }
 declare module "*.txt" {
 	const value: string;

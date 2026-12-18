@@ -129,7 +129,7 @@
     <span class="n">3</span>
     <h2>Give them to the Worker as secrets</h2>
     <div>
-      <p>Workers &amp; Pages → <code id="wname">courier</code> → Settings → Variables and Secrets → Add, type <b>Secret</b>:</p>
+      <p>Workers &amp; Pages → <code id="wname">ownsend</code> → Settings → Variables and Secrets → Add, type <b>Secret</b>:</p>
       <div class="kv">
         <span><code>POLICY_AUD</code></span><span>the AUD tag</span>
         <span><code>TEAM_DOMAIN</code></span><span>the team domain, with <code>https://</code></span>
@@ -153,7 +153,7 @@
         <div id="codebox" class="hidden">
           <div class="code" id="code" style="font: 600 22px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; user-select: all">…</div>
           <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 14px">
-            <li>Open <a id="varslink" href="#" target="_blank" rel="noopener"><b class="wname">courier</b> › Settings › Variables and Secrets</a> on Cloudflare.</li>
+            <li>Open <a id="varslink" href="#" target="_blank" rel="noopener"><b class="wname">ownsend</b> › Settings › Variables and Secrets</a> on Cloudflare.</li>
             <li>Add a variable named <code>CLAIM_CODE</code> with this code as its value. Press <b>Deploy</b>.</li>
             <li>Come back and press the button. The code works in this browser for an hour.</li>
           </ol>
@@ -188,11 +188,11 @@
     el("opt-access").classList.toggle("hidden", how !== "access");
     el("opt-pk").classList.toggle("hidden", how !== "pk");
     el("again").classList.toggle("hidden", how !== "access");
-    if (how) sessionStorage.setItem("courier-install-how", how);
+    if (how) sessionStorage.setItem("ownsend-install-how", how);
   }
   for (const r of document.querySelectorAll('input[name="how"]')) r.addEventListener("change", () => choose(r.value));
   el("otherway").addEventListener("click", (ev) => { ev.preventDefault(); el("choice").classList.remove("hidden"); el("choice").querySelector("input").focus(); });
-  choose(sessionStorage.getItem("courier-install-how") || "");
+  choose(sessionStorage.getItem("ownsend-install-how") || "");
   // Three answers are possible from /app/install.json: JSON with checks (secrets not set yet: stay here), JSON
   // access_required (secrets set, Access not in front yet), or a redirect to the Access login / a network error
   // because of it (Access is on: go to /app/, which now gates everything).
@@ -218,7 +218,7 @@
     // The other ways stay behind a link, so a newcomer sees one button.
     if (d.installer && d.finish_url) {
       el("cf").classList.remove("hidden"); el("cfgo").href = d.finish_url;
-      if (!sessionStorage.getItem("courier-install-how")) { el("choice").classList.add("hidden"); el("opt-access").classList.add("hidden"); el("opt-pk").classList.add("hidden"); }
+      if (!sessionStorage.getItem("ownsend-install-how")) { el("choice").classList.add("hidden"); el("opt-access").classList.add("hidden"); el("opt-pk").classList.add("hidden"); }
     }
     el("varslink").href = `https://dash.cloudflare.com/?to=/:account/workers/services/view/${encodeURIComponent(d.worker_name)}/production/settings`;
     el("tokenlink").href = tokenFormUrl(d.host);

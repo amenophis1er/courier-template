@@ -93,7 +93,7 @@
   const $ = (id) => document.getElementById(id);
   const show = (id) => { for (const s of ["start", "work", "fail", "nohost"]) $(s).classList.toggle("hidden", s !== id); };
   // Ownsend's sign-in page links here as #host=<its address>; kept for the round trip through Cloudflare.
-  const HKEY = "courier-signin-host";
+  const HKEY = "ownsend-signin-host";
   { const h = new URLSearchParams(location.hash.slice(1)).get("host"); if (h) { sessionStorage.setItem(HKEY, h.toLowerCase()); history.replaceState(null, "", location.pathname + location.search); } }
   const host = sessionStorage.getItem(HKEY);
   const q = new URLSearchParams(location.search);

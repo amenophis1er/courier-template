@@ -14,9 +14,9 @@ webauthn.verifyRegistrationResponse = vReg as any;
 const regOk = (id = "cred-1") => vReg.mockResolvedValueOnce({ verified: true, registrationInfo: { credential: { id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ["internal"] }, credentialDeviceType: "multiDevice", credentialBackedUp: true } } as any);
 
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
-const HOST = "https://courier-x.acme.workers.dev";
+const HOST = "https://ownsend-x.acme.workers.dev";
 const SECRET = "s".repeat(48);
-const TOKEN = "minted-courier-token-0123456789abcdefghij";
+const TOKEN = "minted-ownsend-token-0123456789abcdefghij";
 const fresh = (over: Partial<Env> = {}) => ({ ...env, TEAM_DOMAIN: "", POLICY_AUD: "", PUBLIC_HOST: "", INSTALL_SECRET: SECRET, ...over }) as Env;
 
 const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result });
@@ -38,9 +38,9 @@ function cf(input: RequestInfo | URL, init?: RequestInit): Response | undefined 
   if (/^\/zones\/[^/]+\/email\/routing\/rules$/.test(path)) return ok([]);
   if (/\/email\/routing\/addresses$/.test(path)) return ok([]);
   if (/\/dns_records$/.test(path)) return ok([]);
-  if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok([{ queue_id: "q1", queue_name: "courier-jobs", consumers: [] }]);
-  if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok([{ uuid: "d1-courier", name: "courier" }]);
-  if (/^\/accounts\/[^/]+\/d1\/database\/d1-courier$/.test(path)) return ok({ uuid: "d1-courier", name: "courier", file_size: 1 });
+  if (/^\/accounts\/[^/]+\/queues$/.test(path)) return ok([{ queue_id: "q1", queue_name: "ownsend-jobs", consumers: [] }]);
+  if (/^\/accounts\/[^/]+\/d1\/database$/.test(path)) return ok([{ uuid: "d1-ownsend", name: "ownsend" }]);
+  if (/^\/accounts\/[^/]+\/d1\/database\/d1-ownsend$/.test(path)) return ok({ uuid: "d1-ownsend", name: "ownsend", file_size: 1 });
   return err(404, 7000, `no route ${path}`);
 }
 
@@ -114,7 +114,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     const land = await b.req("POST", "/app/install/enroll", undefined, { Origin: "https://install.ownsend.dev" }, { t: enroll });
     expect(land.status).toBe(303);
     expect(land.headers.get("Location")).toBe("/app/enroll");
-    expect(b.jar.has("courier_ticket")).toBe(true);
+    expect(b.jar.has("ownsend_ticket")).toBe(true);
     expect((await b.req("GET", "/app/enroll")).text).toContain("Create your passkey");
     const st = await b.req("GET", "/app/auth/state");
     expect(st.json).toMatchObject({ ticket: true, enroll_email: "owner@example.com", has_owner: false });
@@ -125,7 +125,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     expect(v.json).toMatchObject({ bootstrapped: true, mode: "passkey" });
     const s = await env.DB.prepare("SELECT owner_email, auth_mode FROM settings WHERE id = 1").first<any>();
     expect(s).toEqual({ owner_email: "owner@example.com", auth_mode: "passkey" });
-    expect(b.jar.has("courier_session")).toBe(true);
+    expect(b.jar.has("ownsend_session")).toBe(true);
     // The ticket is spent: a second enrollment with it is gone.
     const again = browser(e);
     expect((await again.req("POST", "/app/install/enroll", undefined, {}, { t: enroll })).status).toBe(410);
@@ -136,7 +136,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     await installer(fresh());
     const r = await b.req("POST", "/app/install/enroll", undefined, {}, { t: "nope" });
     expect(r.status).toBe(410);
-    expect(b.jar.has("courier_ticket")).toBe(false);
+    expect(b.jar.has("ownsend_ticket")).toBe(false);
   });
 
   it("while bootstrapped and ownerless, only the ticket's browser gets the enroll page; any other gets the regular install page (the way back)", async () => {
@@ -164,7 +164,7 @@ describe("enrollment (the owner's browser, right after)", () => {
     expect((await owner.req("POST", "/app/auth/register/verify", { response: { id: "cred-1" }, name: "Laptop" })).status).toBe(200);
     const other = browser(e);
     expect((await other.req("POST", "/app/install/enroll", undefined, {}, { t: a })).status).toBe(410);
-    other.jar.set("courier_ticket", a); // set by hand, as if accepted before the owner registered
+    other.jar.set("ownsend_ticket", a); // set by hand, as if accepted before the owner registered
     expect((await other.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
     expect((await other.req("GET", "/app/auth/state")).json).not.toHaveProperty("enroll_email");
   });
@@ -245,7 +245,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     regOk("cred-new");
     const v = await owner.req("POST", "/app/auth/register/verify", { response: { id: "cred-new" }, name: "New laptop" });
     expect(v.status, v.text).toBe(200); expect(v.json.bootstrapped).toBe(false);
-    expect(v.headers.getSetCookie().find((c) => c.startsWith("courier_session="))).toMatch(/Max-Age=2592000/); // a passkey keeps 30 days
+    expect(v.headers.getSetCookie().find((c) => c.startsWith("ownsend_session="))).toMatch(/Max-Age=2592000/); // a passkey keeps 30 days
     expect(await env.DB.prepare("SELECT owner_sub FROM passkeys WHERE id = 'cred-new'").first<string>("owner_sub")).toBe("pk_owner");
     expect(await env.DB.prepare("SELECT owner_sub FROM settings WHERE id = 1").first<string>("owner_sub")).toBe("pk_owner");
     expect((await owner.req("GET", "/app/auth/state")).json.logged_in).toBe(true);
@@ -263,7 +263,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     const e = fresh();
     const t = (await rec(e)).json.enroll as string;
     const b = browser(e);
-    b.jar.set("courier_ticket", t); // held from before
+    b.jar.set("ownsend_ticket", t); // held from before
     await env.DB.prepare("UPDATE settings SET owner_sub = 'pk_other' WHERE id = 1").run();
     expect((await browser(e).req("POST", "/app/install/enroll", undefined, {}, { t })).status).toBe(410);
     expect((await b.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
@@ -295,9 +295,9 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     await b.req("POST", "/app/install/enroll", undefined, {}, { t });
     const r = await b.req("POST", "/app/auth/once");
     expect(r.status, r.text).toBe(200); expect(r.json.expires_in_s).toBe(12 * 3600);
-    const set = r.headers.getSetCookie().find((c) => c.startsWith("courier_session="))!;
+    const set = r.headers.getSetCookie().find((c) => c.startsWith("ownsend_session="))!;
     expect(set).not.toMatch(/Max-Age/i); // ends with the browser
-    expect(b.jar.has("courier_ticket")).toBe(false);
+    expect(b.jar.has("ownsend_ticket")).toBe(false);
     expect((await b.req("GET", "/app/auth/state")).json.logged_in).toBe(true);
     expect((await b.req("GET", "/app/api/settings")).status).not.toBe(401);
     const who = (await b.req("GET", "/app/api/whoami")).json.auth; // the header marks it and says when it ends
@@ -309,7 +309,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     expect(await env.DB.prepare("SELECT count(*) AS n FROM passkeys").first<number>("n")).toBe(0);
     expect(JSON.parse((await env.DB.prepare("SELECT detail_json FROM audit WHERE action = 'session.once'").first<string>("detail_json"))!)).toMatchObject({ via: "installer_recovery" });
     // Used: neither a second one-time sign-in nor a passkey registration on the same ticket.
-    const replay = browser(e); replay.jar.set("courier_ticket", t);
+    const replay = browser(e); replay.jar.set("ownsend_ticket", t);
     expect((await replay.req("POST", "/app/auth/once")).json.name).toBe("ticket_expired");
     expect((await replay.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
   });
@@ -320,7 +320,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     const t = (await rec(e)).json.enroll as string;
     const stranger = browser(e);
     expect((await stranger.req("POST", "/app/auth/once")).json.name).toBe("ticket_expired");
-    const b = browser(e); b.jar.set("courier_ticket", t);
+    const b = browser(e); b.jar.set("ownsend_ticket", t);
     expect((await b.req("POST", "/app/auth/once", undefined, { Origin: "https://evil.example.com" })).status).toBe(403);
     await env.DB.prepare("UPDATE settings SET owner_sub = 'pk_other' WHERE id = 1").run();
     expect((await b.req("POST", "/app/auth/once")).json.name).toBe("ticket_expired");
@@ -331,7 +331,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     // A first-install enrollment ticket is not a sign-in.
     await env.DB.prepare("UPDATE settings SET owner_sub = NULL, auth_mode = NULL WHERE id = 1").run();
     const e2 = fresh(); const r = await installer(e2);
-    const c = browser(e2); c.jar.set("courier_ticket", r.json.enroll);
+    const c = browser(e2); c.jar.set("ownsend_ticket", r.json.enroll);
     expect((await c.req("POST", "/app/auth/once")).status).not.toBe(200);
     expect(await env.DB.prepare("SELECT count(*) AS n FROM sessions").first<number>("n")).toBe(0);
   });
@@ -344,7 +344,7 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     await env.DB.prepare("INSERT INTO auth_tokens (hash, kind, payload_json, created_at, expires_at) VALUES (?1, 'ticket', ?2, datetime('now'), NULL)")
       .bind(await sha256Hex(raw), JSON.stringify({ code: "recover:raced", ip: "installer", recover: "pk_owner" })).run();
     await env.DB.prepare("INSERT INTO auth_tokens (hash, kind, payload_json, created_at, expires_at) VALUES (?1, 'spent', NULL, datetime('now'), NULL)").bind(await sha256Hex("spent:recover:raced")).run();
-    const c = browser(e); c.jar.set("courier_ticket", raw);
+    const c = browser(e); c.jar.set("ownsend_ticket", raw);
     const r = await c.req("POST", "/app/auth/once");
     expect(r.status).toBe(401); expect(r.json.name).toBe("ticket_expired");
     expect(await env.DB.prepare("SELECT count(*) AS n FROM sessions").first<number>("n")).toBe(0);
@@ -362,9 +362,9 @@ describe("Recover with Cloudflare (a new passkey for the existing owner, through
     const e = fresh();
     const b = browser(e);
     await b.req("POST", "/app/install/enroll", undefined, {}, { t: (await rec(e)).json.enroll });
-    const held = b.jar.get("courier_ticket")!;
+    const held = b.jar.get("ownsend_ticket")!;
     expect((await b.req("POST", "/app/auth/once")).status).toBe(200);
-    const c = browser(e); c.jar.set("courier_ticket", held);
+    const c = browser(e); c.jar.set("ownsend_ticket", held);
     expect((await c.req("POST", "/app/auth/register/options")).json.name).toBe("registration_closed");
   });
 

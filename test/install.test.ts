@@ -11,21 +11,21 @@ const bare = (over: Partial<Env>) => ({ ...env, ...over }) as Env;
 describe("install before Access exists (deploy-button first run)", () => {
   it("serves the public finish-install page and its state, and 503 for anything else under /app", async () => {
     const e = bare({ TEAM_DOMAIN: "", POLICY_AUD: "" });
-    const page = await worker.fetch(new Request("https://courier.x.workers.dev/app/"), e, ctx);
+    const page = await worker.fetch(new Request("https://ownsend.x.workers.dev/app/"), e, ctx);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("Finish installing Ownsend");
-    const st = await worker.fetch(new Request("https://courier.x.workers.dev/app/install.json"), e, ctx);
+    const st = await worker.fetch(new Request("https://ownsend.x.workers.dev/app/install.json"), e, ctx);
     const d = await st.json() as { host: string; worker_name: string; checks: { item: string }[] };
-    expect(d.host).toBe("courier.x.workers.dev");
+    expect(d.host).toBe("ownsend.x.workers.dev");
     expect(d.checks.map((c) => c.item)).not.toContain("Secret TEAM_DOMAIN");
     expect(d.checks.some((c) => c.item === "D1 migrations")).toBe(true);
-    const other = await worker.fetch(new Request("https://courier.x.workers.dev/app/api/whoami"), e, ctx);
+    const other = await worker.fetch(new Request("https://ownsend.x.workers.dev/app/api/whoami"), e, ctx);
     expect(other.status).toBe(503);
     expect(JSON.stringify(await other.json())).toContain("access_not_configured");
   });
 
   it("once Access is configured the install page is behind the gate again", async () => {
-    const r = await worker.fetch(new Request("https://courier.x.workers.dev/app/install.json"), env, ctx);
+    const r = await worker.fetch(new Request("https://ownsend.x.workers.dev/app/install.json"), env, ctx);
     expect(r.status).toBe(401);
   });
 

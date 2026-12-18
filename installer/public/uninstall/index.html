@@ -119,7 +119,7 @@
     const pile = document.getElementById("pile");
     // Back from Cloudflare's sign-in (?signed-in) or in the middle of a run: the first check is step 2, sign-in already
     // done underneath. Otherwise (a fresh visit) the page does not know yet, and the check is whether you are signed in.
-    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("courier-uninstall-ctx");
+    const known = new URLSearchParams(location.search).has("signed-in") || !!sessionStorage.getItem("ownsend-uninstall-ctx");
     const slot = { signin: 0, loading: known ? 1 : 0, check: 1, run: 2 };
     if (known) { document.getElementById("loading-title").textContent = "2. What is removed"; document.getElementById("loading-msg").textContent = "Finding Ownsend on your account…"; }
     else document.getElementById("loading-note").classList.add("hidden"); // nothing is read before the sign-in is known
@@ -161,7 +161,7 @@
 <script type="module">
   const $ = (id) => document.getElementById(id);
   const STEPS = [["check", "Last check"], ["token", "Ownsend's API token"], ["worker", "Ownsend Worker"], ["access", "Access application"], ["queues", "Queues"], ["database", "Database (D1)"], ["kv", "Key-value store (KV)"], ["r2", "Storage bucket (R2)"], ["finish", "Revoke the sign-in"]];
-  const KEY = "courier-uninstall-ctx";
+  const KEY = "ownsend-uninstall-ctx";
   const show = (el, msg) => { $(el).textContent = msg ?? ""; $(el).classList.toggle("hidden", !msg); };
   const esc = (t) => String(t).replace(/[<&>"]/g, "");
 
@@ -177,8 +177,8 @@
   const q = new URLSearchParams(location.search);
   if (q.has("error")) { $("loading").classList.add("hidden"); show("signin-err", q.get("error")); $("signin").classList.remove("hidden"); }
   // Ownsend's Settings link names the account; remembered across the sign-in round trip.
-  if (/^[0-9a-f]{32}$/.test(q.get("account") || "")) sessionStorage.setItem("courier-uninstall-account", q.get("account"));
-  if (/^[a-z0-9][a-z0-9_-]{0,62}$/.test(q.get("worker") || "")) sessionStorage.setItem("courier-uninstall-worker", q.get("worker"));
+  if (/^[0-9a-f]{32}$/.test(q.get("account") || "")) sessionStorage.setItem("ownsend-uninstall-account", q.get("account"));
+  if (/^[a-z0-9][a-z0-9_-]{0,62}$/.test(q.get("worker") || "")) sessionStorage.setItem("ownsend-uninstall-worker", q.get("worker"));
   if (q.toString()) history.replaceState(null, "", "/uninstall/");
 
   let plan = null;
@@ -228,8 +228,8 @@
   }
   const fill = (id, list) => { $(id).innerHTML = ""; for (const t of list ?? []) { const li = document.createElement("li"); li.textContent = t; $(id).append(li); } };
   $("account").addEventListener("change", () => $("account").value && check($("account").value));
-  $("worker").addEventListener("change", () => { const v = $("worker").value; if (!v) return; sessionStorage.setItem("courier-uninstall-worker", v); check(plan?.account?.id, v); });
-  const signOut = async () => { await call("signout").catch(() => {}); sessionStorage.removeItem(KEY); sessionStorage.removeItem("courier-uninstall-account"); sessionStorage.removeItem("courier-uninstall-worker"); location.replace("/uninstall/"); };
+  $("worker").addEventListener("change", () => { const v = $("worker").value; if (!v) return; sessionStorage.setItem("ownsend-uninstall-worker", v); check(plan?.account?.id, v); });
+  const signOut = async () => { await call("signout").catch(() => {}); sessionStorage.removeItem(KEY); sessionStorage.removeItem("ownsend-uninstall-account"); sessionStorage.removeItem("ownsend-uninstall-worker"); location.replace("/uninstall/"); };
   $("signout").addEventListener("click", signOut);
   $("signout2").addEventListener("click", signOut); // the check card's Sign out lies under the paper once a run starts
   $("go").addEventListener("click", () => run({ account_id: plan.account.id, worker: plan.worker, sealed: plan.sealed, manual: plan.manual, i: 0 }));
@@ -267,11 +267,11 @@
         return;
       }
     }
-    sessionStorage.removeItem(KEY); sessionStorage.removeItem("courier-uninstall-account"); sessionStorage.removeItem("courier-uninstall-worker");
+    sessionStorage.removeItem(KEY); sessionStorage.removeItem("ownsend-uninstall-account"); sessionStorage.removeItem("ownsend-uninstall-worker");
     fill("manual2", saved.manual); $("done-manual").classList.toggle("hidden", !(saved.manual ?? []).length);
     $("check").classList.add("hidden"); $("done-msg").classList.remove("hidden");
   }
-  check(sessionStorage.getItem("courier-uninstall-account") || undefined, sessionStorage.getItem("courier-uninstall-worker") || undefined);
+  check(sessionStorage.getItem("ownsend-uninstall-account") || undefined, sessionStorage.getItem("ownsend-uninstall-worker") || undefined);
 </script>
 </body>
 </html>

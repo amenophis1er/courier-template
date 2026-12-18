@@ -84,12 +84,12 @@ export async function sendAppTest(env: Env, appId: string, body: Body, actor: { 
   const idem = `app-test-${hash}-${generation}`;
   s.claim = { key: idem, hash, to: to.address, generation }; s.current = hash; s.lock_until = new Date(Date.now() + RESEND_LOCK_MS).toISOString();
   await save(env, appId, s);
-  const req = new Request(`https://${host ?? "courier.internal"}/api/emails`, {
+  const req = new Request(`https://${host ?? "ownsend.internal"}/api/emails`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idem },
     body: JSON.stringify({
       from: `${from.name} <${from.address}>`, to: [to.address], subject: `Ownsend test message from ${app.name}`,
       text: `This is a test message from your Ownsend, sent by the app ${app.name} with its key.\n\nIf you can read this, the app's key, its sender grant and the event subscription work end to end.`,
-      tags: [{ name: "courier", value: "app-test" }],
+      tags: [{ name: "ownsend", value: "app-test" }],
     }),
   });
   let out: Awaited<ReturnType<typeof sendEmail>>;

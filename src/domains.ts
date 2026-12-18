@@ -27,7 +27,7 @@ export type Stage = (typeof STAGES)[number]["key"];
 const ORDER: Stage[] = STAGES.map((s) => s.key);
 export const stageIndex = (s: string) => ORDER.indexOf(s as Stage);
 
-export const EVENTS_QUEUE = "courier-events";
+export const EVENTS_QUEUE = "ownsend-events";
 export const EVENT_TYPES = ["message.delivered", "message.deferred", "message.bounced", "message.failed", "message.rejected", "message.complained"];
 export const PROBE_LOCAL = "suppressed-probe";
 export const PROBE_MAX_TRIES = 10;
@@ -642,12 +642,12 @@ export async function ensureProbeSuppression(env: Env, domain: string): Promise<
   let cfId = (list.result ?? []).find((s) => s.email.toLowerCase() === email && (s.scope?.type ?? "account") === "account")?.id ?? null;
   let created = false;
   if (!cfId) {
-    const made = await cfCall<{ id: string }>(env, "POST", `/accounts/{account_id}/email/sending/suppressions`, { email, scope: { type: "account" }, note: "courier_probe" });
+    const made = await cfCall<{ id: string }>(env, "POST", `/accounts/{account_id}/email/sending/suppressions`, { email, scope: { type: "account" }, note: "ownsend_probe" });
     cfId = made.result.id; created = true;
   }
   const now = nowIso();
   await env.DB.prepare(
-    "INSERT INTO suppressions (address_norm, scope, reason, source, cf_id, expires_at, read_only, synced_at, created_at) VALUES (?1, 'account', 'courier_probe', 'courier', ?2, NULL, 0, ?3, ?3) ON CONFLICT (address_norm, scope) DO UPDATE SET cf_id = excluded.cf_id, reason = 'courier_probe', source = 'courier', synced_at = excluded.synced_at, misses = 0, expires_at = NULL",
+    "INSERT INTO suppressions (address_norm, scope, reason, source, cf_id, expires_at, read_only, synced_at, created_at) VALUES (?1, 'account', 'ownsend_probe', 'ownsend', ?2, NULL, 0, ?3, ?3) ON CONFLICT (address_norm, scope) DO UPDATE SET cf_id = excluded.cf_id, reason = 'ownsend_probe', source = 'ownsend', synced_at = excluded.synced_at, misses = 0, expires_at = NULL",
   ).bind(email, cfId, now).run();
   return { created };
 }
@@ -699,8 +699,8 @@ export async function runProbe(env: Env, id: string, opts: { fromQueue: boolean;
   const probeTo = probeAddress(r.name);
   const now = nowIso();
   const aid = attemptId();
-  const from = `courier@${r.name}`;
-  // The system app's own name (ownsend, or courier where an app of the install took ownsend): the label every system send carries.
+  const from = `ownsend@${r.name}`;
+  // The system app's own name: the label every system send carries.
   const sysName = (await env.DB.prepare("SELECT name FROM apps WHERE id = ?1").bind(SYSTEM_APP_ID).first<{ name: string }>())?.name ?? "ownsend";
   const subject = `Ownsend: suppression check for ${r.name}`;
   let result: SendResult | null = null; let last: string;
@@ -771,7 +771,7 @@ export const subscriptionHealthy = (s: Subscription | undefined | null) => !!s &
 
 export interface QueueRow { queue_id: string; queue_name: string; consumers?: { script?: string; script_name?: string; service?: string }[] }
 /**
- * Ownsend's events queue. The deploy form prefixes resource names with the project's (`courier-acme-events`), so the
+ * Ownsend's events queue. The deploy form prefixes resource names with the project's (`ownsend-acme-events`), so the
  * name alone is not enough: the queue this Worker consumes whose name ends in "events" (not a dead-letter queue), else
  * the template's name.
  */
@@ -797,7 +797,7 @@ export async function listEventSubscriptions(env: Env): Promise<Subscription[]> 
   return subs.map((s) => ({ ...s, _queue: q.queue_id })) as (Subscription & { _queue: string })[];
 }
 
-/** The domain's Email Sending events into the courier-events queue (one subscription per domain): found, repaired or created. */
+/** The domain's Email Sending events into the ownsend-events queue (one subscription per domain): found, repaired or created. */
 async function ensureSubscription(env: Env, r: DomainRow): Promise<{ id: string; own: Owned }> {
   const subs = (await listEventSubscriptions(env)) as (Subscription & { _queue?: string })[];
   const queueId = subs[0]?._queue ?? (await eventsQueue(env))!.queue_id;
@@ -810,7 +810,7 @@ async function ensureSubscription(env: Env, r: DomainRow): Promise<{ id: string;
   }
   if (!found) {
     const made = await cfCall<Subscription>(env, "POST", `/accounts/{account_id}/event_subscriptions/subscriptions`, {
-      name: `courier-${r.name}`.slice(0, 64), enabled: true, source: { type: "email.sending", zone_id: r.zone_id, domain: r.name }, destination: { type: "queues.queue", queue_id: queueId }, events: EVENT_TYPES,
+      name: `ownsend-${r.name}`.slice(0, 64), enabled: true, source: { type: "email.sending", zone_id: r.zone_id, domain: r.name }, destination: { type: "queues.queue", queue_id: queueId }, events: EVENT_TYPES,
     });
     found = made.result; own.subscription = true;
   } else own.subscription = own.subscription && found.id === r.event_subscription_id;
@@ -1253,7 +1253,7 @@ export async function removePlan(env: Env, id: string): Promise<RemovePlan> {
   if (own.records.length > shown) deletes.push(`${own.records.length - shown} more DNS record(s) Ownsend created`);
   if (own.routing_records.length) deletes.push(`${own.routing_records.length} Email Routing record(s) for ${r.name}`);
   if (own.subdomain) deletes.push(`sending domain ${r.name} at Cloudflare`); else if (r.cf_subdomain_id) keeps.push(`sending domain ${r.name} at Cloudflare (existed before Ownsend)`);
-  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'courier_probe' AND misses < 2").bind(probeAddress(r.name)).first()) deletes.push(`suppression ${probeAddress(r.name)} (Ownsend's test address)`);
+  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'ownsend_probe' AND misses < 2").bind(probeAddress(r.name)).first()) deletes.push(`suppression ${probeAddress(r.name)} (Ownsend's test address)`);
   if (own.subscription) deletes.push("event subscription"); else if (r.event_subscription_id) keeps.push("event subscription (not created by Ownsend)");
   const sibling = await zoneSibling(env, r);
   if (own.catch_all_by_us) (sibling ? keeps : deletes).push(sibling ? `Email Routing catch-all (kept for ${sibling.name})` : own.catch_all_prev ? "Email Routing catch-all (restored to the previous rule)" : "Email Routing catch-all (disabled)");
@@ -1294,7 +1294,7 @@ export async function removeDomain(env: Env, id: string, actor: Actor): Promise<
   own.records = left;
   if (own.subdomain && r.cf_subdomain_id && (await attempt("sending domain", () => cfCall(env, "DELETE", `/zones/${r.zone_id}/email/sending/subdomains/${r.cf_subdomain_id}`)))) own.subdomain = false;
   // Only when Ownsend knows it put one there: a domain that never reached the check has none, and its removal asks nothing more of the token.
-  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'courier_probe'").bind(probeAddress(r.name)).first()) await attempt("probe suppression", () => removeProbeSuppression(env, r.name));
+  if (await env.DB.prepare("SELECT 1 AS x FROM suppressions WHERE address_norm = ?1 AND scope = 'account' AND reason = 'ownsend_probe'").bind(probeAddress(r.name)).first()) await attempt("probe suppression", () => removeProbeSuppression(env, r.name));
   const now = nowIso();
   if (errors.length) {
     // Parked, not sendable, owning what is left; only another DELETE moves it on (sync leaves it alone).

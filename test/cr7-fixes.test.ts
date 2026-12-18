@@ -234,11 +234,11 @@ describe("ownership by evidence (failure-modes #3, security #6, Codex #5/#6)", (
     expect((await owned(id)).records).toHaveLength(6);
   });
 
-  it("an adopted subscription is never owned, even when named courier-*; an owned one is only the one Ownsend created", async () => {
+  it("an adopted subscription is never owned, even when named ownsend-*; an owned one is only the one Ownsend created", async () => {
     const id = await created();
     confirmSend();
     for (let i = 0; i < 3; i++) await stage(id);
-    cf.subscriptions.push({ id: "old", name: "courier-mail.example.com", enabled: false, events: ["message.delivered"], source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
+    cf.subscriptions.push({ id: "old", name: "ownsend-mail.example.com", enabled: false, events: ["message.delivered"], source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
     await stage(id);
     expect((await owned(id)).subscription).toBe(false);
     // Disabled → repaired: enabled, events = union of the owner's and ours.
@@ -283,7 +283,7 @@ describe("receiving ownership (Codex #1/#2/#3, security #1/#2/#5, failure-modes 
     cf.catchAll.set("zone1", prev);
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: true });
     expect((await owned(id)).catch_all_prev).toEqual(prev);
-    expect(cf.catchAll.get("zone1")!.actions).toEqual([{ type: "worker", value: ["courier"] }]);
+    expect(cf.catchAll.get("zone1")!.actions).toEqual([{ type: "worker", value: ["ownsend"] }]);
     await dash("POST", `/api/domains/${id}/receiving`, { enabled: false });
     expect(cf.catchAll.get("zone1")).toEqual(prev);
     expect((await owned(id))).toMatchObject({ catch_all_by_us: false, catch_all_prev: null });
@@ -595,7 +595,7 @@ describe("verification round (removal fence, lock lease, catch-all re-read, sibl
     confirmSend();
     for (let i = 0; i < 3; i++) await stage(id);
     for (let i = 0; i < 55; i++) cf.subscriptions.push({ id: `other${i}`, name: `other-${i}`, enabled: true, events: ["message.delivered"], source: { type: "email.sending", zone_id: "zone9", domain: `d${i}.example.net` }, destination: { type: "queues.queue", queue_id: "q-events" } });
-    cf.subscriptions.push({ id: "mine", name: "courier-mail.example.com", enabled: true, events: ["message.delivered"], source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
+    cf.subscriptions.push({ id: "mine", name: "ownsend-mail.example.com", enabled: true, events: ["message.delivered"], source: { type: "email.sending", zone_id: "zone1", domain: "mail.example.com" }, destination: { type: "queues.queue", queue_id: "q-events" } });
     await stage(id); // subscribed: must find "mine" on page 2 and reuse it
     expect(cf.subscriptions.filter((s) => s.source.domain === "mail.example.com")).toHaveLength(1);
     expect((await row(id)).event_subscription_id).toBe("mine");

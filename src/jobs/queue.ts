@@ -8,7 +8,7 @@ import { HttpError } from "../http";
 import { dispatchQueued } from "../send/queued";
 
 /**
- * Queue entry point. Consumers: courier-events (Email Sending events, §6.1) and courier-jobs (webhooks, probes, sends).
+ * Queue entry point. Consumers: ownsend-events (Email Sending events, §6.1) and ownsend-jobs (webhooks, probes, sends).
  *
  * Dead letters (spec §3.9) are recorded by these consumers themselves, on a message's last delivery: no
  * dead-letter queue, whose name the deploy form does not rename, so a renamed install's failures used to land in a queue
@@ -16,7 +16,7 @@ import { dispatchQueued } from "../send/queued";
  */
 /** Must match `max_retries` in wrangler.jsonc: the last delivery is the first one plus that many retries. */
 export const MAX_RETRIES = 3;
-/** Which of Ownsend's queues a batch is from. The deploy form prefixes the names with the project's (`courier-acme-events`),
+/** Which of Ownsend's queues a batch is from. The deploy form prefixes the names with the project's (`ownsend-acme-events`),
  *  so the kind is read from the end of the name. */
 export function queueKind(name: string): "events" | "jobs" | "dlq" | null {
   if (/(^|-)(events|jobs)-dlq$/.test(name)) return "dlq";
@@ -43,7 +43,7 @@ export async function queue(batch: MessageBatch<unknown>, env: Env) {
 }
 
 /** Malformed events are dead-lettered and acked (retrying cannot fix them); storage errors retry. */
-export async function onEvent(m: Message<EmailEventMessage>, env: Env, queueName = "courier-events") {
+export async function onEvent(m: Message<EmailEventMessage>, env: Env, queueName = "ownsend-events") {
   try {
     const r = await handleEvent(env, m.body);
     if (r.malformed) await deadLetterStatement(env, queueName, m.body, `malformed: ${r.malformed}`).run();
@@ -69,7 +69,7 @@ export async function retryOrDeadLetter(m: Message<unknown>, env: Env, queueName
   }
 }
 
-export async function onJob(m: Message<JobMessage>, env: Env, queueName = "courier-jobs") {
+export async function onJob(m: Message<JobMessage>, env: Env, queueName = "ownsend-jobs") {
   const b = m.body;
   try {
     if (!b || typeof b !== "object" || typeof (b as { kind?: unknown }).kind !== "string") { await deadLetterStatement(env, queueName, b, "malformed: no kind").run(); m.ack(); return; }

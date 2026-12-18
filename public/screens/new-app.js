@@ -14,7 +14,7 @@ import { chip } from "../ui/chip.js";
 export const title = () => "Add an app";
 export const crumbs = () => [{ label: "Apps", href: "/app/apps" }, { label: "Add an app" }];
 const STEPS = [{ key: "domain", name: "Sending domain" }, { key: "app", name: "App and key" }, { key: "test", name: "Test send" }];
-export const RETURN_KEY = "courier:return-to"; // add-domain reads it: where its Done leads back to
+export const RETURN_KEY = "ownsend:return-to"; // add-domain reads it: where its Done leads back to
 
 export async function render(ctx) {
   try { sessionStorage.removeItem(RETURN_KEY); } catch { /* private mode */ } // back here: the marker set before "Add a domain" is spent

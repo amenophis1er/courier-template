@@ -49,7 +49,6 @@ npm test                         # the whole suite, in the Workers runtime
 - A change to the database is a new file in `migrations/`. Released migrations are never edited: installs have already run them.
 - Cloudflare Email Service is in beta. Before relying on a limit, a field name or a binding's shape, read Cloudflare's current documentation and link it in the pull request.
 - No secrets, account ids, real domains or real addresses in code, tests or fixtures. Use `example.com` and the reserved `.example` names.
-- Keep the names that installs depend on: the `courier` Worker, database and bucket names, `COURIER_VERSION`, the `courier.read` and `courier.operate` scopes. Ownsend was called Courier, and renaming these breaks existing installs.
 
 ## What happens next
 

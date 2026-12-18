@@ -13,8 +13,8 @@ import { field, input, isEmail } from "../ui/forms.js";
 import { formDialog, confirm } from "../ui/dialog.js";
 
 export const title = () => "Suppressions";
-const REASONS = ["bounce_hard", "bounce_soft", "complaint", "manual", "courier_probe"];
-const SOURCES = ["cloudflare", "owner", "courier"];
+const REASONS = ["bounce_hard", "bounce_soft", "complaint", "manual", "ownsend_probe"];
+const SOURCES = ["cloudflare", "owner", "ownsend"];
 
 export async function render(ctx) {
   const f = { reason: list(ctx.query.reason), source: list(ctx.query.source), scope: list(ctx.query.scope), address: ctx.query.address ?? "" };
@@ -103,4 +103,4 @@ export async function render(ctx) {
   return page;
 }
 const list = (s) => (s ? String(s).split(",").filter(Boolean) : []);
-function reasonLabel(r) { return { bounce_hard: "Hard bounce", bounce_soft: "Soft bounce", complaint: "Complaint", manual: "Added by hand", courier_probe: "Ownsend’s test address" }[r] ?? readable(r); }
+function reasonLabel(r) { return { bounce_hard: "Hard bounce", bounce_soft: "Soft bounce", complaint: "Complaint", manual: "Added by hand", ownsend_probe: "Ownsend’s test address" }[r] ?? readable(r); }
